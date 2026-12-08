@@ -61,3 +61,7 @@ Use shader-venv Python for Zstandard when needed. Output must stay outside publi
 ## Native Mesh GPU Arena
 
 [Global fenced GPU arena](mesh-gpu-arena.md): bounded shared geometry, immutable constant pages, permanent guest c1, lazy DKSH code blocks, actual encoder integration with a mock driver; 52 host tests. NVN service lifecycle, real shader pack and console execution remain pending.
+
+## Native Mesh NVN2 Integration
+
+[Diagnostic replay and service bridge](mesh-nvn-integration.md): private pack discovery, exact program selection, 1D typed records, conditional queue lifetime hooks. 11 targeted host tests; actual rendering disabled pending ABI, resource state, real pack and console validation.
