@@ -4,6 +4,7 @@ Unreleased development changes, relative to upstream Ounce2NX v0.1.3. This is no
 
 | Change | Source | Verification scope |
 | --- | --- | --- |
+| Native Mesh Command Execution and lazy DKSH residency | [83d0a61](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/83d0a610d516a780a309f1837164c57cc9b5ae2c) · [notes](research/shaders/mesh-command-execution.md) | 50 host tests; real header/mock driver, GPU arena and NVN hooks pending |
 | Independent mesh shader pack, offline deduplication and lazy reader | [759aa4d](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/759aa4d84e5238ba88f61ab91ad4bea50f04eaa1) · [notes](research/shaders/mesh-shader-pack.md) | 46 host tests; simulated UAM, actual game pack and console executor pending |
 | Mesh deferred handle snapshots, raw push capture, physical binding adapter | [d67985c](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/d67985cc46cd9bddfdd4998f2e77469f5b71ae6d) · [notes](research/shaders/mesh-binding-completion.md) | 42 host tests; Deko3D mock API, actual ABI and renderer integration pending |
 | Native Mesh Resource Binding and logical replay capture | [be9d157](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/be9d157466c8c5fb25afc3b7ada164d1e31656e8), [1d8d456](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/1d8d456e9a723ac7141dd30158d0daeda329a62b) · [notes](research/shaders/mesh-resource-binding.md) | 36 host tests passed; replay source uncompiled on Switch, actual reflection and physical binding pending |

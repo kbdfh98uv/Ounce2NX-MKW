@@ -53,3 +53,7 @@ Use shader-venv Python for Zstandard when needed. Output must stay outside publi
 ## Native Mesh Shader Pack
 
 [Independent mesh shader pack](mesh-shader-pack.md): deduplicated offline pack builder, exact original-key lookup, lazy verified C reader, bounded metadata and 46 host tests. Real UAM outputs, program pair evidence and console executor integration pending.
+
+## Native Mesh Command Execution
+
+[Deko3D command encoder](mesh-command-execution.md): lazy DKSH residency, bounded task/direct mesh dispatch, shared physical binding cache, ordered finalization and indexed indirect draw. 50 host tests; actual allocator, fences and NVN replay integration pending.
