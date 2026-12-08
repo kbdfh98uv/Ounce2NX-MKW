@@ -77,3 +77,7 @@ Switch V1, 4 GB physical memory, stock clocks first; record actual available app
 See [fork change history](changelog.md), [research library](research/README.md) and the [public status table](../../README.md#project-status). Update evidence with actual results, not estimated completion percentages.
 
 Mesh/task follow-up: [Meshlet Native Compatibility](research/shaders/Meshlet-Native-Compatibility.md) has a tested host planner, compaction oracle, GLSL prototype and targeted capture. No mesh rendering or GPU compilation yet.
+
+## Mesh hardware certification handoff
+
+A standalone synthetic Maxwell diagnostic now links the production mesh encoder and arena. See [build/run and evidence](research/shaders/mesh-hardware-certification.md). It does not change the rolling game boot blocker, enable NVN mesh replay, or establish hardware compatibility. Actual cross-build and Switch run remain pending.

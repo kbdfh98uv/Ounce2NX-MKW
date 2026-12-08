@@ -81,3 +81,7 @@ Use shader-venv Python for Zstandard when needed. Output must stay outside publi
 ## Native Mesh Indirect Execution
 
 [Bounded GPU indirect preparation](mesh-indirect-execution.md): optional v2 private pack, count/first validation, dynamic parameter blocks and protected indirect dispatch. Real NVN replay remains diagnostic-only. [Key private research index](../local-research-2026-12-08.md).
+
+## Native Mesh Hardware Certification
+
+[Independent synthetic Switch V1 NRO](mesh-hardware-certification.md) exercises the actual encoder/session using a generated non-game pack and verifies GPU output after fences. Portable verifier passed; cross-build and physical hardware execution not yet verified. Real NVN replay remains disabled.
