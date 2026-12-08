@@ -1,0 +1,57 @@
+name: Mesh certification build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'tests/hardware/mesh/**'
+      - 'tests/shaders/test_mesh*'
+      - 'tests/shaders/mesh_*'
+      - 'src/runtime/nvn_mesh*'
+      - 'src/runtime/nvn_dk.c'
+      - 'src/runtime/nvn_priv.h'
+      - 'src/runtime/shaders/mesh_*'
+      - 'src/common/mesh_*'
+      - 'include/o2n/mesh_*'
+      - 'tools/host/o2n_mesh_pack.py'
+      - '.github/workflows/mesh-certification.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  switch:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    container: devkitpro/devkita64:latest
+    steps:
+      - name: Dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git make cmake ninja-build patch ca-certificates g++ meson python3-mako bison flex
+          need=""
+          for p in deko3d uam; do dkp-pacman -Q "$p" >/dev/null 2>&1 || need="$need $p"; done
+          if [ -n "$need" ]; then dkp-pacman -Sy --noconfirm $need; fi
+      - uses: actions/checkout@v7
+      - name: Public tree and host verification
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          make check-public
+          cc -std=c11 -O2 -Wall -Wextra -Werror tests/hardware/mesh/test_verify.c -o /tmp/mesh-verify
+          /tmp/mesh-verify
+          O2N_DEKO_INCLUDE="$DEVKITPRO/portlibs/switch/include" python3 -m unittest discover -s tests/shaders -p 'test_mesh*.py' -v
+      - name: Patched UAM and complete runtime
+        run: |
+          ./scripts/build-shader-tools.sh --uam-only
+          make -C app FRONT=game
+          test -f build/o2n-game.nso
+      - name: Build standalone certification NRO
+        run: |
+          bash tests/hardware/mesh/build.sh
+          dkp-pacman -Q devkitA64 libnx deko3d switch-tools
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mesh-cert-switch-v1
+          path: build/mesh-cert/switch/
+          if-no-files-found: error
