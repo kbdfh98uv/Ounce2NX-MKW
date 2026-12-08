@@ -19,3 +19,7 @@ Source basis: user-supplied snapshots, not a live checkout. ZIPs contain 7,929 f
 Read the relevant reference first rather than re-discovering established behavior. For compatible MIT components, reuse code selectively and preserve copyright and license text, record source archive/path and changes. Root licenses do not automatically cover bundled dependencies. Do not import AGPL/GPL Switch2RECOMP code into the MIT runtime without an explicit licensing decision; use public behavior descriptions and independently written tests/implementations, or the original permissively licensed component upstream. Never copy game-derived assets, generated code, shader binaries or private dumps.
 
 The upstream snapshots report results on PC/Mac; none establishes gameplay, memory fit or FPS on Switch V1. Every proposed transfer remains unvalidated on this hardware.
+
+## Upstream Ounce2NX implementation study
+
+[Ounce2NX v0.1.3 study](ounce2nx/README.md) — exact supplied ZIP; confirmed RomFS entry cap and mesh/task gaps, native CPU rewriting, memory, shaders and all three profiles. Read before implementation.

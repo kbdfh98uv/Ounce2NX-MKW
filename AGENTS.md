@@ -28,3 +28,7 @@ Before implementing a subsystem, consult docs/mkw/research/README.md and integra
 OpenCode/Ghidra may operate on the user's local dump. Do not commit the dump, extracted code, keys, raw decompilation, shader packs, logs, local paths or generated titles. Keep these outside the checkout or under ignored private/. Share only minimal sanitized findings needed for implementation.
 
 Run make check-public before publishing. Run make check-cave when modifying cave assembly (requires devkitA64). Build app and shader tools when relevant. Existing release CI runs on tags or manually, not on ordinary pushes. Keep release artifacts free of proprietary content. Test actual race behavior on hardware before reporting it as supported.
+
+## Upstream findings to use during implementation
+
+Read docs/mkw/research/ounce2nx/README.md and subsystem notes before changing runtime. Confirmed large RomFS blocker can be fixed/tested with synthetic data without waiting for local dump. Do not merely increase the entry cap or skip assets. Mesh/task are not implemented in current runtime; do not report them as supported. Follow upstream per-game optimization evidence and preserve required synchronization, data lifetime and simulation speed.

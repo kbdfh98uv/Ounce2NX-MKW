@@ -21,3 +21,7 @@ Reference review against fork baseline 4014307. Files inspected on fork: tools/s
 Current blocker: user dump identity not yet checked. Start shader census early in parallel with boot investigation once local files available; don't wait for all shaders to be perfect before collecting first real failures. Candidate graphics defaults from existing upstream settings only: 704x396 or 576x324, lower if needed, texture caps and native 30 FPS. Actual availability and fidelity are unknown for MKW. A full race remains the target by Dec 13; no measured V1 results yet.
 
 Before importing any source: verify file-specific license; record exact snapshot/hash/path, original copyright notice, modifications and tests. Do not transplant host address constants, renderer APIs or generated assets. No code changes made by this research commit.
+
+## Newly confirmed upstream blockers
+
+See [Ounce2NX source study](ounce2nx/README.md) and [MKW application](ounce2nx/mkw-application.md). RomFS walker rejects >32768 entries, incompatible with the reference 206202-file MKW dump. Fix with bounded metadata and synthetic large-tree tests; not just a larger constant. Mesh/task extraction and mesh draw calls are currently unsupported; audit actual required stages and implement bounded alternatives. These are static confirmed findings in matching fork blobs; runtime outcomes remain untested.
