@@ -11574,7 +11574,8 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     case OP_MESH_PUSH: {
         const RecMeshPush *r = pl;
         if (size < sizeof(*r) || r->group > 1 || r->size > size - sizeof(*r) ||
-            !o2n_mb_push_write(&rs->mesh_push[r->group], r->selector, r->offset, r->size, r->data)) {
+            !o2n_mb_capture_push(&rs->mesh_push[r->group], &rs->mesh_push_revision[r->group],
+                                 r->selector, r->offset, r->size, r->data)) {
             rs->mesh_resource_fault = true;
             ONCE("NVN: invalid mesh push record; mesh bindings not usable");
         }
@@ -11602,12 +11603,17 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         }
         const uint64_t *source = (const uint64_t *)(uintptr_t)r->source;
         for (uint32_t i = 0; i < r->count; ++i)
-            (void)o2n_mb_record_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
-                                       r->kind, r->first + i, snapshot ? snapshot[i] : source[i]);
+            (void)o2n_mb_capture_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
+                                        &rs->mesh_revision[r->stage - O2N_MB_TASK],
+                                        r->kind, r->first + i, snapshot ? snapshot[i] : source[i]);
         break;
     }
     case OP_UBO:
     case OP_SSBO: {
+        if (size != sizeof(RecBuffer)) {
+            rs->mesh_resource_fault = true;
+            break;
+        }
         const RecBuffer *r = pl;
         if (r->stage < NVN_STAGES && r->slot < 16) {
             uint64_t(*t)[16][2] = op == OP_UBO ? rs->ubo : rs->ssbo;
@@ -11615,14 +11621,19 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             t[r->stage][r->slot][1] = r->size;
             rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
         } else if (r->stage >= O2N_MB_TASK && r->stage <= O2N_MB_MESH) {
-            if (!o2n_mb_record_buffer(&rs->mesh_resources[r->stage - O2N_MB_TASK],
-                                      op == OP_SSBO, r->slot, r->addr, r->size))
+            if (!o2n_mb_capture_buffer(&rs->mesh_resources[r->stage - O2N_MB_TASK],
+                                       &rs->mesh_revision[r->stage - O2N_MB_TASK],
+                                       op == OP_SSBO, r->slot, r->addr, r->size))
                 rs->mesh_resource_fault = true;
         }
         break;
     }
     case OP_TEXTURE:
     case OP_IMAGE: {
+        if (size != sizeof(RecHandle)) {
+            rs->mesh_resource_fault = true;
+            break;
+        }
         const RecHandle *r = pl;
         if (r->stage < NVN_STAGES) {
             if (op == OP_TEXTURE && r->slot < 32) {
@@ -11634,14 +11645,19 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             }
             rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
         } else if (r->stage >= O2N_MB_TASK && r->stage <= O2N_MB_MESH) {
-            if (!o2n_mb_record_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
-                                      op == OP_IMAGE, r->slot, r->handle))
+            if (!o2n_mb_capture_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
+                                       &rs->mesh_revision[r->stage - O2N_MB_TASK],
+                                       op == OP_IMAGE, r->slot, r->handle))
                 rs->mesh_resource_fault = true;
         }
         break;
     }
     case OP_SEP_TEXTURE:
     case OP_SEP_SAMPLER: {
+        if (size != sizeof(RecHandle)) {
+            rs->mesh_resource_fault = true;
+            break;
+        }
         const RecHandle *r = pl;
         if (r->stage < NVN_STAGES && r->slot < O2N_PACK_C2_SEP_SLOTS) {
             if (op == OP_SEP_TEXTURE) {
@@ -11653,8 +11669,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             }
             rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
         } else if (r->stage >= O2N_MB_TASK && r->stage <= O2N_MB_MESH) {
-            if (!o2n_mb_record_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
-                                      op == OP_SEP_SAMPLER ? 3 : 2, r->slot, r->handle))
+            if (!o2n_mb_capture_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
+                                       &rs->mesh_revision[r->stage - O2N_MB_TASK],
+                                       op == OP_SEP_SAMPLER ? 3 : 2, r->slot, r->handle))
                 rs->mesh_resource_fault = true;
         }
         break;
