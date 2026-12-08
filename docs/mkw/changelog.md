@@ -4,6 +4,7 @@ Unreleased development changes, relative to upstream Ounce2NX v0.1.3. This is no
 
 | Change | Source | Verification scope |
 | --- | --- | --- |
+| Mesh ISBE layout, diagnostic body prep and guarded translator mode | [240507d](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/240507dc7ef12e185cf80f3d9155b30c20d8fcef) · [notes](research/shaders/mesh-isbe-and-backend.md) | Host layout/output tests; translator and GPU execution unverified |
 | Bounded NDSR reader for both known descriptor layouts | [db3954e](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/db3954ea6c75a5b7281c5b9ceb4d53595603aee7) · [notes](research/shaders/NDSR-implementation.md) | Synthetic parser/CLI tests and reference comparison; actual pack and compilation pending |
 | Native PACGA compatibility lowering, expanded console self-test | [3f99e0c](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/3f99e0ce23368fea2c38a6ea9e88593b2f13158d) · [notes](research/pacga.md) | Actual five NSOs passed host scan/apply; model tests; no hardware authentication or console validation |
 | Native CASP lowering (eight size/order variants), extended console self-test | [76a7f12](https://github.com/kbdfh98uv/Ounce2NX-MK/commit/76a7f124299ffeafc5c5f2c840ce5323b29c2e21) · [notes](research/casp.md) | Host emitter/model checks; A57 execution pending |

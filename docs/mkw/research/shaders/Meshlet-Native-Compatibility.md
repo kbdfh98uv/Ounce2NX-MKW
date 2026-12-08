@@ -27,3 +27,7 @@ python3 -I tools/shaders/o2n_mesh_extract.py "PATH_TO_DRIVE_ARCHIVE" "private/me
 ```
 
 Use shader-venv Python for Zstandard when needed. Output must stay outside public version control; share only mesh_inventory.json if needed. Check stage/key set against census, and inspect program ranges/actual NVN shader binding evidence before inferring pairs. Decode output attributes and ISBE layout; preserve per-primitive semantics, task payload, c0 resource offsets and logical stages. Implement actual offline lowering, metadata and shader pack variant ABI, mesh-output index finalization, vertex adapter, commands and bindings, and bounded GPU arena ownership/barriers. Validate generated geometry and indirect args with synthetic shaders; exercise actual draws on Switch. The 8/16/32 MiB target is per arena, not a global GPU memory guarantee; account for all in-flight allocations before enabling any runtime path. No draw stubs were enabled or replaced by this foundation.
+
+## ISBE and Deko3D follow-up
+
+[ISBE layout and backend evidence](mesh-isbe-and-backend.md): validated stage memory layout, CPU output oracle, isolated body translation path, and indirect synchronization requirements from the supplied Deko3D/Drako3D archives. No executable mesh wrapper or draw path yet.
