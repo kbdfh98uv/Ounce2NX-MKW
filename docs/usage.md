@@ -258,3 +258,5 @@ Each game keeps its logs in `games/<folder>/logs/` on the SD card.
 ## Optional offline packed RomFS (experimental fork feature)
 
 For large trees, see [packed RomFS implementation](mkw/research/ounce2nx/romfs-implementation.md). The host builds a raw image in numbered FAT32-safe parts instead of uploading loose assets. Keep the original dump locally for shader extraction. Use a fresh title built from this fork. Packed mode is not hardware-verified yet; romfs_hide and movies.pack are currently rejected in this mode.
+
+After building and verifying the image, use `python3 -I scripts/sdftp.py --via <card> push-romfs-image <profile> <packed-directory>` instead of `push-romfs`. Keep the game closed; the command verifies full contents and publishes only after staging is complete. Existing packed images are not overwritten automatically.

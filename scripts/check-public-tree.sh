@@ -35,7 +35,7 @@ fi
 # --- path rules ------------------------------------------------------------
 for f in "${files[@]}"; do
     case "$f" in
-        .env|private/*|data/*|external/*)
+        .env|private/*|data/*|external/*|.o2n-packed/*|*/.o2n-packed/*|romfs-packed-staging/*|*/romfs-packed-staging/*)
             fail "private file is tracked: $f" ;;
         *.nsp|*.nup|*.nca|*.xci|*.kip|*.romfs|*.exefs|*.tik|*.sav|*.save|*.cnmt|*.nro)
             fail "game/package file is tracked: $f" ;;

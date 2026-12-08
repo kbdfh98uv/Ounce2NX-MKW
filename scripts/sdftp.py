@@ -107,6 +107,8 @@ Commands:
                                     part is written to a temporary file in
                                     --tmp DIR first (default: the system's),
                                     since an MTP copy sends a whole file
+  push-romfs-image <profile> <directory>
+                                    publish verified packed RomFS instead of loose assets
   stage-romfs <profile> <card folder | usb | URI> [--full] [--tmp DIR]
                                     the same as --via <...> push-romfs
   rm <remote>                       delete one file under /switch/ounce2nx
@@ -138,6 +140,8 @@ console boots the chosen one; choosing one again renames it back.
 
 import glob
 import hashlib
+import json
+from pathlib import Path
 import os
 import posixpath
 import re
@@ -217,6 +221,8 @@ def romfs_units(prof):
 
 def push_romfs(card, prof, full):
     _src, dest, units = romfs_units(prof)
+    if card.exists(dest + "/.o2n-packed"):
+        die("packed RomFS is active; remove it deliberately before copying loose files")
     total = sum(u[3] for u in units)
     parts = sum(1 for u in units if PARTS_SUFFIX + "/" in u[1])
     print("RomFS -> %s on %s (%d files%s, %.2f GiB)" %
@@ -286,6 +292,49 @@ def cmd_push_romfs(card, args):
     check_dump(args[0], prof)
     park_updates(card, args[0], prof)
     push_romfs(card, prof, full)
+
+
+def publish_romfs_image(card, directory, folder, version):
+    """Publish only after full verification; never replace an active image."""
+    sys.path.insert(0, os.path.join(REPO, "tools", "host"))
+    import o2n_romfs_image as image
+    directory = Path(directory)
+    image.verify(directory)
+    m = json.loads((directory / "manifest.json").read_text())
+    if m["version"] != version or folder in (".", ".."):
+        raise o2n_card.CardError("packed RomFS version or folder mismatch")
+    top = "%s/games/%s" % (ROOT, folder)
+    sub = "updates/%d" % version if version else "base"
+    dest = "%s/%s/romfs" % (top, sub)
+    stage = "%s/%s/romfs-packed-staging" % (top, sub)
+    final = dest + "/.o2n-packed"
+    if card.exists(final) or card.exists(top + "/movies.pack"):
+        raise o2n_card.CardError("active packed RomFS or movies.pack exists; not replacing it")
+    names = [str(i) for i in range(len(m["parts"]))] + ["manifest.json", "ready"]
+    for name in names:
+        card.put(str(directory / name), stage + "/" + name, full=True)
+    if set(card.list(stage)) != set(names):
+        raise o2n_card.CardError("unexpected files in packed staging; not publishing")
+    card.mkdirs(dest)
+    if card.exists(final):
+        raise o2n_card.CardError("packed image appeared during copy; not replacing it")
+    card.rename(stage, final)
+    print("Packed RomFS published: " + final)
+
+
+def cmd_push_romfs_image(card, args):
+    if len(args) != 2:
+        die("usage: push-romfs-image <profile> <directory>")
+    profile, directory = args
+    prof = read_profile(profile)
+    check_dump(profile, prof)
+    if read_romfs_hide(profile, prof) or prof.get("movie_pack"):
+        die("packed RomFS does not support romfs_hide or movie_pack yet")
+    park_updates(card, profile, prof)
+    try:
+        publish_romfs_image(card, directory, prof["folder"], prof["version"])
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        die("packed RomFS: %s" % e)
 
 
 def cmd_stage_romfs(_card, args):
@@ -1968,6 +2017,7 @@ COMMANDS = {"ls": cmd_ls, "push-game": cmd_push_game, "push-nsp": cmd_push_nsp,
             "push-code": cmd_push_code,
             "push-settings": cmd_push_settings,
             "push-exefs": cmd_push_exefs, "push-romfs": cmd_push_romfs, "rm": cmd_rm,
+            "push-romfs-image": cmd_push_romfs_image,
             "rm-game": cmd_rm_game,
             "pull-logs": cmd_pull_logs, "pull-modules": cmd_pull_modules,
             "write-ini": cmd_write_ini,

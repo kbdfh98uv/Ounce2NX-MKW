@@ -39,3 +39,15 @@ python3 tests/romfs/test_packed.py
 - C header bounds reject truncated/extra size, overlapping tables and overflowing fields.
 
 No devkitPro in local test environment. Switch-specific romfs_boot.c/romfs_io.c/boot.c have not been compiled or executed. Next: full cross-build and actual Switch mount/read, real multi-GiB image, short reads and simultaneous requests, legacy profiles, memory telemetry. Do not mark P01/P02 verified until these pass.
+
+## Transfer command
+
+Once the verified game profile exists, use the existing card tool:
+
+```sh
+python3 -I scripts/sdftp.py --via /path/to/card push-romfs-image games/mario-kart-world private/mkw-packed
+```
+
+The command checks dump module identity against profile, numeric image version and incompatible options. It verifies the local image and performs full SHA-256 checks for every transferred file in a sibling staging directory, then renames to romfs/.o2n-packed. It refuses to replace an existing active packed image or movies.pack, and refuses unexpected staging files. Keep the game closed; if the card backend cannot rename folders use manual copy and verify before launch. Existing push-romfs refuses to upload loose assets over active packed mode. Does not delete old loose assets or existing active data. GUI automation not integrated yet.
+
+LocalCard temporary-directory smoke test passed: copied and verified synthetic 600-byte image, staging disappeared, final manifest verification passed, repeat publish refused, wrong version refused. FTP/MTP and real SD remain untested.
