@@ -54,7 +54,7 @@ static O2nMnTrace g_mesh_trace;
 static NvnProgHost*nvn_prog_host(uint32_t n){return n&&n<=4?programs+n-1:NULL;}
 static bool prog_load(NvnProgHost*p){loads++;return p->used&&p->sh[0];}
 static void dkCmdBufBindShaders(void*c,uint32_t m,const DkShader *const*s,uint32_t n){(void)c;(void)s;binds++;last_mask=m;last_n=n;}
-static void mesh_ordinary_bound(NvnQueueHost *q,uint32_t mask){o2n_mr_bound(&q->rs.mesh_restore,mask);}
+static void mesh_invalidate_compute(NvnQueueHost *q){(void)q;}
 #include "bind.h"
 static void bind_test(uint64_t ts,uint64_t ms,uint64_t direct){
     NvnShader ps={.dk_stage=4,.key=11},vs={.dk_stage=0,.key=10};NvnQueueHost q={.scratch=512};

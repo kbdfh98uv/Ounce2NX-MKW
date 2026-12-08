@@ -69,3 +69,7 @@ Use shader-venv Python for Zstandard when needed. Output must stay outside publi
 ## Native Mesh Resource State Integration
 
 [Revisioned resource state and lease-scoped uploads](mesh-resource-state.md): independent C0/C2/push revisions, bank demand from resident reflection, no repeated constant uploads on unchanged state inside a lease. Targeted host test and sanitizers passed. Full NVN2 ABI, state restoration, private pack and hardware validation remain open.
+
+## Native Mesh State Restoration
+
+[Queue-local physical clobbers and lazy restoration](mesh-state-restoration.md): 12 bytes per queue, selective shader/SSBO invalidation, restart suppression for consecutive mesh draws, no new barriers or CPU waits. Two targeted host executables passed, full integration and hardware not certified.
