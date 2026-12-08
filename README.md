@@ -1,132 +1,117 @@
+<div align="center">
+
 # Ounce2NX-MK
 
-**Experimental native Mario Kart World 1.8.0 compatibility for Nintendo Switch 1.**
+**Mario Kart World on Nintendo Switch 1 — native compatibility research**
 
-Fork of [Ounce2NX](https://github.com/traumzip/Ounce2NX), based on upstream v0.1.3 (baseline `77a4656`). This is a compatibility project, not a full-console emulator.
+[![Status: experimental](https://img.shields.io/badge/status-experimental-D97706)](docs/mkw/README.md)
+[![Target: MKW 1.8.0](https://img.shields.io/badge/target-MKW%201.8.0-2563EB)](docs/mkw/research/identity.md)
+[![Hardware: Switch 1](https://img.shields.io/badge/hardware-Switch%201-334155)](docs/mkw/README.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-64748B)](LICENSE)
 
-**Status (2026-12-07):** no Mario Kart World profile, boot, graphics or gameplay verified yet. Target: a complete playable race on a retail Switch V1 by the end of December 13, 2026 (Uruguay time). This is a goal, not a release promise. 30 FPS is a performance target, not a measured result.
+[Project status](#project-status) · [Architecture](#how-it-works) · [Development](#developer-quick-start) · [Research](docs/mkw/research/README.md) · [Contribute](CONTRIBUTING.md)
 
-## Focus
+</div>
 
-- Mario Kart World **1.8.0 only**, using a user's own NUP or matching ExeFS/RomFS.
-- Native ARM64 with selective Cortex-A57 compatibility rewrites; NVN compatibility via deko3d.
-- Fit physical memory on an 4 GB Switch V1 with compatible homebrew environment; prioritize one complete race over open-world scope.
-- One development branch: `main`. Preserve upstream profiles as references and regression fixtures.
-- No proprietary game files, keys, shader packs or raw reverse-engineering exports in this repository.
+> [!IMPORTANT]
+> **Mario Kart World is not playable in this fork yet.** There is no verified MKW build, installable game profile, gameplay demonstration or measured frame rate. This repository contains experimental compatibility code and research, not a ready-to-play port.
 
-## Development
+## What is Ounce2NX-MK?
 
-- [Working agreement and agent instructions](AGENTS.md)
-- [MKW development guide, evidence and current blocker](docs/mkw/README.md)
-- [MKW profile staging directory](games/mario-kart-world/README.md) (not an installable profile yet)
-- [Upstream profile format](docs/profile.md) and [runtime map](src/runtime/README.md)
+Ounce2NX-MK is an independent, MIT-licensed fork of [traumzip/Ounce2NX](https://github.com/traumzip/Ounce2NX), focused on Mario Kart World **1.8.0**. It aims to run the game's original ARM64 code on Nintendo Switch 1, translating unsupported instructions and graphics workloads instead of emulating an entire Switch 2.
 
-The first input required from the local dump is a verified version and module build-ID inventory. Do not invent IDs, addresses or patch words. Generate the actual profile locally using the documented upstream tool, review it, and only then commit its public metadata.
+The first milestone is one complete playable race on a stock-clock, 4 GB Switch V1. **30 FPS is a target, not a benchmark.**
 
-## Upstream capabilities and usage
+No game data is distributed. The project requires a user's own legally obtained dump and a compatible homebrew environment.
 
-The instructions below describe the inherited Ounce2NX tools and supported upstream titles; **they do not imply Mario Kart World support**.
+## Project status
 
-Ounce2NX runs Switch 2 games natively on a Switch 1, from your own game
-dumps. Each game gets its own installable NSP.
+| Component | Implementation | Evidence |
+| --- | --- | --- |
+| ARM64 CASP family | Implemented: all eight forms | [Host model tests](docs/mkw/research/casp.md); hardware pending |
+| Large RomFS | Optional packed image backend | [Portable tests](docs/mkw/research/ounce2nx/romfs-implementation.md); console pending |
+| Memory management | Lazy heap guard and physical telemetry added | [Partial integration](docs/mkw/research/ounce2nx/memory-implementation.md); terrain residency unresolved |
+| Shader extraction | BAHS reader, SARC traversal, stage census | [Synthetic host tests](docs/mkw/research/shaders/BAHS-implementation.md); actual game inventory pending |
+| Ampere → Maxwell | Existing offline translator retained | [Research](docs/mkw/research/shaders/README.md); MKW compilation pending |
+| Mesh / task shaders | Not implemented | [Fallback research](docs/mkw/research/shaders/compute-mesh.md) |
+| MKW 1.8.0 profile | Not active | [Identity verification pending](docs/mkw/research/identity.md) |
+| Boot, gameplay and performance | Not verified | No Switch 1 measurement |
 
-The game's code runs directly on the Switch 1. Ounce2NX fills in what the
-Switch 1 is missing and converts the game's shaders for its GPU.
+**Current focus:** obtain the verified 1.8.0 module and shader inventory, then resolve concrete compatibility failures. Full Switch runtime cross-build and physical console tests are still required.
 
-### Upstream games (work in progress)
+See the [development guide](docs/mkw/README.md) and [fork change history](docs/mkw/changelog.md) for the evidence behind these entries.
 
-- Pokopia
-- Mario Tennis Fever
-- Fast Fusion
+## How it works
 
-Other games are untested.
-
-## What you need
-
-- A Switch 1 with Atmosphère, signature patches and an NSP installer
-- Your own dump of the game: its `exefs` and `romfs` folders, or a `.nup`
-  file
-- Your console's keys (`prod.keys`)
-- A PC with Linux, or Windows with WSL2
-- A way to copy files to the SD card: an FTP app on the Switch, USB, or a
-  card reader
-- ffmpeg, if you want to re-encode a game's movies
-
-## Getting started
-
-1. Download `Ounce2NX-x86_64.AppImage` from [Releases](../../releases) and
-   start it:
-
-   ```bash
-   chmod +x Ounce2NX-x86_64.AppImage
-   ./Ounce2NX-x86_64.AppImage
-   ```
-
-2. In **Setup**, choose your keys file.
-3. In **Console**, choose how to reach the SD card and test the connection.
-4. In **Games**, open your game (or add one with **New game…**) and follow
-   its steps: choose the dump, build the title, build the shader pack, copy
-   everything to the console.
-5. On the Switch, install `/switch/ounce2nx/install/<Name>.nsp` with your
-   NSP installer. Then start the game from the home screen.
-
-You can change each game's settings in the **Ounce2NX** app in the homebrew
-menu.
-
-To copy the files yourself, see
-[docs/usage.md](docs/usage.md#copying-by-hand).
-
-## Windows (WSL2)
-
-Run the AppImage in WSL2 with Ubuntu.
-
-- The window needs the OpenGL drivers:
-  `sudo apt install libgl1-mesa-dri`
-- Movie re-encoding needs ffmpeg: `sudo apt install ffmpeg`
-- WSL2 gets half of your PC's memory. If a shader pack build runs out of
-  memory, give WSL2 more in WSL Settings and restart it with
-  `wsl --shutdown`.
-- Keep your dump in the Linux file system, for example in your home folder.
-  Reading from `/mnt/c` is slow.
-- USB copying is tested on Linux, not in WSL2.
-
-## Building from source
-
-With devkitPro installed:
-
-```bash
-./scripts/bootstrap.sh
-source scripts/env.sh
-make shader-tools
-make gui
+```mermaid
+flowchart TD
+    A["Own game dump: ExeFS + RomFS"] --> B["PC preparation"]
+    B --> C["Native ARM64 rewrite"]
+    B --> D["Packed RomFS image"]
+    B --> E["Ampere → GLSL → Maxwell DKSH"]
+    C --> F["Switch 1 compatibility runtime"]
+    D --> F
+    E --> F
+    F --> G["Cortex-A57 · Horizon · deko3d / Maxwell"]
 ```
 
-Details in [docs/building.md](docs/building.md). The command line tools are
-in [docs/usage.md](docs/usage.md).
+The fork builds on three core ideas:
+
+- **Native CPU execution:** rewrite unsupported ARM64 instructions ahead of execution, rather than using a guest CPU interpreter or JIT.
+- **Offline graphics translation:** extract NVN2 shaders on the PC and compile them for Maxwell with the existing Ryujinx-derived translator and patched uam.
+- **Memory-conscious execution:** retain lazy allocation and sparse GPU mappings, use a packed read-only RomFS for large file inventories, and reduce working-set pressure where supported.
+
+The current memory work is not a guarantee that MKW fits in 4 GB. The current shader work is not a guarantee of correct rendering.
+
+## Developer quick start
+
+This section is for developers, not an installation guide for a playable MKW release.
+
+```bash
+git clone https://github.com/kbdfh98uv/Ounce2NX-MK.git
+cd Ounce2NX-MK
+```
+
+Use Linux or WSL2 and follow the [toolchain setup](docs/building.md). For contributors with their own verified dump, see the [local analysis workflow](docs/mkw/research/shaders/BAHS-implementation.md).
+
+Portable checks, with the documented Python dependencies and a host C compiler:
+
+```bash
+python3 tests/cpu/test_casp.py
+python3 tests/shaders/test_agl.py
+python3 tests/romfs/test_packed.py
+python3 tests/romfs/test_transfer.py
+bash tests/memory/run.sh
+```
+
+These checks do not establish a successful Switch cross-build or a playable race.
 
 ## Documentation
 
-- [docs/gui.md](docs/gui.md): the desktop app
-- [docs/usage.md](docs/usage.md): the command line tools
-- [docs/building.md](docs/building.md): building from source
-- [docs/profile.md](docs/profile.md): game profiles
-- [docs/faq.md](docs/faq.md): questions and answers
-- [docs/licences.md](docs/licences.md): third-party licences
+| Start here | What you will find |
+| --- | --- |
+| [Development guide](docs/mkw/README.md) | Current blocker, repository layout, acceptance criteria |
+| [Fork change history](docs/mkw/changelog.md) | Changes specific to this fork |
+| [Research library](docs/mkw/research/README.md) | Source comparisons and technical findings |
+| [Profile staging](games/mario-kart-world/README.md) | Version-locked profile preparation |
+| [Contributing](CONTRIBUTING.md) | Reproducible reports and contribution rules |
+| [Upstream usage](docs/mkw/upstream-guide.md) | Inherited Ounce2NX functionality and prerequisites |
+| [Building](docs/building.md) · [CLI](docs/usage.md) · [Profiles](docs/profile.md) | Toolchain and runtime documentation |
+| [Licences](docs/licences.md) | Third-party components and notices |
+
+## Upstream and other games
+
+The original Ounce2NX project provides the foundation for this work. Its inherited Pokopia, Mario Tennis Fever and Fast Fusion profiles remain in the tree; this fork has not re-certified them. For upstream downloads and established upstream game instructions, visit [the original project](https://github.com/traumzip/Ounce2NX).
+
+This fork does not represent official upstream support for Mario Kart World.
 
 ## Legal
 
-Only use dumps of games you own, on a console you own.
-
-Ounce2NX contains no game files, keys or Nintendo code. Your keys stay on
-your PC and are only used to pack the title. What you build from your dump
-(titles, shader packs, movie packs) contains game data, so don't share it.
-
-Questions about getting games, keys or dumps will be closed.
-
-Ounce2NX is not affiliated with Nintendo. Nintendo Switch is a trademark of
-Nintendo. Game names belong to their owners.
+Use your own game dumps and console. Do not upload game files, original executables, shader binaries, encryption keys, generated titles or proprietary assets in issues or pull requests. This project is not affiliated with Nintendo or the game developers. Product and game names belong to their respective owners.
 
 ## Credits
+
+Original Ounce2NX by [traumzip and contributors](https://github.com/traumzip/Ounce2NX/graphs/contributors). Additional game-specific research references: [mkw-recomp](https://github.com/adriadam10/mkw-recomp), [nxnative](https://github.com/seedds/nxnative), and [Switch2RECOMP](https://github.com/SwitchRECOMP-Dev/Switch2RECOMP). See [research provenance](docs/mkw/research/README.md) for reuse and licensing boundaries.
 
 - [devkitPro](https://devkitpro.org/), [libnx](https://github.com/switchbrew/libnx),
   deko3d and uam: toolchain, system library and graphics
@@ -157,3 +142,4 @@ Licence texts: [docs/licences.md](docs/licences.md).
 ## License
 
 MIT, see [LICENSE](LICENSE).
+

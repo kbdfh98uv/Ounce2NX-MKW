@@ -1,10 +1,10 @@
 # Mario Kart World 1.8.0 development
 
-## Current status (2026-12-07)
+## Current status (2026-12-08)
 
-Baseline: upstream Ounce2NX v0.1.3, commit 77a4656. No verified MKW module inventory, active profile, boot log, shader pack or hardware gameplay result. The first blocker is identifying the exact local dump and generating an appropriately version-locked profile. The repository currently has only the three upstream game profiles.
+Upstream baseline: Ounce2NX v0.1.3, commit 77a4656. Fork implementations now include packed RomFS, mandatory lazy mode and kernel telemetry, BAHS extraction/census, and native CASP lowering. Host checks are documented in the linked research notes; full Switch cross-build and actual game execution remain unverified. No active MKW profile or verified local module/shader inventory yet.
 
-Deadline target: one complete playable race by 2026-12-13 23:59 America/Montevideo. No promise of completion. Keep a single rolling blocker rather than a numbered roadmap.
+Current blocker: obtain actual 1.8.0 identity and extraction results, then address demonstrated compatibility failures. First milestone: a complete playable race on stock Switch V1. 30 FPS is a target only. Keep a single rolling blocker rather than a numbered roadmap.
 
 ## Where work belongs
 
@@ -37,7 +37,7 @@ Read the [reference research and integration map](research/README.md) before imp
 - [Switch2RECOMP](https://github.com/SwitchRECOMP-Dev/Switch2RECOMP): selective instruction/ABI research, not a replacement runtime.
 - OpenCode and Ghidra: local analysis tools, not assumed available in CI or in remote chat.
 
-Check each reference's current license and exact revision before importing anything. No external code has been integrated by the organizational or research commits.
+Check each reference's current license and exact revision before importing anything. The BAHS reader subsequently adapted MIT-licensed nxnative code with attribution; see the [implementation notes](research/shaders/BAHS-implementation.md).
 
 ## Local handoff: first useful experiment
 
@@ -64,9 +64,13 @@ Switch V1, 4 GB physical memory, stock clocks first; record actual available app
 | Item | Status |
 | --- | --- |
 | Exact version and module build IDs | Pending local dump |
-| Runtime and shader tools build | Not tested in this fork |
-| Shader extraction/translation | Not tested for MKW |
+| Packed RomFS | Implemented, portable tests reported; console validation pending |
+| Mandatory lazy heap and telemetry | Implemented, host parser tests reported; game-specific memory work incomplete |
+| BAHS and all-stage census | Implemented, synthetic host tests reported; actual game inventory pending |
+| CASP | Implemented, host model tests reported; real A57 concurrency pending |
+| Full runtime and shader tools build | Not verified in this fork |
+| Actual MKW shader compilation | Not tested |
 | Boot/menu/race on Switch V1 | Not tested |
 | Memory and FPS | Not measured |
 
-Update the ledger with actual results, not estimated completion percentages. Current next action: obtain verified metadata and generate the real profile.
+See [fork change history](changelog.md), [research library](research/README.md) and the [public status table](../../README.md#project-status). Update evidence with actual results, not estimated completion percentages.

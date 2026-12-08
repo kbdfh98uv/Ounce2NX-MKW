@@ -1,0 +1,12 @@
+# Fork change history
+
+Unreleased development changes, relative to upstream Ounce2NX v0.1.3. This is not a release announcement. The upstream [CHANGELOG](../../CHANGELOG.md) is retained unchanged for its release tooling.
+
+| Change | Source | Verification scope |
+| --- | --- | --- |
+| Native CASP lowering (eight size/order variants), extended console self-test | [76a7f12](https://github.com/kbdfh98uv/Ounce2NX-MK/commit/76a7f124299ffeafc5c5f2c840ce5323b29c2e21) · [notes](research/casp.md) | Host emitter/model checks; A57 execution pending |
+| BAHS parser, nested SARC traversal, stage census and identity guard | [3c3fdbf](https://github.com/kbdfh98uv/Ounce2NX-MK/commit/3c3fdbf6516e0f53f4e318162bb057af17709164) · [notes](research/shaders/BAHS-implementation.md) | Synthetic host checks; actual dump pending |
+| Mandatory lazy heap and raw kernel memory diagnostics | [d0ad3ed](https://github.com/kbdfh98uv/Ounce2NX-MK/commit/d0ad3ed17ce23356752f47ba2f7b26aa6f60a09d) · [notes](research/ounce2nx/memory-implementation.md) | Host parser checks; runtime validation pending |
+| PC-built packed RomFS, split storage, verification and transfer | [8b097f8](https://github.com/kbdfh98uv/Ounce2NX-MK/commit/8b097f8026a2dfdbcdbc296ed8045659d570c806) · [35914e4](https://github.com/kbdfh98uv/Ounce2NX-MK/commit/35914e4e69578842d718f6a51074afeeed865c1c) · [cdbc913](https://github.com/kbdfh98uv/Ounce2NX-MK/commit/cdbc913f8a1c14c8f75d37122039843bbdc41fd9) · [notes](research/ounce2nx/romfs-implementation.md) | Portable layout/transfer checks; console pending |
+
+No verified game profile, MKW build, shader pack, first boot or performance result yet. Consult the individual notes for the exact test scope and remaining limitations.
