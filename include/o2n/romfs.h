@@ -153,3 +153,10 @@ int o2n_rovl_parse(const uint8_t *d, size_t n, uint64_t pack_size, O2nRovlEntry 
    entry, then offset. Safe on game threads. */
 uint64_t o2n_rovl_piece(const O2nRovl *ov, uint32_t n, uint32_t entry, uint64_t off, uint64_t len,
                         uint64_t *pack, uint32_t *index);
+
+/* Optional offline standard RomFS image, split into fixed FAT32-safe parts.
+   The 24-byte ready record is magic, u32 numeric version, u32 parts, u64 size. */
+#define O2N_ROMFS_PACKED_DIR ".o2n-packed"
+#define O2N_ROMFS_PACKED_PART 0xFFFF0000ULL
+#define O2N_ROMFS_PACKED_READY 24u
+bool o2n_romfs_packed_header_valid(const uint8_t *h, uint64_t size);

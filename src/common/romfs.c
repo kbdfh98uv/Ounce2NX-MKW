@@ -487,3 +487,26 @@ uint64_t o2n_rovl_piece(const O2nRovl *ov, uint32_t n, uint32_t entry, uint64_t 
     }
     return len;
 }
+
+/* The offline writer uses the same canonical contiguous table layout as
+   o2n_romfs_build. Validate sizes without loading the tables. */
+bool o2n_romfs_packed_header_valid(const uint8_t *h, uint64_t size)
+{
+    if (!h || size < O2N_ROMFS_PARTITION || o2n_rd64(h) != O2N_ROMFS_HEADER_SIZE ||
+        o2n_rd64(h + 0x48) != O2N_ROMFS_PARTITION) {
+        return false;
+    }
+    uint64_t end = o2n_rd64(h + 8);
+    if (end < O2N_ROMFS_PARTITION || (end & 3) || end > size) {
+        return false;
+    }
+    for (unsigned i = 0; i < 4; i++) {
+        uint64_t off = o2n_rd64(h + 8 + i * 16), n = o2n_rd64(h + 16 + i * 16);
+        if (off != end || n > UINT32_MAX || (n & 3) || n > size - end ||
+            (i != 3 && n < (i == 1 ? 24u : 12u))) {
+            return false;
+        }
+        end += n;
+    }
+    return end == size;
+}

@@ -3,6 +3,7 @@
 #include <switch.h>
 
 #include <dirent.h>
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -12,6 +13,7 @@
 #include "o2n/ipc.h"
 #include "o2n/log.h"
 #include "o2n/romfs_io.h"
+#include "o2n/util.h"
 
 /* Files and folders; files past O2N_ROMFS_OPEN_AT_BOOT are opened when first
    read, so this bounds only the walk's and the image's memory (some MiB). */
@@ -336,6 +338,130 @@ static bool open_parts(FsFileSystem *sd, const char *path, const Walk *w, uint32
     g_handles[i].parts = &g_part_handles[first];
     g_handles[i].part_sizes = &g_part_sizes[first];
     return true;
+}
+
+/* Packed image lives inside the selected version's romfs directory. Its
+   presence opts in; an invalid image must never fall back to loose files. */
+static FsFile g_packed_files[O2N_ROMFS_PART_MAX];
+static O2nRomfsHandle g_packed_parts[O2N_ROMFS_PART_MAX], g_packed_handle;
+static uint64_t g_packed_sizes[O2N_ROMFS_PART_MAX];
+
+bool o2n_romfs_packed_requested(const char *dir)
+{
+    char path[O2N_PATH_MAX];
+    struct stat st;
+    if (!dir || !dir[0]) {
+        return false;
+    }
+    if (!o2n_path_join(path, sizeof(path), dir, O2N_ROMFS_PACKED_DIR)) {
+        return true;
+    }
+    if (stat(path, &st) == 0) {
+        return true;
+    }
+    return errno != ENOENT;
+}
+
+bool o2n_romfs_packed_start(const char *dir, uint32_t version)
+{
+    char root[O2N_PATH_MAX], path[O2N_PATH_MAX];
+    uint8_t ready[O2N_ROMFS_PACKED_READY], header[O2N_ROMFS_HEADER_SIZE], raw[O2N_ROMFS_HEADER_SIZE];
+    uint32_t count = 0, opened = 0;
+    uint64_t total = 0, got = 0;
+    FILE *f = NULL;
+    FsFileSystem *sd = fsdevGetDeviceFileSystem("sdmc");
+    if (!sd || !dir || strncmp(dir, "sdmc:", 5) ||
+        !o2n_path_join(root, sizeof(root), dir, O2N_ROMFS_PACKED_DIR) ||
+        !o2n_path_join(path, sizeof(path), root, "ready")) {
+        goto bad;
+    }
+    f = fopen(path, "rb");
+    if (!f || fread(ready, 1, sizeof(ready), f) != sizeof(ready) || fgetc(f) != EOF ||
+        ferror(f) || memcmp(ready, "O2NRFS01", 8) || o2n_rd32(ready + 8) != version) {
+        goto bad;
+    }
+    fclose(f);
+    f = NULL;
+    count = o2n_rd32(ready + 12);
+    total = o2n_rd64(ready + 16);
+    if (!count || count > O2N_ROMFS_PART_MAX || total < O2N_ROMFS_PARTITION ||
+        total > count * O2N_ROMFS_PACKED_PART ||
+        total <= (count - 1) * O2N_ROMFS_PACKED_PART) {
+        goto bad;
+    }
+    /* Reject stale, extra or missing numbered parts, not just a truncated last
+       part. The JSON manifest is host-side; ready is the mount record. */
+    DIR *d = opendir(root);
+    if (!d) {
+        goto bad;
+    }
+    uint64_t seen = 0;
+    bool names_ok = true;
+    struct dirent *de;
+    while ((de = readdir(d)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..") ||
+            !strcmp(de->d_name, "ready") || !strcmp(de->d_name, "manifest.json")) {
+            continue;
+        }
+        int k = o2n_romfs_part_index(de->d_name);
+        if (k < 0 || (uint32_t)k >= count || (seen & (1ull << k))) {
+            names_ok = false;
+            break;
+        }
+        seen |= 1ull << k;
+    }
+    closedir(d);
+    if (!names_ok || seen != (count == 64 ? UINT64_MAX : (1ull << count) - 1)) {
+        goto bad;
+    }
+    for (uint32_t i = 0; i < count; i++) {
+        char name[16];
+        snprintf(name, sizeof(name), "%u", i);
+        if (!o2n_path_join(path, sizeof(path), root, name) ||
+            R_FAILED(fsFsOpenFile(sd, path + 5, FsOpenMode_Read, &g_packed_files[i]))) {
+            goto bad;
+        }
+        opened++;
+        s64 size = 0;
+        uint64_t expected = i + 1 == count ? total - i * O2N_ROMFS_PACKED_PART :
+                                            O2N_ROMFS_PACKED_PART;
+        if (R_FAILED(fsFileGetSize(&g_packed_files[i], &size)) || size < 0 ||
+            (uint64_t)size != expected) {
+            goto bad;
+        }
+        g_packed_sizes[i] = expected;
+        g_packed_parts[i] = (O2nRomfsHandle){g_packed_files[i].s.session,
+                                             g_packed_files[i].s.object_id, 0, NULL, NULL};
+    }
+    if (R_FAILED(fsFileRead(&g_packed_files[0], 0, header, sizeof(header), FsReadOption_None, &got)) ||
+        got != sizeof(header) || !o2n_romfs_packed_header_valid(header, total)) {
+        goto bad;
+    }
+    got = 0;
+    if (o2n_romfs_file_read(&g_packed_parts[0], 0, (uint64_t)(uintptr_t)raw, sizeof(raw), &got) ||
+        got != sizeof(raw) || memcmp(header, raw, sizeof(raw))) {
+        goto bad;
+    }
+    g_packed_handle = g_packed_parts[0];
+    g_packed_handle.nparts = count;
+    g_packed_handle.parts = g_packed_parts;
+    g_packed_handle.part_sizes = g_packed_sizes;
+    o2n_romfs_io_set_packed(&g_packed_handle, total);
+    g_storage.size = total;
+    g_storage.read = o2n_romfs_io_read;
+    o2n_ipc_set_rom_storage(&g_storage);
+    O2N_INFO("romfs: packed image, %u parts, 0x%lx bytes, version %u; served without loose walk",
+             count, (unsigned long)total, version);
+    return true;
+bad:
+    if (f) {
+        fclose(f);
+    }
+    while (opened) {
+        fsFileClose(&g_packed_files[--opened]);
+    }
+    O2N_ERR("romfs: packed image invalid, incomplete or mismatched; not served");
+    return false;
 }
 
 bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide)

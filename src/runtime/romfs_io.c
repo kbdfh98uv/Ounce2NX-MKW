@@ -20,6 +20,8 @@
 #define ODD_LOGS 8
 
 static const O2nRomfsImage *g_img;
+static const O2nRomfsHandle *g_packed;
+static uint64_t g_packed_size;
 static const O2nRomfsHandle *g_handles;
 static const char *const *g_names;
 static O2nRomfsFileStat *g_fstat;
@@ -70,7 +72,7 @@ static void log_one_recent(const O2nRomfsImage *img, const char *why, uint32_t a
                            const Recent *r)
 {
     O2nRomfsSpan s;
-    if (o2n_romfs_span(img, r->off, r->size ? r->size : 1, &s) && s.kind == O2N_ROMFS_SPAN_FILE) {
+    if (img && o2n_romfs_span(img, r->off, r->size ? r->size : 1, &s) && s.kind == O2N_ROMFS_SPAN_FILE) {
         O2N_INFO("romfs: %s read %u reads ago: 0x%x bytes of %s at +0x%lx into 0x%lx..0x%lx",
                  why, ago, r->size, name_of(img->files[s.file].entry), (unsigned long)s.file_off,
                  (unsigned long)r->addr, (unsigned long)(r->addr + r->size));
@@ -85,7 +87,7 @@ static void log_one_recent(const O2nRomfsImage *img, const char *why, uint32_t a
 void o2n_romfs_io_log_recent(uint64_t lo, uint64_t hi, uint32_t max, uint32_t latest)
 {
     const O2nRomfsImage *img = __atomic_load_n(&g_img, __ATOMIC_ACQUIRE);
-    if (!img) {
+    if (!img && !__atomic_load_n(&g_packed, __ATOMIC_ACQUIRE)) {
         return;
     }
     uint32_t next = __atomic_load_n(&g_recent_next, __ATOMIC_ACQUIRE);
@@ -144,6 +146,12 @@ void o2n_romfs_io_set(const O2nRomfsImage *img, const O2nRomfsHandle *handles,
     g_names = names;
     g_fstat = stats;
     __atomic_store_n(&g_img, img, __ATOMIC_RELEASE);
+}
+
+void o2n_romfs_io_set_packed(const O2nRomfsHandle *handle, uint64_t size)
+{
+    g_packed_size = size;
+    __atomic_store_n(&g_packed, handle, __ATOMIC_RELEASE);
 }
 
 static const char *name_of(uint32_t entry)
@@ -561,8 +569,48 @@ uint32_t o2n_romfs_io_read_file(uint32_t entry, uint64_t off, uint64_t addr, uin
     return g_handles ? own_read(entry, off, addr, size) : O2N_FS_RC_OUT_OF_RANGE;
 }
 
+static uint32_t read_complete(uint64_t t0, uint64_t asked)
+{
+    uint64_t dt = armGetSystemTick() - t0;
+    __atomic_add_fetch(&g_read_ticks, dt, __ATOMIC_RELAXED);
+    uint64_t m = __atomic_load_n(&g_read_max, __ATOMIC_RELAXED);
+    while (dt > m &&
+           !__atomic_compare_exchange_n(&g_read_max, &m, dt, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
+    }
+    __atomic_add_fetch(&g_reads, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&g_bytes, asked, __ATOMIC_RELAXED);
+    return 0;
+}
+
+/* One raw IFile read at a time, with explicit offsets. No shared seek,
+   allocator, newlib or libnx thread state on guest threads. */
+static uint32_t packed_read(const O2nRomfsHandle *h, uint64_t off, uint64_t addr, uint64_t size)
+{
+    if (off > g_packed_size || size > g_packed_size - off ||
+        size > UINT64_MAX - addr) {
+        return O2N_FS_RC_OUT_OF_RANGE;
+    }
+    const uint64_t asked = size, t0 = armGetSystemTick();
+    note_recent(off, addr, size);
+    while (size) {
+        uint64_t got = 0, n = size < 0x400000u ? size : 0x400000u;
+        uint32_t rc = file_read(h, off, addr, n, &got);
+        if (rc || !got || got > n) {
+            return rc ? rc : O2N_FS_RC_OUT_OF_RANGE;
+        }
+        off += got;
+        addr += got;
+        size -= got;
+    }
+    return read_complete(t0, asked);
+}
+
 uint32_t o2n_romfs_io_read(uint64_t off, uint64_t addr, uint64_t size)
 {
+    const O2nRomfsHandle *packed = __atomic_load_n(&g_packed, __ATOMIC_ACQUIRE);
+    if (packed) {
+        return packed_read(packed, off, addr, size);
+    }
     const O2nRomfsImage *img = __atomic_load_n(&g_img, __ATOMIC_ACQUIRE);
     if (!img) {
         return O2N_FS_RC_OUT_OF_RANGE;
@@ -619,13 +667,5 @@ uint32_t o2n_romfs_io_read(uint64_t off, uint64_t addr, uint64_t size)
         addr += s.len;
         size -= s.len;
     }
-    uint64_t dt = armGetSystemTick() - t0;
-    __atomic_add_fetch(&g_read_ticks, dt, __ATOMIC_RELAXED);
-    uint64_t m = __atomic_load_n(&g_read_max, __ATOMIC_RELAXED);
-    while (dt > m &&
-           !__atomic_compare_exchange_n(&g_read_max, &m, dt, true, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {
-    }
-    __atomic_add_fetch(&g_reads, 1, __ATOMIC_RELAXED);
-    __atomic_add_fetch(&g_bytes, asked, __ATOMIC_RELAXED);
-    return 0;
+    return read_complete(t0, asked);
 }

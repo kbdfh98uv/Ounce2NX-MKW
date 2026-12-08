@@ -109,3 +109,8 @@ bool o2n_romfs_start(const char *dir, const char *const *hide, uint32_t nhide);
    it is there; each range is checked against the file's size and original
    bytes and left out with a log line when they differ. */
 void o2n_romfs_overlay_start(const char *path);
+
+/* Packed mode: immutable handles live for the process, no per-file state. */
+void o2n_romfs_io_set_packed(const O2nRomfsHandle *handle, uint64_t size);
+bool o2n_romfs_packed_requested(const char *dir);
+bool o2n_romfs_packed_start(const char *dir, uint32_t version);

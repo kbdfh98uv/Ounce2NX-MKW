@@ -2042,7 +2042,20 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     for (uint32_t i = 0; i < gi->romfs_hide_count; i++) {
         hide[i] = gi->romfs_hide[i];
     }
-    if (o2n_romfs_start(g_b.dump.romfs, hide, gi->romfs_hide_count)) {
+    if (o2n_romfs_packed_requested(g_b.dump.romfs)) {
+        char ovl[O2N_PATH_MAX];
+        struct stat st;
+        int n = snprintf(ovl, sizeof(ovl), "%s/%s/%s", O2N_GAMES_DIR, game, O2N_ROVL_NAME);
+        if (g_b.dump.romfs_version != g_b.dump.exefs_version) {
+            FAIL("packed RomFS update does not match ExeFS");
+        }
+        if (gi->romfs_hide_count || n < 0 || n >= (int)sizeof(ovl) || stat(ovl, &st) == 0) {
+            FAIL("packed RomFS does not yet support romfs_hide or movies.pack");
+        }
+        if (!o2n_romfs_packed_start(g_b.dump.romfs, g_b.dump.exefs_version)) {
+            FAIL("packed RomFS invalid or incomplete");
+        }
+    } else if (o2n_romfs_start(g_b.dump.romfs, hide, gi->romfs_hide_count)) {
         /* Ranges of RomFS files served from movies.pack (o2n/romfs.h). */
         char ovl[O2N_PATH_MAX];
         if (snprintf(ovl, sizeof(ovl), "%s/%s/%s", O2N_GAMES_DIR, game, O2N_ROVL_NAME) <
