@@ -15,7 +15,7 @@ import verify_mkw_identity as verifier
 
 
 GAME_PROGRAM_ID = 0x0100C3F00006E000
-PROFILE_TITLE_ID = 0x0100C9F0C09B2000
+PROFILE_TITLE_ID = 0x0100A9F0C09B2000
 
 
 def make_fixture(root):
