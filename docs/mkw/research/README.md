@@ -27,3 +27,7 @@ The upstream snapshots report results on PC/Mac; none establishes gameplay, memo
 ## Ampere-to-Maxwell deep dive
 
 [Shader research](shaders/README.md): reproduced missing BAHS extraction; source maps, compute limits, mesh and devkit assessment. Read before changing shader tools.
+
+## CPU boot blocker
+
+[CASP research](casp.md): reproduced the reported opcode rejection, investigated native 128-bit atomic lowering and alternatives. Implementation awaiting decision.
