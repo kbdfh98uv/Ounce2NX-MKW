@@ -6955,6 +6955,7 @@ static const char *const k_op_name[OP_COUNT] = {
     [OP_EVENT] = "event",                   [OP_CLEAR_BUF] = "clear buffer",
     [OP_MULTI_DRAW_COUNT] = "DRAW indirect count",
     [OP_SEP_TEXTURE] = "separate texture",  [OP_SEP_SAMPLER] = "separate sampler",
+    [OP_MESH_PUSH] = "mesh push snapshot", [OP_MESH_DEFERRED_HANDLES] = "mesh deferred handles",
 };
 
 /* The CPU address of a GPU address: a pool's whole block, or one of its
@@ -11450,6 +11451,41 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     case OP_PROGRAM:
         bind_program(q, pl);
         break;
+    case OP_MESH_PUSH: {
+        const RecMeshPush *r = pl;
+        if (size < sizeof(*r) || r->group > 1 || r->size > size - sizeof(*r) ||
+            !o2n_mb_push_write(&rs->mesh_push[r->group], r->selector, r->offset, r->size, r->data)) {
+            rs->mesh_resource_fault = true;
+            ONCE("NVN: invalid mesh push record; mesh bindings not usable");
+        }
+        break;
+    }
+    case OP_MESH_DEFERRED_HANDLES: {
+        const RecMeshDeferred *r = pl;
+        if (size != sizeof(*r) || !o2n_mb_handle_range(r->stage, r->kind, r->first, r->count)) {
+            rs->mesh_resource_fault = true;
+            break;
+        }
+        const uint32_t *snapshot = NULL;
+        if (rs->mesh_deferred) {
+            if (!o2n_mb_defer_read(rs->mesh_deferred, &rs->mesh_deferred_cursor,
+                                  r->stage, r->kind, r->first, r->count, &snapshot)) {
+                rs->mesh_resource_fault = true;
+                ONCE("NVN: deferred mesh snapshot does not match submitted list");
+                break;
+            }
+        } else if (!r->source || (r->source & 7u) ||
+                   !o2n_gate_readable(r->source, (uint64_t)r->count * 8)) {
+            rs->mesh_resource_fault = true;
+            ONCE("NVN: invalid deferred mesh handle source");
+            break;
+        }
+        const uint64_t *source = (const uint64_t *)(uintptr_t)r->source;
+        for (uint32_t i = 0; i < r->count; ++i)
+            (void)o2n_mb_record_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
+                                       r->kind, r->first + i, snapshot ? snapshot[i] : source[i]);
+        break;
+    }
     case OP_UBO:
     case OP_SSBO: {
         const RecBuffer *r = pl;
@@ -12134,12 +12170,15 @@ static void fp_present(uint32_t qslot);
    nvnQueuePresentTexture takes it when the game presents). */
 static uint32_t g_present_group;
 
-static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint32_t flags)
+static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint32_t flags,
+                       const O2nMbDeferred *mesh_deferred)
 {
     NvnQueueHost *q = &g_nvn.queues[slot - 1];
     if (!q->q) {
         return k_fail;
     }
+    q->rs.mesh_deferred = mesh_deferred;
+    q->rs.mesh_deferred_cursor = 0;
     q->rs.unshown = (flags & NVN_SUBMIT_UNSHOWN) != 0;
     q->rs.pgate = nvn_pgate_on();
     /* Both stay as they are from the start; rx_set writes only a change. */
@@ -12172,6 +12211,11 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
         g_rp[un].ticks += armGetSystemTick() - rp_t0;
         g_rp[un].recs += q->records - rp_r0;
     }
+    if (mesh_deferred && q->rs.mesh_deferred_cursor != mesh_deferred->used) {
+        q->rs.mesh_resource_fault = true;
+        ONCE("NVN: unconsumed deferred mesh snapshot");
+    }
+    q->rs.mesh_deferred = NULL;
     g_split[slot - 1].on = false;
     if (g_split[slot - 1].timed) {
         fp_mark(q, O2N_PT_SUBMIT_END);
@@ -16282,6 +16326,7 @@ bool o2n_nvn_post_step(void)
     NvnCall c = e->c;
     if (c.op == NC_SUBMIT) {
         c.p[0] = e->handles; /* the entry stays until tail moves past it */
+        c.p[1] = &e->mesh_deferred;
     }
     o2n_nvn_service(&c);
     if (c.op == NC_QUEUE_FENCE) {
@@ -16577,7 +16622,7 @@ static uint32_t service_call(NvnCall *c)
         r = qok ? queue_fini(q) : k_fail;
         break;
     case NC_SUBMIT:
-        r = qok ? submit(q, (uint32_t)c->a[1], c->p[0], (uint32_t)c->a[2]) : k_fail;
+        r = qok ? submit(q, (uint32_t)c->a[1], c->p[0], (uint32_t)c->a[2], c->p[1]) : k_fail;
         break;
     case NC_QUEUE_FENCE: {
         uint32_t s = (uint32_t)c->a[1];

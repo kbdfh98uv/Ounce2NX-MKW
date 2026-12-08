@@ -389,6 +389,34 @@ static uint32_t rpc(NvnCall *c)
 /* --- queued queue work (nvn_priv.h NvnPost) ------------------------------------------- */
 
 NvnPost g_nvn_post;
+/* Ordinary titles never take the additional snapshot walk. Once a mesh
+   deferred bind is recorded, capture only its handle values at submit. */
+static bool g_mesh_deferred_seen;
+typedef struct { O2nMbDeferred *out; bool ok; } MeshDeferredCapture;
+static void mesh_deferred_capture(void *ctx, uint32_t op, const void *pl, uint32_t size)
+{
+    MeshDeferredCapture *c = ctx;
+    if (!c->ok || op != OP_MESH_DEFERRED_HANDLES) return;
+    if (size != sizeof(RecMeshDeferred)) { c->ok = false; return; }
+    const RecMeshDeferred *r = pl;
+    c->ok = o2n_mb_handle_range(r->stage, r->kind, r->first, r->count) &&
+            r->source && !(r->source & 7u) &&
+            o2n_gate_readable(r->source, (uint64_t)r->count * 8) &&
+            o2n_mb_defer_append(c->out, r->stage, r->kind, r->first, r->count,
+                               (const uint64_t *)(uintptr_t)r->source);
+}
+static bool mesh_deferred_snapshot(O2nMbDeferred *out, const uint64_t *handles, uint32_t n)
+{
+    out->used = 0;
+    if (!__atomic_load_n(&g_mesh_deferred_seen, __ATOMIC_ACQUIRE)) return true;
+    MeshDeferredCapture c = {out, true};
+    for (uint32_t i = 0; i < n && c.ok; ++i) {
+        O2nNvnWalk w;
+        o2n_nvn_cmd_walk_inline(handles[i], mesh_deferred_capture, &c, &w);
+        if (w.bad) c.ok = false;
+    }
+    return c.ok;
+}
 
 bool o2n_nvn_post_busy(void)
 {
@@ -442,6 +470,13 @@ static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
         post_lock(&p->lock);
     }
     NvnPostEntry *e = &p->e[p->head % NVN_POST_SLOTS];
+    if (c->op == NC_SUBMIT && !mesh_deferred_snapshot(&e->mesh_deferred, h, n)) {
+        /* The existing synchronous fallback reads deferred values before
+           returning to the game. Never publish a partial snapshot. */
+        post_unlock(&p->lock);
+        __atomic_add_fetch(&p->sync_calls, 1, __ATOMIC_RELAXED);
+        return false;
+    }
     e->c = *c;
     for (uint32_t i = 0; i < n; i++) {
         e->handles[i] = h[i];
@@ -6925,12 +6960,32 @@ S2(nvnCommandBufferBindAccelerationStructures, S2_RT)
 S2(nvnCommandBufferBindAccelerationStructuresDeferred, S2_RT)
 S2(nvnCommandBufferBindDeviceMessageBuffer, S2_DEVCMD)
 S2(nvnCommandBufferBindDeviceMessageBufferDeferred, S2_DEVCMD)
-S2(nvnCommandBufferBindImagesDeferred, S2_S2U)
-S2(nvnCommandBufferBindSeparateSamplersDeferred, S2_S2U)
-S2(nvnCommandBufferBindSeparateTexturesDeferred, S2_S2U)
+/* Known handle-array ABI, mesh stages only. Conventional deferred APIs
+   retain their previous unsupported behavior until independently validated. */
+static void put_mesh_deferred(O2nNvnCmd *c, int st, int first, int n,
+                              const uint64_t *h, unsigned kind)
+{
+    if (st != O2N_MB_TASK && st != O2N_MB_MESH) {
+        ONCE("NVN: conventional deferred handles are not implemented");
+        return;
+    }
+    if (!n) return;
+    RecMeshDeferred *r = PUT(c, OP_MESH_DEFERRED_HANDLES, RecMeshDeferred);
+    if (!r) return;
+    r->stage = (uint32_t)st; r->kind = kind; r->first = (uint32_t)first;
+    r->count = (uint32_t)n; r->source = (uint64_t)(uintptr_t)h;
+    __atomic_store_n(&g_mesh_deferred_seen, true, __ATOMIC_RELEASE);
+}
+static void nvnCommandBufferBindImagesDeferred(O2nNvnCmd *c, int st, int first, int n, const uint64_t *h)
+{ put_mesh_deferred(c, st, first, n, h, 1); }
+static void nvnCommandBufferBindSeparateSamplersDeferred(O2nNvnCmd *c, int st, int first, int n, const uint64_t *h)
+{ put_mesh_deferred(c, st, first, n, h, 3); }
+static void nvnCommandBufferBindSeparateTexturesDeferred(O2nNvnCmd *c, int st, int first, int n, const uint64_t *h)
+{ put_mesh_deferred(c, st, first, n, h, 2); }
 S2(nvnCommandBufferBindShadingRateImage, S2_VRS)
 S2(nvnCommandBufferBindStorageBuffersDeferred, S2_S2U)
-S2(nvnCommandBufferBindTexturesDeferred, S2_S2U)
+static void nvnCommandBufferBindTexturesDeferred(O2nNvnCmd *c, int st, int first, int n, const uint64_t *h)
+{ put_mesh_deferred(c, st, first, n, h, 0); }
 S2(nvnCommandBufferBindUniformBuffersDeferred, S2_S2U)
 S2(nvnCommandBufferBuildAccelerationStructures, S2_RT)
 S2(nvnCommandBufferCompactAccelerationStructure, S2_RT)
@@ -6951,9 +7006,27 @@ S2(nvnCommandBufferMultiDrawMeshTasks3DIndirectCount, S2_MESH)
 S2(nvnCommandBufferMultiDrawMeshTasksIndirect, S2_MESH)
 S2(nvnCommandBufferMultiDrawMeshTasksIndirectCount, S2_MESH)
 S2(nvnCommandBufferOverrideSubtileSize, S2_DTM)
-S2(nvnCommandBufferPushComputeConstants, S2_S2U)
+/* Retain raw selector and bytes, without assuming that selector == stage.
+   Reference implementations disagree on the bank mapping. */
+static void put_mesh_push(O2nNvnCmd *c, unsigned group, uint64_t selector,
+                          uint64_t off, uint64_t n, const void *data)
+{
+    if (!n) return;
+    bool valid = selector < O2N_MB_PUSH_BLOCKS && off <= O2N_MB_PUSH_BLOCK_BYTES &&
+                 n <= O2N_MB_PUSH_BLOCK_BYTES - off && data;
+    uint32_t bytes = valid ? (uint32_t)n : 0;
+    RecMeshPush *r = o2n_nvn_cmd_put(c, OP_MESH_PUSH, sizeof(*r) + bytes);
+    if (!r) return;
+    r->group = group; r->selector = valid ? (uint32_t)selector : UINT32_MAX;
+    r->offset = valid ? (uint32_t)off : 0; r->size = bytes;
+    if (valid) o2n_memcpy(r->data, data, bytes);
+    else ONCE("NVN: raw mesh push range unsupported; mesh resource fault recorded");
+}
+static void nvnCommandBufferPushComputeConstants(O2nNvnCmd *c, uint64_t selector, uint64_t off, uint64_t n, const void *data)
+{ put_mesh_push(c, 1, selector, off, n, data); }
 S2(nvnCommandBufferPushComputeConstantsDeferred, S2_S2U)
-S2(nvnCommandBufferPushGraphicsConstants, S2_S2U)
+static void nvnCommandBufferPushGraphicsConstants(O2nNvnCmd *c, uint64_t selector, uint64_t off, uint64_t n, const void *data)
+{ put_mesh_push(c, 0, selector, off, n, data); }
 S2(nvnCommandBufferPushGraphicsConstantsDeferred, S2_S2U)
 S2(nvnCommandBufferRelocateAccelerationStructure, S2_RT)
 S2(nvnCommandBufferResetDeviceMessageBuffer, S2_DEVCMD)

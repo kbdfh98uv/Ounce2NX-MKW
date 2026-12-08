@@ -96,3 +96,70 @@ void o2n_mb_diff(const O2nMbBinds *a,const O2nMbBinds *b,uint32_t dirty[4]) {
         } dirty[k]=d;
     }
 }
+
+
+bool o2n_mb_push_write(O2nMbPush *p,unsigned block,size_t off,size_t n,const void *data) {
+    if(!p||block>=O2N_MB_PUSH_BLOCKS||off>O2N_MB_PUSH_BLOCK_BYTES||
+       n>O2N_MB_PUSH_BLOCK_BYTES-off||(n&&!data)) return false;
+    if(n) memcpy(p->bytes[block]+off,data,n);
+    return true;
+}
+bool o2n_mb_handle_range(unsigned stage,unsigned kind,unsigned first,unsigned count) {
+    static const unsigned sizes[]={32,8,128,128};
+    return base(stage)&&kind<4&&first<=sizes[kind]&&count<=sizes[kind]-first;
+}
+static uint32_t defer_tag(unsigned stage,unsigned kind,unsigned first,unsigned count) {
+    return stage | (kind<<4) | (first<<8) | (count<<16);
+}
+bool o2n_mb_defer_append(O2nMbDeferred *d,unsigned stage,unsigned kind,unsigned first,unsigned count,const uint64_t *h) {
+    if(!d||!o2n_mb_handle_range(stage,kind,first,count)||(count&&(!h||((uintptr_t)h&7)))||
+       d->used>O2N_MB_DEFER_WORDS||count+1>O2N_MB_DEFER_WORDS-d->used) return false;
+    unsigned at=d->used;
+    d->words[at++]=defer_tag(stage,kind,first,count);
+    for(unsigned i=0;i<count;i++) {
+        d->words[at++]=(uint32_t)h[i];
+    }
+    d->used=at;return true;
+}
+bool o2n_mb_defer_read(const O2nMbDeferred *d,uint32_t *cursor,unsigned stage,unsigned kind,unsigned first,unsigned count,const uint32_t **h) {
+    if(!d||!cursor||!h||!o2n_mb_handle_range(stage,kind,first,count)||
+       d->used>O2N_MB_DEFER_WORDS||*cursor>d->used||count+1>d->used-*cursor||
+       d->words[*cursor]!=defer_tag(stage,kind,first,count)) return false;
+    *h=d->words+*cursor+1;*cursor+=count+1;return true;
+}
+
+bool o2n_mb_emit(O2nMbCache *cache,const O2nMbBinds *want,O2nMbEmitFn fn,void *ctx) {
+    static const uint32_t masks[]={0x3fu,0xffffu,UINT32_MAX,0xffu};
+    if(!cache||!want||!fn) return false;
+    for(unsigned k=0;k<4;k++) {
+        if(want->mask[k]&~masks[k]) return false;
+        if(k<2) for(uint32_t m=want->mask[k];m;m&=m-1) {
+            unsigned i=(unsigned)__builtin_ctz(m);
+            if(!extent((k?want->ssbo:want->ubo)[i],k)) return false;
+        }
+    }
+    uint32_t dirty[4];
+    if(cache->valid) o2n_mb_diff(&cache->have,want,dirty);
+    else memcpy(dirty,masks,sizeof dirty); /* clear unknown old state once */
+    if(!(dirty[0]|dirty[1]|dirty[2]|dirty[3])) return true;
+    O2nMbBinds x={0};
+    for(unsigned k=0;k<4;k++) {
+        x.mask[k]=want->mask[k];
+        for(uint32_t m=x.mask[k];m;m&=m-1) {
+            unsigned i=(unsigned)__builtin_ctz(m);
+            if(k<2) (k?x.ssbo:x.ubo)[i]=(k?want->ssbo:want->ubo)[i];
+            else (k==2?x.tex:x.img)[i]=(k==2?want->tex:want->img)[i];
+        }
+    }
+    for(unsigned k=0;k<4;k++) {
+        uint32_t m=dirty[k]&masks[k];
+        while(m) {
+            unsigned first=(unsigned)__builtin_ctz(m),n=0;
+            uint32_t tail=m>>first;
+            while(tail&1u) {n++;tail>>=1;}
+            if(!fn(ctx,k,first,n,&x)) {cache->valid=false;return false;}
+            m &= ~(n==32?UINT32_MAX:((1u<<n)-1u)<<first);
+        }
+    }
+    cache->have=x;cache->valid=true;return true;
+}

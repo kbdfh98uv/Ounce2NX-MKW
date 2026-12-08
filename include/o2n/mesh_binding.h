@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Isolated task/mesh resource contract, not yet attached to NVN replay. */
+/* Task/mesh resource contract; logical replay capture, separate physical cache. */
 enum { O2N_MB_TASK=6, O2N_MB_MESH=7, O2N_MB_C0_BYTES=0x800, O2N_MB_C2_BYTES=0xa00, O2N_MB_AUX=9 };
 typedef struct { uint64_t addr; uint32_t size; uint32_t reserved; } O2nMbExtent;
 typedef struct {
@@ -31,3 +31,20 @@ bool o2n_mb_c0(unsigned stage,const O2nMbStage *state,uint32_t base_instance,uin
 void o2n_mb_c2(const O2nMbStage *state,uint32_t out[O2N_MB_C2_BYTES/4]);
 /* Dirty binding masks, including removed slots (consumer must clear them). */
 void o2n_mb_diff(const O2nMbBinds *have,const O2nMbBinds *want,uint32_t dirty[4]);
+
+/* Raw push selectors are kept separate until the NVN2 bank mapping is verified.
+ * Two groups (graphics/compute), each with eight 256-byte blocks. */
+enum { O2N_MB_PUSH_BLOCKS=8, O2N_MB_PUSH_BLOCK_BYTES=256, O2N_MB_DEFER_WORDS=1024 };
+typedef struct { uint8_t bytes[O2N_MB_PUSH_BLOCKS][O2N_MB_PUSH_BLOCK_BYTES]; } O2nMbPush;
+bool o2n_mb_push_write(O2nMbPush *p,unsigned block,size_t off,size_t n,const void *data);
+/* Bounded per-submit handle snapshots. Append/consume in replay order; no guest
+ * pointers survive in the snapshot. Only low 32 bits are used by NVN replay. */
+typedef struct { uint32_t used; uint32_t words[O2N_MB_DEFER_WORDS]; } O2nMbDeferred;
+bool o2n_mb_defer_append(O2nMbDeferred *d,unsigned stage,unsigned kind,unsigned first,unsigned count,const uint64_t *handles);
+bool o2n_mb_defer_read(const O2nMbDeferred *d,uint32_t *cursor,unsigned stage,unsigned kind,unsigned first,unsigned count,const uint32_t **handles);
+bool o2n_mb_handle_range(unsigned stage,unsigned kind,unsigned first,unsigned count);
+/* Physical compute binding cache. Invalidate when ownership changes, including
+ * ordinary compute, helpers, list reset, queue reset and failed emission. */
+typedef struct { O2nMbBinds have; bool valid; } O2nMbCache;
+typedef bool (*O2nMbEmitFn)(void *ctx,unsigned kind,unsigned first,unsigned count,const O2nMbBinds *values);
+bool o2n_mb_emit(O2nMbCache *cache,const O2nMbBinds *want,O2nMbEmitFn fn,void *ctx);

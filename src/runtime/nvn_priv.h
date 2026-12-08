@@ -97,6 +97,8 @@ enum {
     OP_MULTI_DRAW_COUNT, /* nvnCommandBufferMultiDraw{Arrays,Elements}IndirectCount */
     OP_SEP_TEXTURE, /* nvnCommandBufferBindSeparateTexture(s): RecHandle */
     OP_SEP_SAMPLER, /* nvnCommandBufferBindSeparateSampler(s): RecHandle */
+    OP_MESH_PUSH, /* raw NVN2 group/selector, inline byte snapshot */
+    OP_MESH_DEFERRED_HANDLES, /* mesh-only submit-time handle array */
     OP_COUNT
 };
 
@@ -151,6 +153,15 @@ typedef struct {
     uint32_t stage, slot;
     uint64_t handle;
 } RecHandle;
+
+typedef struct {
+    uint32_t group, selector, offset, size;
+    uint8_t data[];
+} RecMeshPush;
+typedef struct {
+    uint32_t stage, kind, first, count;
+    uint64_t source;
+} RecMeshDeferred;
 
 typedef struct {
     uint32_t n, reserved;
@@ -654,6 +665,10 @@ typedef struct {
     /* Logical NVN2 resource stages, separate from the six ordinary stages.
        Recorded now; no mesh program is dispatched until pack/queue integration. */
     O2nMbStage mesh_resources[2];
+    O2nMbPush mesh_push[2]; /* raw graphics/compute groups, no stage alias */
+    const O2nMbDeferred *mesh_deferred; /* valid only during one submit */
+    uint32_t mesh_deferred_cursor;
+    bool mesh_resource_fault; /* sticky until queue reset; future draws must reject */
 } NvnReplayState;
 
 typedef struct {
@@ -801,6 +816,7 @@ typedef struct {
 typedef struct {
     NvnCall c;
     uint64_t handles[NVN_POST_HANDLES];
+    O2nMbDeferred mesh_deferred; /* bounded, no per-submit allocation */
 } NvnPostEntry;
 typedef struct {
     uint32_t lock;  /* game threads: 0 free, 1 held, 2 held with waiters */
