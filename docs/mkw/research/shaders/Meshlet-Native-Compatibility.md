@@ -65,3 +65,7 @@ Use shader-venv Python for Zstandard when needed. Output must stay outside publi
 ## Native Mesh NVN2 Integration
 
 [Diagnostic replay and service bridge](mesh-nvn-integration.md): private pack discovery, exact program selection, 1D typed records, conditional queue lifetime hooks. 11 targeted host tests; actual rendering disabled pending ABI, resource state, real pack and console validation.
+
+## Native Mesh Resource State Integration
+
+[Revisioned resource state and lease-scoped uploads](mesh-resource-state.md): independent C0/C2/push revisions, bank demand from resident reflection, no repeated constant uploads on unchanged state inside a lease. Targeted host test and sanitizers passed. Full NVN2 ABI, state restoration, private pack and hardware validation remain open.

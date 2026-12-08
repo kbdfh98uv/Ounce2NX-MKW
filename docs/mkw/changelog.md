@@ -4,6 +4,7 @@ Unreleased development changes, relative to upstream Ounce2NX v0.1.3. This is no
 
 | Change | Source | Verification scope |
 | --- | --- | --- |
+| Native Mesh Resource State Integration: revisioned logical banks and lease-scoped uploads | [9c6efae](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/9c6efaedaf36fe0e8144d50e98bed55a58761f94) · [tests](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/7dc793fd88c9038c736844b9b588f27f8bdfaa6a) · [notes](research/shaders/mesh-resource-state.md) | Exact host binding sources: 1 targeted regression passed, including 10,000 warm calls; ASan/UBSan passed. Full service cross-build and execution pending. |
 | Native Mesh NVN2 diagnostic replay and service bridge | [eadf822](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/eadf822fa0db378a1178e3195c802e4c944aedc1) · [notes](research/shaders/mesh-nvn-integration.md) | 11 targeted host tests; real draw execution disabled, full regression and cross-build pending |
 | Native Mesh GPU Arena, fenced constant pages and permanent c1 | [1b3fe34](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/1b3fe3461401d7148e0351da936339a949bc2cf5) · [notes](research/shaders/mesh-gpu-arena.md) | 52 host tests; actual encoder with mock driver, NVN queue lifecycle pending |
 | Native Mesh Command Execution and lazy DKSH residency | [83d0a61](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/83d0a610d516a780a309f1837164c57cc9b5ae2c) · [notes](research/shaders/mesh-command-execution.md) | 50 host tests; real header/mock driver, GPU arena and NVN hooks pending |
