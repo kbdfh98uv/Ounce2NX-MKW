@@ -1,4 +1,31 @@
-# Ounce2NX
+# Ounce2NX-MK
+
+**Experimental native Mario Kart World 1.8.0 compatibility for Nintendo Switch 1.**
+
+Fork of [Ounce2NX](https://github.com/traumzip/Ounce2NX), based on upstream v0.1.3 (baseline `77a4656`). This is a compatibility project, not a full-console emulator.
+
+**Status (2026-12-07):** no Mario Kart World profile, boot, graphics or gameplay verified yet. Target: a complete playable race on a retail Switch V1 by the end of December 13, 2026 (Uruguay time). This is a goal, not a release promise. 30 FPS is a performance target, not a measured result.
+
+## Focus
+
+- Mario Kart World **1.8.0 only**, using a user's own NUP or matching ExeFS/RomFS.
+- Native ARM64 with selective Cortex-A57 compatibility rewrites; NVN compatibility via deko3d.
+- Fit physical memory on an unmodified 4 GB Switch V1; prioritize one complete race over open-world scope.
+- One development branch: `main`. Preserve upstream profiles as references and regression fixtures.
+- No proprietary game files, keys, shader packs or raw reverse-engineering exports in this repository.
+
+## Development
+
+- [Working agreement and agent instructions](AGENTS.md)
+- [MKW development guide, evidence and current blocker](docs/mkw/README.md)
+- [MKW profile staging directory](games/mario-kart-world/README.md) (not an installable profile yet)
+- [Upstream profile format](docs/profile.md) and [runtime map](src/runtime/README.md)
+
+The first input required from the local dump is a verified version and module build-ID inventory. Do not invent IDs, addresses or patch words. Generate the actual profile locally using the documented upstream tool, review it, and only then commit its public metadata.
+
+## Upstream capabilities and usage
+
+The instructions below describe the inherited Ounce2NX tools and supported upstream titles; **they do not imply Mario Kart World support**.
 
 Ounce2NX runs Switch 2 games natively on a Switch 1, from your own game
 dumps. Each game gets its own installable NSP.
@@ -6,7 +33,7 @@ dumps. Each game gets its own installable NSP.
 The game's code runs directly on the Switch 1. Ounce2NX fills in what the
 Switch 1 is missing and converts the game's shaders for its GPU.
 
-## Games (work in progress)
+### Upstream games (work in progress)
 
 - Pokopia
 - Mario Tennis Fever

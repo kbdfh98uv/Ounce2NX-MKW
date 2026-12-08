@@ -1,0 +1,26 @@
+# Ounce2NX-MK development contract
+
+Scope: this repository, on main. Target Mario Kart World 1.8.0 and Switch V1 with 4 GB physical RAM. Deadline target: 2026-12-13 23:59 America/Montevideo. The user wants continuous implementation driven by the current blocker, not numbered phases or artificial progress percentages.
+
+## Work loop
+
+1. Read current HEAD, docs/mkw/README.md and relevant code. Reproduce or inspect the earliest concrete failure.
+2. Implement the smallest correct fix; keep game-specific facts in games/mario-kart-world/ and generic fixes in the existing runtime or tools.
+3. Run appropriate local checks and record exactly what passed, failed or could not run. Commit coherent changes to main; never force push.
+4. Use real hardware logs when available. Update the current blocker and next actionable experiment. Do not claim gameplay on the basis of successful compilation.
+
+## Technical rules
+
+- Preserve the existing upstream directory layout and reference games; avoid unrelated refactors and duplicate graphics backends.
+- Respect GAME_THREAD_OBJS restrictions in app/Makefile and the rules in src/runtime/README.md; use typed errors and bounded diagnostic logs for unsupported operations.
+- Keep guest memory, committed memory, GPU pools and staging budgets separate. Never blindly clamp a heap or return fake success for an unsupported service.
+- A patch needs the exact 1.8.0 module build ID, offset convention, expected old word, new word, reason, provenance and test evidence. No offsets transplanted across builds without verification. Use asm/ and the existing cave generator when needed.
+- Prioritize boot blockers, essential NVN/shader functionality and memory correctness; use smaller render targets and texture settings only after verifying their semantics.
+- Use native execution; no JIT or complete guest CPU emulation.
+- Do not copy third-party implementation without reviewing the actual license and attribution obligations; prefer independently implemented interfaces and verified behavior. Record reference commit and relevant source path.
+
+## Private inputs and validation
+
+OpenCode/Ghidra may operate on the user's local dump. Do not commit the dump, extracted code, keys, raw decompilation, shader packs, logs, local paths or generated titles. Keep these outside the checkout or under ignored private/. Share only minimal sanitized findings needed for implementation.
+
+Run make check-public before publishing. Run make check-cave when modifying cave assembly (requires devkitA64). Build app and shader tools when relevant. Existing release CI runs on tags or manually, not on ordinary pushes. Keep release artifacts free of proprietary content. Test actual race behavior on hardware before reporting it as supported.
