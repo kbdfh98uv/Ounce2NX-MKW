@@ -364,7 +364,20 @@ def scan_blob(d, label, found, depth=0):
             scan_blob(z, label, found, depth + 1)
         return
     if d[:4] == b"NDSR":
-        found.skipped["NDSR container (reader not implemented)"] += 1
+        try:
+            entries, pairs = o2n_agl.ndsr(d, nvn2_ctl, nvn2_stage)
+        except ValueError as e:
+            found.skipped["malformed or unrecognized NDSR"] += 1
+            print("o2n_shextract: %s: %s" % (label, e), file=sys.stderr)
+            return
+        if not entries:
+            found.skipped["NDSR no NVN2 shaders"] += 1
+        taken = {a: found.add("%s#NDSR@%#x" % (label, a), ctl, code) for a, ctl, code in entries}
+        for v, p in pairs:
+            vs, ps = taken.get(v), taken.get(p)
+            if vs and ps and vs[0] == "vs" and ps[0] == "ps":
+                found.program([vs, ps])
+        return
     if GLSLC_MAGIC in d:
         glslc_shaders(d, label, found)
     at = d.find(BNSH_MAGIC)

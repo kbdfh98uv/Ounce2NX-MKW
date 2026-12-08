@@ -136,3 +136,78 @@ def sarc_members(d):
         members.append((name, data+lo, data+hi))
     for name, lo, hi in members:
         yield name, d[lo:hi]
+
+
+def ndsr(d, is_ctl, stage):
+    """Read a bounded NDSR descriptor table; return entries and adjacent VS/PS pairs.
+
+    Adapted from nxnative dm/gfx/tools/shader_split.py: ndsr_shaders
+    (Copyright (c) 2026 seedds, MIT, LICENSE-nxnative.txt). Try both known
+    header layouts, walking 8-byte data slots and 16-byte shader records.
+    Offsets are relative to the pack. Code size comes from the NVN2 control,
+    not the tagged code descriptor. Never scan payloads as descriptors.
+    """
+    if len(d) < 0x10 or d[:4] != b'NDSR':
+        raise ValueError('invalid NDSR header')
+
+    def parse(start):
+        at, limit = start, len(d)
+        entries, pairs, pending = [], [], None
+        while at < limit:
+            if limit - at < 8:
+                if any(d[at:limit]):
+                    raise ValueError('truncated NDSR table')
+                break
+            c, cl = struct.unpack_from('<II', d, at)
+            if not (c or cl):
+                # A zero record terminates the table; tolerate a short zero
+                # pad before the first payload, not a nonzero half record.
+                if not any(d[at:min(at + 16, limit)]):
+                    break
+                raise ValueError('invalid NDSR zero record')
+            if c < at + 8 or c > len(d):
+                raise ValueError('NDSR payload offset outside pack')
+            if c + 0x48 <= len(d) and is_ctl(d[c:c+0x48]):
+                if at + 16 > min(limit, c):
+                    raise ValueError('truncated NDSR shader record')
+                k, _tag = struct.unpack_from('<II', d, at+8)
+                nc = max(cl >> 4, 0x48)
+                nk = struct.unpack_from('<I', d, c+0x44)[0]
+                if (nc > len(d)-c or not nk or k < at+16 or k > len(d)
+                        or nk > len(d)-k or not (c+nc <= k or k+nk <= c)):
+                    raise ValueError('NDSR shader span outside pack or overlapping')
+                limit = min(limit, c, k)
+                ctl, code = d[c:c+nc], d[k:k+nk]
+                st = stage(ctl, code)
+                if not st:
+                    raise ValueError('unknown NDSR shader stage')
+                entries.append((at, ctl, code))
+                if st == 'ps' and pending is not None:
+                    pairs.append((pending, at))
+                pending = at if st == 'vs' else None
+                at += 16
+            else:
+                # Known constant-data tags 0xb and 0xc (e.g. 0x50c).
+                # A broken shader pointer must not silently become a data slot.
+                if cl & 0xf not in (0xb, 0xc) or not cl >> 4 or (cl >> 4) > len(d)-c:
+                    raise ValueError('invalid NDSR data record or control pointer')
+                limit = min(limit, c)
+                at += 8
+        return entries, pairs
+
+    valid = []
+    for start in (0x10, 0x14):
+        if start > len(d):
+            continue
+        try:
+            valid.append(parse(start))
+        except ValueError:
+            pass
+    nonempty = [r for r in valid if r[0]]
+    if len(nonempty) == 1:
+        return nonempty[0]
+    if len(nonempty) > 1:
+        raise ValueError('ambiguous NDSR header layout')
+    if valid:
+        return [], []
+    raise ValueError('no valid NDSR descriptor table')
