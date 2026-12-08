@@ -32,3 +32,7 @@ Run make check-public before publishing. Run make check-cave when modifying cave
 ## Upstream findings to use during implementation
 
 Read docs/mkw/research/ounce2nx/README.md and subsystem notes before changing runtime. Confirmed large RomFS blocker can be fixed/tested with synthetic data without waiting for local dump. Do not merely increase the entry cap or skip assets. Mesh/task are not implemented in current runtime; do not report them as supported. Follow upstream per-game optimization evidence and preserve required synchronization, data lifetime and simulation speed.
+
+## Shader research findings
+
+Read docs/mkw/research/shaders/README.md and linked notes. Prioritize confirmed BAHS extraction gap; preserve shader key ABI and existing offline Ryujinx/uam pipeline. Do not assume 48 KiB shared memory fails on Maxwell just because it fails on Apple GPUs. Do not change emitters, shared memory sizes or optional mesh passes without concrete evidence and tests. ounce-devkit targets Switch2; retain Switch1 devkitA64/libnx/deko3d/uam.

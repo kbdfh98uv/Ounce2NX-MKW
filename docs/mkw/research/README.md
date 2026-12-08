@@ -23,3 +23,7 @@ The upstream snapshots report results on PC/Mac; none establishes gameplay, memo
 ## Upstream Ounce2NX implementation study
 
 [Ounce2NX v0.1.3 study](ounce2nx/README.md) — exact supplied ZIP; confirmed RomFS entry cap and mesh/task gaps, native CPU rewriting, memory, shaders and all three profiles. Read before implementation.
+
+## Ampere-to-Maxwell deep dive
+
+[Shader research](shaders/README.md): reproduced missing BAHS extraction; source maps, compute limits, mesh and devkit assessment. Read before changing shader tools.
