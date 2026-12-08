@@ -22,7 +22,7 @@ const O2nMeResident *o2n_me_module(O2nMeModules *m,uint32_t id) {
     uint32_t control=rd32(b+8),code=rd32(b+12),off=0;
     DkMemBlock block=NULL;
     O2nMbExtent c1={0};
-    if(desc.c1&&(!m->upload(m->ctx,b+desc.dksh+desc.bind,desc.c1,&c1)||
+    if(desc.c1&&(!m->upload_static||!m->upload_static(m->ctx,b+desc.dksh+desc.bind,desc.c1,&c1)||
        !span(c1,(desc.c1+255u)&~255u)))return NULL;
     if(!m->alloc_code(m->ctx,code,&block,&off)||!block||(off&(DK_SHADER_CODE_ALIGNMENT-1u)))return NULL;
     uint32_t size=dkMemBlockGetSize(block);

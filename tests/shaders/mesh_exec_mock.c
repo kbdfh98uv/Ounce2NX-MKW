@@ -1,11 +1,25 @@
 /* Real Deko3D declarations, mocked implementation. No GPU execution. */
-#include "o2n/mesh_exec.h"
+#include "o2n/mesh_arena.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-struct tag_DkMemBlock { uint8_t bytes[16384]; } code;
+struct tag_DkMemBlock { uint8_t *bytes; uint32_t size,flags; uint64_t gpu; };
+static uint8_t code_data[16384];static struct tag_DkMemBlock code={code_data,sizeof code_data,DkMemBlockFlags_Code,0x40000000};
+static unsigned made,destroyed,fail_make,signals,waits;
+static uint64_t gpu_next=0x20000000;
+static DkMemBlock mock_make(const DkMemBlockMaker *mm){
+    if(fail_make)return NULL;
+    DkMemBlock b=calloc(1,sizeof *b);assert(b);b->bytes=malloc(mm->size);assert(b->bytes);
+    memset(b->bytes,0xa5,mm->size);b->size=mm->size;b->flags=mm->flags;b->gpu=gpu_next;gpu_next+=mm->size;made++;return b;
+}
+DkGpuAddr dkMemBlockGetGpuAddr(DkMemBlock b){return b->gpu;}
+void dkMemBlockDestroy(DkMemBlock b){assert(b&&b!=&code);destroyed++;free(b->bytes);free(b);}
+void dkCmdBufSignalFence(DkCmdBuf c,DkFence*f,bool flush){assert(c&&flush);f->_storage[0]=DkResult_Timeout;signals++;}
+DkResult dkFenceWait(DkFence*f,int64_t timeout){assert(timeout==0);waits++;return (DkResult)f->_storage[0];}
+static void retire(O2nMaArena*a,unsigned i){a->pages[i].fence._storage[0]=DkResult_Success;}
+
 static DkCmdBuf cb=(DkCmdBuf)(uintptr_t)1;
 static unsigned reads,allocs,uploads,shader_inits,bind_calls,vertex_calls;
 static unsigned cursor,fail_upload,fail_init;
@@ -23,12 +37,12 @@ static bool task;
 static unsigned first_task;
 static void event(char c){assert(event_count<sizeof events-1);events[event_count++]=c;events[event_count]=0;}
 static bool read_at(void *ctx,uint32_t off,void *out,size_t n){(void)ctx;reads++;if(off>file_bytes||n>file_bytes-off)return false;memcpy(out,file+off,n);return true;}
-void *dkMemBlockGetCpuAddr(DkMemBlock b){return b->bytes;}
-uint32_t dkMemBlockGetSize(DkMemBlock b){return sizeof b->bytes;}
+void *dkMemBlockGetCpuAddr(DkMemBlock b){return (b==&code||(b->flags&DkMemBlockFlags_CpuAccessMask))?b->bytes:NULL;}
+uint32_t dkMemBlockGetSize(DkMemBlock b){return b->size;}
 static bool alloc_code(void *ctx,uint32_t n,DkMemBlock *out,uint32_t *off){(void)ctx;assert(n==256);allocs++;*out=&code;*off=cursor;cursor+=n;return true;}
 static bool upload(void *ctx,const void *data,uint32_t n,O2nMbExtent *out){(void)ctx;uploads++;if(fail_upload)return false;assert(n==256||n==512);*out=(O2nMbExtent){upload_next,(n+255u)&~255u,0};upload_next+=out->size;if(n==512){memcpy(uploaded,data,n);param=*out;}return true;}
 static uint32_t u32(const uint8_t*p){return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;}
-void dkShaderInitialize(DkShader *s,const DkShaderMaker *m){shader_inits++;const uint8_t *h=m->control;assert(m->codeMem==&code&&!(m->codeOffset&255));assert(u32(h)==0x48534b44);s->_storage[0]=!fail_init;s->_storage[1]=u32(h+u32(h+16))==0?DkStage_Vertex:DkStage_Compute;}
+void dkShaderInitialize(DkShader *s,const DkShaderMaker *m){shader_inits++;const uint8_t *h=m->control;assert((m->codeMem->flags&DkMemBlockFlags_Code)&&!(m->codeOffset&255));assert(u32(h)==0x48534b44);s->_storage[0]=!fail_init;s->_storage[1]=u32(h+u32(h+16))==0?DkStage_Vertex:DkStage_Compute;}
 bool dkShaderIsValid(const DkShader *s){return s->_storage[0]!=0;}
 DkStage dkShaderGetStage(const DkShader *s){return (DkStage)s->_storage[1];}
 void dkCmdBufBindUniformBuffers(DkCmdBuf c,DkStage st,uint32_t first,const DkBufExtents *b,uint32_t n){assert(c==cb&&st==DkStage_Compute&&first+n<=6);bind_calls++;memcpy(ubo+first,b,n*sizeof *b);}
@@ -68,19 +82,73 @@ static void expect(O2nMeModules*m,O2nMeStream*s,O2nMeDraw*d){
     assert(uploaded[0]==n&&uploaded[1]==first_task&&uploaded[2]==program.limits.children&&uploaded[3]==batch.mesh_capacity);
     assert(uploaded[64]==batch.mesh_capacity&&uploaded[65]==(task?0:n)&&uploaded[66]==program.limits.vertices&&uploaded[67]==program.limits.primitives&&uploaded[68]==program.limits.topology&&uploaded[69]==task&&uploaded[70]==program.primitive_mode);
 }
+static void expect_arena(O2nMaArena*a,O2nMeModules*m,O2nMeStream*s,O2nMeDraw*d){
+    uint32_t n=0;task=d->task_key!=0;first_task=d->first_task;arena=a->geom;
+    assert(o2n_mp_find(&pack,d->task_key,d->mesh_key,d->pixel_key,&program));assert(o2n_mesh_plan(&program.limits,d->tasks,arena.size,&batch));
+    uint32_t at=(uint32_t)a->active*a->cfg.page_bytes+a->pages[a->active].used;
+    param=(O2nMbExtent){dkMemBlockGetGpuAddr(a->ring)+at,512,0};
+    event_count=0;assert(o2n_ma_batch(a,m,s,d,&n)&&n==batch.tasks);
+    assert(!strcmp(events,task?"FTPCFMPXPSFD":"FMPXPSFD"));
+    memcpy(uploaded,(uint8_t*)dkMemBlockGetCpuAddr(a->ring)+at,512);
+    assert(uploaded[0]==n&&uploaded[1]==first_task&&uploaded[64]==batch.mesh_capacity);
+}
+static O2nMaConfig config(void){return (O2nMaConfig){8u<<20,4096,2,4096,8192,(8u<<20)+20480};}
+static void arena_tests(O2nMeModules*m,O2nMeStream*s,O2nMeDraw*d,unsigned mode){
+    O2nMaArena a={0};O2nMaConfig cfg=config();DkDevice dev=(DkDevice)(uintptr_t)1;DkQueue q=(DkQueue)(uintptr_t)2,q2=(DkQueue)(uintptr_t)3;
+    O2nMaConfig bad=cfg;bad.total--;assert(!o2n_ma_init(&a,dev,mock_make,&bad));
+    assert(o2n_ma_init(&a,dev,mock_make,&cfg)&&!made&&!a.allocated);
+    if(mode==4){
+        o2n_ma_attach(&a,m);assert(o2n_ma_begin(&a,q,cb));d->tasks=3;
+        expect_arena(&a,m,s,d);unsigned r=reads,si=shader_inits,ma=made;
+        assert(si==6&&made==4&&a.persistent_used==256&&!dkMemBlockGetCpuAddr(a.geometry));
+        O2nMpProgram p;assert(o2n_mp_find(&pack,d->task_key,d->mesh_key,d->pixel_key,&p));
+        O2nMbExtent c1=resident[p.task].c1;assert(c1.addr==dkMemBlockGetGpuAddr(a.persistent));
+        uint8_t saved[256];memcpy(saved,dkMemBlockGetCpuAddr(a.persistent),256);
+        d->first_task+=3;expect_arena(&a,m,s,d);assert(reads==r&&shader_inits==si&&made==ma&&a.pages[0].used==1024);
+        uint8_t old[1024];memcpy(old,dkMemBlockGetCpuAddr(a.ring),sizeof old);
+        assert(o2n_ma_seal(&a)&&!o2n_ma_begin(&a,q,cb)&&!o2n_ma_fini(&a));assert(o2n_ma_submitted(&a));
+        assert(!o2n_ma_begin(&a,q2,cb));assert(o2n_ma_begin(&a,q,cb)&&a.active==1);o2n_me_invalidate(s);
+        d->first_task+=3;expect_arena(&a,m,s,d);assert(!memcmp(old,dkMemBlockGetCpuAddr(a.ring),sizeof old));
+        assert(o2n_ma_seal(&a)&&o2n_ma_submitted(&a));assert(!o2n_ma_begin(&a,q,cb));
+        retire(&a,0);assert(o2n_ma_begin(&a,q,cb)&&a.active==0);o2n_me_invalidate(s);
+        expect_arena(&a,m,s,d);assert(!memcmp(saved,dkMemBlockGetCpuAddr(a.persistent),256)&&reads==r&&made==ma);
+        assert(o2n_ma_discard(&a));assert(!o2n_ma_begin(&a,q2,cb));retire(&a,1);
+        assert(o2n_ma_begin(&a,q2,cb));assert(o2n_ma_discard(&a));assert(a.peak==cfg.total&&signals==2);
+        memset(resident,0,sizeof resident);o2n_me_invalidate(s);assert(o2n_ma_fini(&a)&&destroyed==made);
+    }else{
+        fail_make=1;assert(!o2n_ma_begin(&a,q,cb)&&!a.allocated);fail_make=0;
+        assert(o2n_ma_begin(&a,q,cb));uint8_t data[257];memset(data,0x77,sizeof data);O2nMbExtent e={0};
+        assert(o2n_ma_upload(&a,data,sizeof data,&e)&&e.size==512);
+        uint8_t *ptr=dkMemBlockGetCpuAddr(a.ring);assert(!memcmp(ptr,data,sizeof data));for(unsigned i=257;i<512;i++)assert(ptr[i]==0);
+        for(unsigned i=1;i<8;i++)assert(o2n_ma_upload(&a,data,sizeof data,&e));
+        O2nMbExtent old=e;assert(!o2n_ma_upload(&a,data,1,&e)&&!memcmp(&old,&e,sizeof e));
+        assert(o2n_ma_upload_static(&a,data,sizeof data,&e)&&e.size==512);for(unsigned i=1;i<8;i++)assert(o2n_ma_upload_static(&a,data,sizeof data,&e));
+        assert(!o2n_ma_upload_static(&a,data,1,&e));DkMemBlock b,c;uint32_t x,y;
+        assert(o2n_ma_code(&a,4096,&b,&x)&&x==0);assert(o2n_ma_code(&a,3072,&c,&y)&&b==c&&y==4096);
+        assert(!o2n_ma_code(&a,256,&c,&y));assert(a.allocated==cfg.total);
+        assert(o2n_ma_seal(&a)&&o2n_ma_submitted(&a));assert(!o2n_ma_fini(&a)&&!destroyed);
+        retire(&a,0);assert(o2n_ma_fini(&a)&&destroyed==made);
+        assert(o2n_ma_init(&a,dev,mock_make,&cfg)&&o2n_ma_begin(&a,q,cb)&&o2n_ma_seal(&a)&&o2n_ma_submitted(&a));
+        a.pages[0].fence._storage[0]=DkResult_Fail;unsigned gone=destroyed;
+        assert(!o2n_ma_poll(&a)&&a.fault&&!o2n_ma_begin(&a,q,cb)&&!o2n_ma_fini(&a)&&gone==destroyed);
+        /* Test cleanup only: fake driver has no GPU. Production must quarantine. */
+        a.fault=false;retire(&a,0);assert(o2n_ma_fini(&a));
+    }
+}
 int main(int argc,char**argv){
     assert(argc==9);file=read_file(argv[1],&file_bytes);uint32_t epn,edn;uint8_t*ep=read_file(argv[2],&epn),*ed=read_file(argv[3],&edn);
     uint32_t evn;uint8_t*ev=read_file(argv[4],&evn);
     uint64_t tk=strtoull(argv[5],0,16),mk=strtoull(argv[6],0,16),dk=strtoull(argv[7],0,16);
     unsigned mode=(unsigned)strtoul(argv[8],0,10);uint8_t build[32];memcpy(build,file+48,32);
     uint32_t ix;assert(o2n_mp_probe(read_at,0,file_bytes,build,&ix));void*idx=malloc(ix);assert(idx&&o2n_mp_open(&pack,read_at,0,file_bytes,build,idx,ix));
-    uint32_t stage[1024];O2nMeModules modules={&pack,resident,pack.modules,stage,sizeof stage,alloc_code,upload,0};
+    uint32_t stage[1024];O2nMeModules modules={&pack,resident,pack.modules,stage,sizeof stage,alloc_code,upload,0,upload};
     O2nMeStream stream={.cb=cb};DkShader pixel={0};pixel._storage[0]=1;pixel._storage[1]=DkStage_Fragment;
     O2nMePixel p,direct;assert(o2n_mp_find(&pack,tk,mk,11,&program));assert(o2n_me_pixel(&p,&program,&pixel,0,ep,epn));assert(!o2n_me_pixel(&p,&program,&pixel,1,ep,epn));
     assert(o2n_mp_find(&pack,0,dk,12,&program));assert(o2n_me_pixel(&direct,&program,&pixel,0,ed,edn));
     O2nMbStage state={0};O2nMbPrivate priv={0};O2nMeDraw draw={tk,mk,11,100,256,512,arena,&state,&state,&priv,&priv,&p};
     unsigned before=reads;uint32_t n=99;
-    if(mode==0){
+    if(mode>=4){arena_tests(&modules,&stream,&draw,mode);}
+    else if(mode==0){
         expect(&modules,&stream,&draw);assert(batch.tasks<draw.tasks);assert(reads-before==6&&allocs==6&&shader_inits==6&&uploads==2);
         unsigned r=reads,a=allocs,u=uploads;draw.first_task+=batch.tasks;expect(&modules,&stream,&draw);assert(reads==r&&allocs==a&&uploads==u+1);
         /* Outside state owner must invalidate before entering again. */

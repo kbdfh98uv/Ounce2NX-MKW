@@ -24,6 +24,7 @@ typedef struct {
     O2nMeCodeAlloc alloc_code;
     O2nMeUpload upload;
     void *ctx;
+    O2nMeUpload upload_static; /* permanent guest c1, not a transient ring page */
 } O2nMeModules;
 /* Slots must be zero initialized, exclusive to this pack and stable until
  * GPU retirement. Upload must copy data immediately into immutable aligned
