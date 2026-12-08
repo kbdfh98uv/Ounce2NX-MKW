@@ -10,7 +10,7 @@ Fork of [Ounce2NX](https://github.com/traumzip/Ounce2NX), based on upstream v0.1
 
 - Mario Kart World **1.8.0 only**, using a user's own NUP or matching ExeFS/RomFS.
 - Native ARM64 with selective Cortex-A57 compatibility rewrites; NVN compatibility via deko3d.
-- Fit physical memory on an unmodified 4 GB Switch V1; prioritize one complete race over open-world scope.
+- Fit physical memory on an 4 GB Switch V1 with compatible homebrew environment; prioritize one complete race over open-world scope.
 - One development branch: `main`. Preserve upstream profiles as references and regression fixtures.
 - No proprietary game files, keys, shader packs or raw reverse-engineering exports in this repository.
 

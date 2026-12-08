@@ -45,7 +45,7 @@ Use the exact version directory emitted by the tool; do not substitute the human
 python3 -I scripts/pack-game.py new <dump>/updates/<numeric-version>/exefs "Mario Kart World" mario-kart-world
 ```
 
-If the generator rejects the tracked staging directory, generate using a temporary folder name outside the intended profile, review and move only the verified public profile metadata, preserving its folder setting and stable title ID. Inspect the generator's actual behavior before doing so. Never overwrite an existing verified profile.
+Verified against scripts/pack-game.py: the generator accepts an existing directory as long as profile.ini does not exist. It creates patches/ and local.ini, generates a fresh application title ID, and derives the numeric version from the /updates/<number>/exefs path (otherwise it uses 0). It does not write module_id entries. Add the verified module IDs manually before committing or applying patches. Never regenerate an existing verified profile; retain the title ID to preserve saves.
 
 Record sanitized module names and NSO build IDs, exact version and tool revision; verify matching ExeFS and RomFS. Keep local.ini ignored. Compare with the reference projects using function signatures and original instruction checks, not guessed addresses. OpenCode can produce this inventory locally; review any generated analysis before use.
 
