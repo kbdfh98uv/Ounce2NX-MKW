@@ -9,6 +9,10 @@ Scope: this repository, on main. Target Mario Kart World 1.8.0 and Switch V1 wit
 3. Run appropriate local checks and record exactly what passed, failed or could not run. Commit coherent changes to main; never force push.
 4. Use real hardware logs when available. Update the current blocker and next actionable experiment. Do not claim gameplay on the basis of successful compilation.
 
+## Reference research
+
+Before implementing a subsystem, consult docs/mkw/research/README.md and integration.md. Use the MIT source files selectively when compatible, retain notices and record provenance; treat AGPL/GPL Switch2RECOMP as behavioral reference only unless licensing is explicitly reconsidered. Do not reimplement already available compatible functionality without checking it first.
+
 ## Technical rules
 
 - Preserve the existing upstream directory layout and reference games; avoid unrelated refactors and duplicate graphics backends.

@@ -25,6 +25,10 @@ Deadline target: one complete playable race by 2026-12-13 23:59 America/Montevid
 
 Do not move upstream folders or add empty runtime modules. Only create profile subdirectories when they contain reviewed code.
 
+## Reference study
+
+Read the [reference research and integration map](research/README.md) before implementation. The supplied snapshots establish reference IDs for 1.8.0, not local dump verification. The study also identifies shader, sparse memory, timing and SDK 21 risks.
+
 ## Reference sources
 
 - [Ounce2NX](https://github.com/traumzip/Ounce2NX): primary upstream.
@@ -33,7 +37,7 @@ Do not move upstream folders or add empty runtime modules. Only create profile s
 - [Switch2RECOMP](https://github.com/SwitchRECOMP-Dev/Switch2RECOMP): selective instruction/ABI research, not a replacement runtime.
 - OpenCode and Ghidra: local analysis tools, not assumed available in CI or in remote chat.
 
-Check each reference's current license and exact revision before importing anything. No external code has been integrated by this organizational commit.
+Check each reference's current license and exact revision before importing anything. No external code has been integrated by the organizational or research commits.
 
 ## Local handoff: first useful experiment
 

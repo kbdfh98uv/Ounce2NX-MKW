@@ -1,0 +1,21 @@
+# Reference research — 2026-12-07
+
+Source basis: user-supplied snapshots, not a live checkout. ZIPs contain 7,929 files in total; inventory and targeted technical review, not an exhaustive line-by-line audit. Archive hashes establish provenance, not upstream commit IDs. No third-party implementation imported or executed during this review.
+
+| Snapshot | Files | SHA-256 | Root license |
+| --- | ---: | --- | --- |
+| nxnative-main.zip | 4157 | `430a0c5633b4a34286b64b3f3983f9bd50efed8a44cdcdb61eb4fea9a0caf6f3` | MIT, seedds |
+| mkw-recomp-main.zip | 1795 | `02f6246d3eb58fd82e42c6f3201bbd6ed4bb248004ed267cd4bb433eb261f078` | MIT, Adrià |
+| Switch2RECOMP-main(1).zip | 1977 | `bcf48d80d3522cd4a08c11625c9a71ef0427509368bd232f77f7ca9452f9e520` | AGPL v3 + NOTICE terms |
+
+- [nxnative: native execution findings](nxnative.md)
+- [mkw-recomp: game-specific implementation and patches](mkw-recomp.md)
+- [Switch2RECOMP: instruction and graphics reference](switch2recomp.md)
+- [Integration decisions and tests](integration.md)
+- [Known reference identity for MKW 1.8.0](identity.md)
+
+## Reuse rules
+
+Read the relevant reference first rather than re-discovering established behavior. For compatible MIT components, reuse code selectively and preserve copyright and license text, record source archive/path and changes. Root licenses do not automatically cover bundled dependencies. Do not import AGPL/GPL Switch2RECOMP code into the MIT runtime without an explicit licensing decision; use public behavior descriptions and independently written tests/implementations, or the original permissively licensed component upstream. Never copy game-derived assets, generated code, shader binaries or private dumps.
+
+The upstream snapshots report results on PC/Mac; none establishes gameplay, memory fit or FPS on Switch V1. Every proposed transfer remains unvalidated on this hardware.
