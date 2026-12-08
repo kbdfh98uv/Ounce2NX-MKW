@@ -15,8 +15,8 @@ Sources: nxnative `dm/games/0400C3F00006E000/game.tsv` and its README section 1.
 | subsdk1 | 8dec9c0b1bed821364e77b10a07b9a28 |
 | sdk | 7a68b13d88183767fb9c7babffe89f3d |
 
-Do not commit an active profile until local identification succeeds. Preserve generated installable title ID (distinct from original game program ID). Do not commit local paths or binaries.
+Do not describe the profile as dump-verified until the local verifier passes against the matching ExeFS and RomFS. Preserve the generated installable title ID (distinct from the original game program ID). Do not commit local paths or binaries.
 
 ## Local evidence (2026-12-08)
 
-The [local inventory report](local-inventory-180.md) records all four matching prefixes, full Build IDs including rtld, locally verified segment hashes, Product.180 marker and matching 206202 files. This is evidence from the supplied report, not an independent inspection of the original dump. Profile generation and numeric version validation remain pending.
+The [local inventory report](local-inventory-180.md) records all four reference prefixes, full Build IDs including rtld, locally verified segment hashes, the Product.180 marker and 206202 files. This remains evidence from the supplied report, not an independent inspection of the original dump. A versioned profile is now committed at games/mario-kart-world/ with numeric version 917504 and all five full Build IDs. The generated Ounce2NX title ID is stored in profile.ini and must not be regenerated. Run scripts/verify_mkw_identity.py against the original local ExeFS/RomFS before calling the profile dump-verified; CI currently covers synthetic fixtures only.
