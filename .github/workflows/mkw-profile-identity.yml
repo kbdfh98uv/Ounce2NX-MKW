@@ -1,0 +1,33 @@
+name: MKW profile identity
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'games/mario-kart-world/**'
+      - 'scripts/verify_mkw_identity.py'
+      - 'tests/profile/**'
+      - '.github/workflows/mkw-profile-identity.yml'
+  pull_request:
+    paths:
+      - 'games/mario-kart-world/**'
+      - 'scripts/verify_mkw_identity.py'
+      - 'tests/profile/**'
+      - '.github/workflows/mkw-profile-identity.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Verify public tree
+        run: make check-public
+      - name: Test version-locked profile identity
+        run: python3 -m unittest discover -s tests/profile -p 'test_*.py' -v
+      - name: Check verifier command
+        run: python3 -I scripts/verify_mkw_identity.py --help
