@@ -22,12 +22,13 @@ The checkboxes below are open work items, not claims that every listed feature i
 
 - The current repository has a version-locked local 1.8.0 identity report and an all-stage shader census. The report is a sanitized synthesis of user-supplied analysis, not a fresh independent scan of original game files.
 - Packed RomFS, lazy-memory foundations, BAHS/NDSR parsing work, CASP/PACGA lowering, and extensive synthetic Mesh/Task infrastructure exist. Their individual notes define the limits of each test.
-- The latest recorded CI run for commit `2ae0a5a` passed public-tree/host verification and built the patched UAM plus the complete `o2n-game.nso`/`.npdm` runtime.
-- That same CI run failed while compiling the standalone Mesh certification NRO: `tests/hardware/mesh/mesh_cert.c:42` declares a function named `u32`, conflicting with libnx's existing `u32` typedef. Rename the helper (for example, `read_u32_le`) and rerun the workflow. This is a certification-harness compile failure, not evidence that the main runtime failed to compile.
+- The CI run on commit `2ae0a5a` passed public-tree/host verification and built the patched UAM plus the complete `o2n-game.nso`/`.npdm` runtime.
+- That run's standalone Mesh certification NRO compile failure was caused by a helper named `u32` colliding with libnx's `u32` typedef. The helper and its call sites were renamed to `read_le32` in commit [`4b57363`](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/4b57363c133316d8f3ef35105305d8774cd2ca6e).
+- The follow-up [Mesh certification workflow](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933) must finish successfully before the NRO build can be considered verified. Host verification passed on that run; a successful NRO artifact and console execution are not yet confirmed.
 - No actual MKW boot, menu, race, memory fit, or FPS result on Switch V1 has been demonstrated.
 - There is no active, verified MKW profile or completed MKW shader pack yet.
 
-Latest run: [Mesh certification build](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48165845489).  
+Latest run: [Mesh certification build](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933).  
 Relevant implementation/evidence: [project status](README.md), [local 1.8.0 inventory](research/local-inventory-180.md), [memory implementation](research/ounce2nx/memory-implementation.md), [packed RomFS](research/ounce2nx/romfs-implementation.md), [Mesh hardware certification](research/shaders/mesh-hardware-certification.md).
 
 ---
@@ -221,12 +222,11 @@ Performance patches come after correctness and must preserve simulation timing.
 
 The next concrete actions, based on current evidence, are:
 
-1. Fix the `u32` name collision in `tests/hardware/mesh/mesh_cert.c` and rerun [the failed CI run](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48165845489).
-2. Use the passing runtime cross-build as the new baseline; do not describe it as a game boot.
-3. Generate and review the real 1.8.0 profile with version `917504` and the five verified module IDs.
-4. Validate the actual NDSR container and reconcile the shader inventory.
-5. Build the conventional shader pack and begin console validation of the runtime, packed RomFS, and memory foundations.
-6. Continue Mesh/Task hardware qualification in parallel only through the standalone synthetic diagnostic; keep real replay disabled until the hardware and ABI gates are met.
-7. Capture the first actual MKW boot, then work from the earliest reproducible blocker.
+1. Confirm the follow-up Mesh certification workflow builds and uploads the standalone NRO; then test the synthetic diagnostic on physical Switch V1.
+2. Generate and review the real 1.8.0 profile with version `917504` and the five verified module IDs.
+3. Validate the actual NDSR container and reconcile the shader inventory.
+4. Build the conventional shader pack and begin console validation of the runtime, packed RomFS, and memory foundations.
+5. Keep real Mesh/Task replay disabled until synthetic hardware and actual ABI gates pass.
+6. Capture the first actual MKW boot, then work from the earliest reproducible blocker.
 
 Update this document when evidence changes. A checkbox is closed only when its acceptance evidence exists in the repository or in a referenced sanitized hardware report.
