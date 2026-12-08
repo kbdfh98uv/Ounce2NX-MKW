@@ -5147,10 +5147,16 @@ static void queue_flush(DkQueue dq)
     }
 }
 
+static bool mesh_observe(void *ctx,DkCmdBuf cb,unsigned phase,bool primitive);
+
 static void ring_begin(NvnQueueHost *q)
 {
     QueueRing *r = &g_rings[q - g_nvn.queues];
-    if (g_mesh_gpu.arena.dev) o2n_mng_new_list(&g_mesh_gpu);
+    if (g_mesh_gpu.arena.dev) {
+        o2n_mng_new_list(&g_mesh_gpu);
+        g_mesh_gpu.stream.observe = mesh_observe;
+        g_mesh_gpu.stream.observe_ctx = q;
+    }
     dkCmdBufClear(q->cb);
     r->ntouched = 0;
     ring_take(q, r);
@@ -6008,6 +6014,35 @@ static void tc_record(DkCmdBuf cb, NvnReplayState *rs, const RecWords *r)
     }
 }
 
+/* The executor only clobbers the graphics programs, vertex SSBO slots
+ * and index binding, plus the compute program/resources. Mark before driver
+ * calls; conventional vertex/index records and fixed state remain owned by NVN.
+ * No allocation or fence operation occurs here. */
+static bool mesh_observe(void *ctx,DkCmdBuf cb,unsigned phase,bool primitive)
+{
+    NvnQueueHost *q = ctx;
+    if (!q || q->cb != cb || g_mesh_gpu.state != O2N_MNG_RECORD ||
+        g_mesh_gpu.queue != q->q || q->rs.mesh_resource_fault) return false;
+    NvnReplayState *rs = &q->rs;
+    if (phase == O2N_ME_TOUCH_COMPUTE) {
+        o2n_mr_compute(&rs->mesh_restore);
+        rs->dirty |= NVN_DIRTY_COMPUTE;
+        return true;
+    }
+    if (phase != O2N_ME_TOUCH_GRAPHICS) return false;
+    bool disable = o2n_mr_graphics(&rs->mesh_restore, primitive);
+    g_bc[q - g_nvn.queues][DkStage_Vertex].sbuf_m &= ~o2n_mr_vertex_mask(primitive);
+    rs->dirty |= NVN_DIRTY_GFX;
+    if (disable) dkCmdBufSetPrimitiveRestart(cb, false, 0);
+    return true;
+}
+
+static void mesh_invalidate_compute(NvnQueueHost *q)
+{
+    if (g_mesh_gpu.state == O2N_MNG_RECORD && g_mesh_gpu.queue == q->q)
+        o2n_me_invalidate(&g_mesh_gpu.stream);
+}
+
 static void bc_clear(uint32_t qi)
 {
     if (qi < NVN_MAX_QUEUES) {
@@ -6118,6 +6153,23 @@ static void bind_tex(DkCmdBuf cb, StageBinds *want, DkStage st, uint32_t b, DkRe
     g_bc_calls++;
 }
 
+/* Clear only mesh-owned slots not supplied by the ordinary reflection.
+ * In particular, never leave an arena pointer bound for a missing guest
+ * buffer. Consecutive zero slots are emitted as one driver call. */
+static void mesh_clear_slots(DkCmdBuf cb,DkStage st,bool storage,uint32_t mask)
+{
+    if (!mask) return;
+    const DkBufExtents zero[16] = {{0}};
+    while (mask) {
+        uint32_t first = (uint32_t)__builtin_ctz(mask), n = 1;
+        while (first+n < 16 && (mask & (1u << (first+n)))) ++n;
+        if (storage) dkCmdBufBindStorageBuffers(cb, st, first, zero, n);
+        else dkCmdBufBindUniformBuffers(cb, st, first, zero, n);
+        mask &= ~(((1u << n)-1u) << first);
+        ++g_bc_calls;
+    }
+}
+
 static void emit_bindings(DkCmdBuf cb, NvnReplayState *rs, bool compute, uint32_t qi)
 {
     /* Each stage's shader from the program bound at that stage. */
@@ -6138,6 +6190,12 @@ static void emit_bindings(DkCmdBuf cb, NvnReplayState *rs, bool compute, uint32_
             continue;
         }
         DkStage st = (DkStage)s->dk_stage;
+        /* A big-scratch dispatch uses another physical queue. Never consume
+           the ordinary queue's pending restoration there. */
+        bool restore_cs = compute && qi < NVN_MAX_QUEUES;
+        uint32_t clear_ubo = restore_cs ? rs->mesh_restore.compute_ubo : 0;
+        uint32_t clear_ssbo = restore_cs ? rs->mesh_restore.compute_ssbo :
+            (!compute && st == DkStage_Vertex ? rs->mesh_restore.vertex_slots : 0);
         uint32_t ns = 0;
         for (; ns < NVN_STAGES && k_dk_stage[ns] != s->dk_stage; ns++) {
         }
@@ -6151,6 +6209,7 @@ static void emit_bindings(DkCmdBuf cb, NvnReplayState *rs, bool compute, uint32_
         if (g_support) {
             DkBufExtents sb = {dkMemBlockGetGpuAddr(g_support), SUPPORT_SIZE};
             bind_ubo(cb, want, st, 0, sb);
+            clear_ubo &= ~1u;
         }
         for (uint32_t k = 0; k < s->ncbuf; k++) {
             /* The pack names the hardware constant bank (nvn_pack.h). */
@@ -6170,6 +6229,7 @@ static void emit_bindings(DkCmdBuf cb, NvnReplayState *rs, bool compute, uint32_
             }
             if (e.addr && e.size) {
                 bind_ubo(cb, want, st, s->cbuf[k].binding, e);
+                if (s->cbuf[k].binding < 16) clear_ubo &= ~(1u << s->cbuf[k].binding);
             } else if (bank && g_unbound_cbuf < 8) {
                 g_unbound_cbuf++;
                 O2N_INFO("NVN: shader %016lx (deko3d stage %u) reads constant bank %u: %s",
@@ -6208,6 +6268,7 @@ static void emit_bindings(DkCmdBuf cb, NvnReplayState *rs, bool compute, uint32_
                a matched access down to 16 bytes. */
             if (e.addr && e.size) {
                 bind_sbuf(cb, want, st, s->sbuf[k].binding, e);
+                if (s->sbuf[k].binding < 16) clear_ssbo &= ~(1u << s->sbuf[k].binding);
             }
         }
         for (uint32_t k = 0; k < s->ntex; k++) {
@@ -6241,6 +6302,12 @@ static void emit_bindings(DkCmdBuf cb, NvnReplayState *rs, bool compute, uint32_
             bind_tex(cb, want, st, s->img[k].binding, h, true);
         }
         if (want) {
+            /* Mesh clobbers only vertex SSBOs; include explicit zeroes in
+               the normal coalesced cache emission for unbound slots. */
+            for (uint32_t m = clear_ssbo; m; m &= m-1u) {
+                uint32_t i = (uint32_t)__builtin_ctz(m);
+                bind_sbuf(cb, want, st, i, (DkBufExtents){0,0});
+            }
             StageBinds *have = &g_bc[qi][st];
             bc_send(cb, st, 0, want->ubo, want->ubo_m, have->ubo, &have->ubo_m,
                     DK_NUM_UNIFORM_BUFS, sizeof(DkBufExtents));
@@ -6250,12 +6317,22 @@ static void emit_bindings(DkCmdBuf cb, NvnReplayState *rs, bool compute, uint32_
                     DK_NUM_TEXTURE_BINDINGS, sizeof(DkResHandle));
             bc_send(cb, st, 3, want->img, want->img_m, have->img, &have->img_m,
                     DK_NUM_IMAGE_BINDINGS, sizeof(DkResHandle));
+        } else {
+            mesh_clear_slots(cb, st, false, clear_ubo);
+            mesh_clear_slots(cb, st, true, clear_ssbo);
+        }
+        if (restore_cs) {
+            rs->mesh_restore.compute_ubo = 0;
+            rs->mesh_restore.compute_ssbo = 0;
+        } else if (!compute && st == DkStage_Vertex) {
+            rs->mesh_restore.vertex_slots = 0;
         }
     }
 }
 
 static void flush_bindings(NvnQueueHost *q, bool compute)
 {
+    if (compute) mesh_invalidate_compute(q);
     q->rs.dirty &= compute ? ~NVN_DIRTY_COMPUTE : ~NVN_DIRTY_GFX;
     emit_bindings(q->cb, &q->rs, compute, (uint32_t)(q - g_nvn.queues));
 }
@@ -6624,6 +6701,49 @@ static void gs_check(const NvnReplayState *rs)
     }
 }
 
+/* Restore only still-clobbered shader stages. Deko3D disables omitted
+ * graphics stages in the given mask (vertex cannot be unbound). Ordinary
+ * program records may already have restored a subset of the mask. */
+static bool mesh_restore_graphics(NvnQueueHost *q)
+{
+    O2nMrState *r = &q->rs.mesh_restore;
+    uint32_t mask = r->shaders & O2N_MR_GFX;
+    if (mask) {
+        const DkShader *sh[DkStage_MaxGraphics];
+        uint32_t n = 0;
+        for (uint32_t m = mask; m; m &= m-1u) {
+            uint32_t st = (uint32_t)__builtin_ctz(m);
+            NvnShader *s = stage_shader(&q->rs, st);
+            if (!s) {
+                if (st == DkStage_Vertex) return false;
+                continue;
+            }
+            if (s->scratch > q->scratch) return false;
+            sh[n++] = &s->shader;
+        }
+        dkCmdBufBindShaders(q->cb, mask, sh, n);
+        o2n_mr_bound(r, mask);
+    }
+    if (o2n_mr_restart_needed(r)) {
+        dkCmdBufSetPrimitiveRestart(q->cb, true, r->restart_index);
+        o2n_mr_restart_restored(r);
+    }
+    return true;
+}
+
+static bool mesh_restore_compute(NvnQueueHost *q,const NvnShader *cs)
+{
+    O2nMrState *r = &q->rs.mesh_restore;
+    if (!(r->shaders & O2N_MR_COMPUTE)) return true;
+    if (!cs || cs->scratch > q->scratch) return false;
+    mesh_invalidate_compute(q);
+    const DkShader *sh = &cs->shader;
+    dkCmdBufBindShaders(q->cb, DkStageFlag_Compute, &sh, 1);
+    o2n_mr_bound(r, O2N_MR_COMPUTE);
+    q->rs.dirty |= NVN_DIRTY_COMPUTE;
+    return true;
+}
+
 static bool draw_ready(NvnQueueHost *q)
 {
     /* A vertex shader, and every bound graphics stage's program loaded. */
@@ -6660,6 +6780,11 @@ static bool draw_ready(NvnQueueHost *q)
         g_bisect_left_out++;
         return false;
     }
+    if ((q->rs.mesh_restore.shaders & O2N_MR_GFX ||
+         o2n_mr_restart_needed(&q->rs.mesh_restore)) && !mesh_restore_graphics(q)) {
+        q->skipped_draws++;
+        return false;
+    }
     if (q->rs.dirty & NVN_DIRTY_GFX) {
         flush_bindings(q, false);
     }
@@ -6678,6 +6803,12 @@ static uint32_t nvn_stage_mask_to_dk(uint32_t m)
         }
     }
     return d;
+}
+
+static void mesh_ordinary_bound(NvnQueueHost *q,uint32_t mask)
+{
+    o2n_mr_bound(&q->rs.mesh_restore, mask);
+    if (mask & DkStageFlag_Compute) mesh_invalidate_compute(q);
 }
 
 static void bind_program(NvnQueueHost *q, const RecProgram *r)
@@ -6761,6 +6892,12 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
     if (pixel) o2n_mn_set(&rs->mesh_selection, O2N_MN_PIXEL, pixel_key, pixel_key != 0);
     if (mask) {
         dkCmdBufBindShaders(q->cb, mask, sh, n);
+        /* Vertex cannot be unbound and compute requires one real shader. */
+        uint32_t restored = mask;
+        if (!n) restored &= ~(DkStageFlag_Vertex | DkStageFlag_Compute);
+        else if ((mask & DkStageFlag_Vertex) && !(p->dk_mask & DkStageFlag_Vertex))
+            restored &= ~DkStageFlag_Vertex;
+        mesh_ordinary_bound(q, restored);
     }
 }
 
@@ -11883,6 +12020,10 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             }
             break;
         }
+        if (!mesh_restore_compute(q, cs)) {
+            q->skipped_draws++;
+            break;
+        }
         if (rs->dirty & NVN_DIRTY_COMPUTE) {
             flush_bindings(q, true);
         }
@@ -12066,6 +12207,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     case OP_PRIM_RESTART: {
         const RecWords *r = pl;
         dkCmdBufSetPrimitiveRestart(cb, r->words[0] != 0, r->words[1]);
+        o2n_mr_restart_guest(&rs->mesh_restore, r->words[0] != 0, r->words[1]);
         break;
     }
     case OP_DEPTH_BOUNDS: {
@@ -12206,6 +12348,10 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         }
         if (c0_cs_groups(cs, NULL)) {
             rs->dirty |= NVN_DIRTY_COMPUTE;
+        }
+        if (!mesh_restore_compute(q, cs)) {
+            q->skipped_draws++;
+            break;
         }
         if (rs->dirty & NVN_DIRTY_COMPUTE) {
             flush_bindings(q, true);

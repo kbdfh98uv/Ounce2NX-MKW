@@ -45,10 +45,17 @@ typedef struct {
  * entry is hashed once, not on each batch. No shader swaps/depth patches. */
 bool o2n_me_pixel(O2nMePixel *out,const O2nMpProgram *p,const DkShader *shader,
                   uint32_t scratch,const void *entry,size_t bytes);
+/* Called after preflight, before the first compute command and before the
+ * graphics transition. No guest-state mutation; may record restart disable.
+ * Return false to reject a mismatched queue/command buffer. */
+enum { O2N_ME_TOUCH_COMPUTE, O2N_ME_TOUCH_GRAPHICS };
+typedef bool (*O2nMeObserve)(void *ctx,DkCmdBuf cb,unsigned phase,bool primitive);
 typedef struct {
     DkCmdBuf cb;
     O2nMbCache bindings;
     const DkShader *compute;
+    O2nMeObserve observe;
+    void *observe_ctx;
 } O2nMeStream;
 /* Reset after any outside command emission, list/queue reset or failure. */
 void o2n_me_invalidate(O2nMeStream *s);
@@ -64,7 +71,9 @@ typedef struct {
  * checks consumed and decides whether splitting preserves guest semantics.
  * Caller must set original fragment resources and fixed graphics state,
  * ensure guest buffers don't alias scratch, supply certified c0/c2/push
- * snapshots, and restore conventional graphics/compute state after return.
+ * snapshots, and restore conventional graphics/compute state after return
+ * (or install an observer that tracks physical clobbers before emission).
+ * Without an observer the caller also owns primitive-restart disable.
  * All GPU storage remains alive until fence. Same arena may be reused only
  * in the same ordered stream (entry Full barrier) or after retirement.
  * No CPU wait or GPU readback. Void driver APIs do not report errors here. */

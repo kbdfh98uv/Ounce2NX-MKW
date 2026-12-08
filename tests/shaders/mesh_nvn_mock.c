@@ -1,4 +1,5 @@
 #include "o2n/mesh_nvn.h"
+#include "o2n/mesh_restore.h"
 #include "o2n/nvn_cmd.h"
 #include <assert.h>
 #include <stdlib.h>
@@ -43,8 +44,8 @@ enum { NVN_STAGES=6 };
 static const uint8_t k_dk_stage[6]={0,4,3,1,2,5};
 typedef unsigned DkShader;
 typedef struct {DkShader shader;uint32_t dk_stage,scratch;uint64_t key;} NvnShader;
-typedef struct {uint32_t used,n;uint64_t key[6];uint8_t keyed[6],mesh_kind[6],mesh_any;NvnShader*sh[6];} NvnProgHost;
-typedef struct {uint32_t cprog,dirty,gprog[5];uint8_t gover[5],gs_check;O2nMnSelection mesh_selection;uint32_t mesh_bind_mask;} NvnReplayState;
+typedef struct {uint32_t used,n,dk_mask;uint64_t key[6];uint8_t keyed[6],mesh_kind[6],mesh_any;NvnShader*sh[6];} NvnProgHost;
+typedef struct {uint32_t cprog,dirty,gprog[5];uint8_t gover[5],gs_check;O2nMnSelection mesh_selection;O2nMrState mesh_restore;uint32_t mesh_bind_mask;} NvnReplayState;
 typedef struct {NvnReplayState rs;uint32_t scratch;void *cb;} NvnQueueHost;
 typedef struct {uint32_t prog,stages;} RecProgram;
 static NvnProgHost programs[4];static unsigned loads,binds,last_mask,last_n;
@@ -53,10 +54,11 @@ static O2nMnTrace g_mesh_trace;
 static NvnProgHost*nvn_prog_host(uint32_t n){return n&&n<=4?programs+n-1:NULL;}
 static bool prog_load(NvnProgHost*p){loads++;return p->used&&p->sh[0];}
 static void dkCmdBufBindShaders(void*c,uint32_t m,const DkShader *const*s,uint32_t n){(void)c;(void)s;binds++;last_mask=m;last_n=n;}
+static void mesh_ordinary_bound(NvnQueueHost *q,uint32_t mask){o2n_mr_bound(&q->rs.mesh_restore,mask);}
 #include "bind.h"
 static void bind_test(uint64_t ts,uint64_t ms,uint64_t direct){
     NvnShader ps={.dk_stage=4,.key=11},vs={.dk_stage=0,.key=10};NvnQueueHost q={.scratch=512};
-    programs[0]=(NvnProgHost){.used=1,.n=2,.key={10,11},.keyed={1,1},.sh={&vs,&ps}};
+    programs[0]=(NvnProgHost){.used=1,.n=2,.dk_mask=17,.key={10,11},.keyed={1,1},.sh={&vs,&ps}};
     programs[1]=(NvnProgHost){.used=1,.n=3,.key={11,ms,ts},.keyed={1,1,1},.mesh_kind={0,7,6},.mesh_any=1};
     programs[2]=(NvnProgHost){.used=1,.n=2,.key={direct,12},.keyed={1,1},.mesh_kind={7,0},.mesh_any=1};
     bind_program(&q,&(RecProgram){1,3});assert(loads==1&&binds==1&&last_mask==17&&last_n==2&&q.rs.mesh_selection.key[2]==11);
@@ -64,7 +66,9 @@ static void bind_test(uint64_t ts,uint64_t ms,uint64_t direct){
     bind_program(&q,&(RecProgram){3,0xc2});assert(!q.rs.mesh_selection.invalid&&!q.rs.mesh_selection.key[0]&&q.rs.mesh_selection.key[1]==direct&&q.rs.mesh_selection.key[2]==12);
     bind_program(&q,&(RecProgram){4,0x80});assert(q.rs.mesh_selection.invalid&2);assert(!q.rs.mesh_selection.key[1]);
     bind_program(&q,&(RecProgram){0,0xc2});assert(!q.rs.mesh_selection.invalid&&!q.rs.mesh_selection.key[0]&&!q.rs.mesh_selection.key[1]&&!q.rs.mesh_selection.key[2]);
+    o2n_mr_compute(&q.rs.mesh_restore);(void)o2n_mr_graphics(&q.rs.mesh_restore,true);
     bind_program(&q,&(RecProgram){1,3});assert(loads==2&&binds==2&&last_mask==17&&last_n==2);
+    assert(q.rs.mesh_restore.shaders==(O2N_MR_COMPUTE|14u));
 }
 static void file_test(const char*path,const char*pixel,uint64_t ts,uint64_t ms,uint64_t direct){
     static const uint8_t build[32]={0xd0,0x0e,0x4f,0x39,0x9e,0x41,0x1d,0x06,0x13,0xaa,0x8d,0x26,0xb1,0xc0,0x2f,0xef};

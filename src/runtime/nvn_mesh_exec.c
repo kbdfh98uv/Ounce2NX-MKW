@@ -124,6 +124,7 @@ bool o2n_me_batch(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *co
        !stage(ms,O2N_MB_MESH,d->mesh_state,d->mesh_private,aux,mesh_required,&mbind))return false;
     /* Entry Full orders reuse of the scratch and earlier graphics consumers.
      * The caller still owns all other NVN resource hazards. */
+    if(s->observe&&!s->observe(s->observe_ctx,s->cb,O2N_ME_TOUCH_COMPUTE,false))return false;
     barrier(s,DkBarrier_Full);
     O2nMbBinds helper={0};
     if(task){
@@ -149,6 +150,7 @@ bool o2n_me_batch(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *co
     if(task)dkCmdBufDispatchComputeIndirect(s->cb,aux[4].addr);
     else dkCmdBufDispatchCompute(s->cb,b.tasks,1,1);
     barrier(s,DkBarrier_Full); /* new indirect draw args and vertex/index data */
+    if(s->observe&&!s->observe(s->observe_ctx,s->cb,O2N_ME_TOUCH_GRAPHICS,p.primitive_mode!=0))goto fail;
     const DkShader *graphics[]={&vs->shader,d->pixel->shader};
     dkCmdBufBindShaders(s->cb,DkStageFlag_GraphicsMask,graphics,2);
     DkBufExtents vertex[3]={{aux[5].addr,aux[5].size},{aux[7].addr,aux[7].size},{aux[6].addr,aux[6].size}};

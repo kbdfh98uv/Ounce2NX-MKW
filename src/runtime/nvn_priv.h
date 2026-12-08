@@ -20,6 +20,7 @@
 #include "o2n/gfx.h"
 #include "o2n/mesh_binding.h"
 #include "o2n/mesh_nvn.h"
+#include "o2n/mesh_restore.h"
 #include "o2n/nvn_abi.h"
 #include "o2n/nvn_cmd.h" /* IWYU pragma: export */
 #include "o2n/pgate.h"
@@ -674,6 +675,7 @@ typedef struct {
     const O2nMbDeferred *mesh_deferred; /* valid only during one submit */
     uint32_t mesh_deferred_cursor;
     uint32_t mesh_bind_mask; /* raw mask for ABI diagnostics */
+    O2nMrState mesh_restore; /* physical clobbers survive list splits */
     O2nMnSelection mesh_selection; /* exact logical keys; never use a stale tuple */
     bool mesh_resource_fault; /* sticky until queue reset; future draws must reject */
 } NvnReplayState;
