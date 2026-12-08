@@ -992,6 +992,8 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
         } else if (strcmp(key, "memory") == 0) {
             if (strcmp(val, "lazy") == 0) {
                 gi->memory = O2N_MEMORY_LAZY;
+            } else if (strcmp(val, "lazy_required") == 0) {
+                gi->memory = O2N_MEMORY_LAZY_REQUIRED;
             } else if (strcmp(val, "real") == 0) {
                 gi->memory = O2N_MEMORY_REAL;
             } else if (!gi->mem_bad_line) {

@@ -24,3 +24,5 @@ The three upstream games are explicitly work in progress. Profile comments ident
 - [Packed RomFS implementation and host test evidence](romfs-implementation.md)
 
 - [MKW physical memory strategy, alternatives and accounting probe](memory-strategy.md)
+
+- [Hybrid memory: mandatory lazy mode and kernel telemetry](memory-implementation.md)

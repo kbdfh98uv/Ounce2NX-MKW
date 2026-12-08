@@ -412,7 +412,7 @@ void o2n_commit_log_status(bool final)
         return;
     }
     uint64_t used = info(InfoType_UsedMemorySize), total = info(InfoType_TotalMemorySize);
-    O2N_INFO("lazy memory: %lu MiB mapped (%lu chunks: %lu on fault, %lu before SVCs; %lu "
+    O2N_INFO("lazy memory: %lu MiB covered by chunks (upper bound; %lu chunks: %lu on fault, %lu before SVCs; %lu "
              "repeats) of a %lu MiB heap; system resource %lu of %lu KiB; process %lu of %lu "
              "MiB",
              (unsigned long)(o2n_commit_bytes(c) >> 20), (unsigned long)c->chunks,

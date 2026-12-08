@@ -494,14 +494,40 @@ static int install_vdec(O2nRewriteTarget *t, char *err, size_t errsz)
         goto fail;                                                                                 \
     } while (0)
 
+/* Supervisor/launcher only. Raw kernel accounting, not guest GetInfo
+   (which deliberately virtualizes the heap) or the coarse chunk counter. */
 static void log_memory(const char *when)
 {
-    u64 total = 0, used = 0;
-    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
-    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-    O2N_INFO("memory %s: total %lu MiB, used %lu MiB, free %lu MiB", when,
+    static u64 peak_used, min_free = UINT64_MAX;
+    u64 total = 0, used = 0, st = 0, su = 0;
+    Result rt = svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+    Result ru = svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+    if (R_FAILED(rt) || R_FAILED(ru) || !total || used > total) {
+        O2N_ERR("memory %s: physical sample unavailable (0x%x/0x%x)", when, rt, ru);
+        return;
+    }
+    u64 free = total - used;
+    if (used > peak_used) {
+        peak_used = used;
+    }
+    if (free < min_free) {
+        min_free = free;
+    }
+    O2N_INFO("memory %s: physical kernel total %lu MiB, used %lu MiB, free %lu MiB; "
+             "sampled peak used %lu MiB, min free %lu MiB", when,
              (unsigned long)(total >> 20), (unsigned long)(used >> 20),
-             (unsigned long)((total - used) >> 20));
+             (unsigned long)(free >> 20), (unsigned long)(peak_used >> 20),
+             (unsigned long)(min_free >> 20));
+    rt = svcGetInfo(&st, InfoType_SystemResourceSizeTotal, CUR_PROCESS_HANDLE, 0);
+    ru = svcGetInfo(&su, InfoType_SystemResourceSizeUsed, CUR_PROCESS_HANDLE, 0);
+    if (R_SUCCEEDED(rt) && R_SUCCEEDED(ru) && su <= st) {
+        O2N_INFO("memory %s: kernel system resource %lu/%lu KiB, %lu KiB left", when,
+                 (unsigned long)(su >> 10), (unsigned long)(st >> 10),
+                 (unsigned long)((st - su) >> 10));
+    } else {
+        O2N_INFO("memory %s: kernel system resource sample unavailable (0x%x/0x%x)",
+                 when, rt, ru);
+    }
 }
 
 /* Resource limits of the application group. pm gives applications 96
@@ -856,6 +882,7 @@ static void supervise(Handle game_thread)
                 last_bytes = bytes;
                 last_ticks = ticks;
             }
+            log_memory("periodic");
             o2n_commit_log_status(false);
             o2n_gate_phys_status(false);
             o2n_reclaim_log_status(false);
@@ -922,6 +949,7 @@ static void supervise(Handle game_thread)
                  "was in flight",
                  (unsigned long)fs_sent, (unsigned long)fs_waited);
     }
+    log_memory("final");
     o2n_commit_log_status(true);
     o2n_gate_phys_status(true);
     o2n_stall_final();
@@ -932,7 +960,7 @@ static void supervise(Handle game_thread)
 
     char summary[300], mem[64] = "";
     if (g_o2n_gate.lazy) {
-        snprintf(mem, sizeof(mem), " Lazy memory: %lu MiB mapped.",
+        snprintf(mem, sizeof(mem), " Lazy chunks cover %lu MiB (upper bound).",
                  (unsigned long)(o2n_commit_bytes(&g_o2n_commit) >> 20));
     }
     snprintf(summary, sizeof(summary),
@@ -2067,15 +2095,22 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
 
     /* Lazy memory for the game's heap (o2n/commit.h). */
     if (gi->mem_bad_line) {
+        if (gi->memory == O2N_MEMORY_LAZY_REQUIRED) {
+            FAIL("game.ini line %u: invalid mandatory lazy memory setting", gi->mem_bad_line);
+        }
         O2N_ERR("game.ini line %u: invalid memory setting; the default is used",
                 gi->mem_bad_line);
     }
-    if (gi->memory == O2N_MEMORY_LAZY) {
+    log_memory("after RomFS");
+    if (gi->memory == O2N_MEMORY_LAZY || gi->memory == O2N_MEMORY_LAZY_REQUIRED) {
         uint32_t shift = 10;
         while ((1u << (shift - 10)) < gi->lazy_chunk_kib) {
             shift++;
         }
         if (!o2n_commit_start((uint64_t)gi->lazy_heap_mib << 20, shift)) {
+            if (gi->memory == O2N_MEMORY_LAZY_REQUIRED) {
+                FAIL("mandatory lazy memory setup failed; refusing real heap fallback");
+            }
             O2N_ERR("lazy memory is not available; the game gets the real heap");
         } else {
             o2n_reclaim_own();
@@ -2084,6 +2119,8 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         O2N_INFO("memory = real: the game gets the real heap");
     }
     o2n_logfile_pump();
+
+    log_memory("after heap setup");
 
     /* 6. Enter. */
     int prio = np->main_priority;
@@ -2168,6 +2205,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
        here on. */
     smExit();
     boot_step("the limits at game entry");
+    log_memory("at game entry");
     log_limits("at game entry");
     {
         u64 hr = 0;

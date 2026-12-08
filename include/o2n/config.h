@@ -168,6 +168,7 @@ bool o2n_config_set_option(O2nConfig *cfg, const char *name, bool on);
 typedef enum {
     O2N_MEMORY_LAZY = 0, /* heap mapped on first touch (o2n/commit.h); default */
     O2N_MEMORY_REAL = 1, /* the game gets real heap memory, as much as is free */
+    O2N_MEMORY_LAZY_REQUIRED = 2, /* fail boot if lazy setup fails */
 } O2nMemoryMode;
 
 /* handheld_clocks (game.ini, from the game's local.ini): the apm performance
