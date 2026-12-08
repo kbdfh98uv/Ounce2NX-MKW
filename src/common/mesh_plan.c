@@ -22,6 +22,7 @@ static bool layout(const O2nMeshLimits *l, uint32_t tasks, uint32_t budget, O2nM
         !span(&end, m * l->vertices * l->vertex_stride, budget, &x.vertices) ||
         !span(&end, m * l->primitives * l->primitive_stride, budget, &x.primitives) ||
         !span(&end, m * l->primitives * l->topology * 4, budget, &x.indices) ||
+        !span(&end, m * 4, budget, &x.mesh_counts) ||
         !span(&end, 64, budget, &x.args)) return false;
     end = (end + 255u) & ~UINT64_C(255);
     if (end > budget) return false;

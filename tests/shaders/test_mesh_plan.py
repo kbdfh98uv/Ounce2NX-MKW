@@ -11,13 +11,13 @@ U = C.c_uint32
 class Limits(C.Structure):
     _fields_ = [(s,U) for s in 'children payload_bytes vertices primitives topology vertex_stride primitive_stride'.split()]
 class Batch(C.Structure):
-    _fields_ = [(s,U) for s in 'tasks mesh_capacity payload counts map vertices primitives indices args bytes'.split()]
+    _fields_ = [(s,U) for s in 'tasks mesh_capacity payload counts map vertices primitives indices mesh_counts args bytes'.split()]
 class Group(C.Structure):
     _fields_ = [('task',U),('child',U)]
 
 def expected(l,t):
     m=t*l.children
-    sizes=[t*l.payload_bytes,t*4,m*8,m*l.vertices*l.vertex_stride,m*l.primitives*l.primitive_stride,m*l.primitives*l.topology*4,64]
+    sizes=[t*l.payload_bytes,t*4,m*8,m*l.vertices*l.vertex_stride,m*l.primitives*l.primitive_stride,m*l.primitives*l.topology*4,m*4,64]
     pos=0; offsets=[]
     for size in sizes:
         pos=(pos+255)//256*256; offsets.append(pos); pos+=size
@@ -40,7 +40,7 @@ class MeshPlan(unittest.TestCase):
             ok=self.plan(C.byref(l),t,budget,C.byref(b)); self.assertEqual(ok,expected(l,1)[1]<=budget)
             if ok:
                 offsets,size=expected(l,b.tasks); self.assertEqual(b.bytes,size); self.assertEqual(b.mesh_capacity,b.tasks*l.children)
-                self.assertEqual([getattr(b,k) for k in 'payload counts map vertices primitives indices args'.split()],offsets)
+                self.assertEqual([getattr(b,k) for k in 'payload counts map vertices primitives indices mesh_counts args'.split()],offsets)
                 self.assertLessEqual(size,budget); self.assertLessEqual(b.tasks,min(t,256))
                 if b.tasks<min(t,256): self.assertGreater(expected(l,b.tasks+1)[1],budget)
     def test_stable_compaction(self):

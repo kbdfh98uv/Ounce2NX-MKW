@@ -11,7 +11,7 @@ typedef struct {
     uint32_t children, payload_bytes, vertices, primitives, topology, vertex_stride, primitive_stride;
 } O2nMeshLimits;
 typedef struct {
-    uint32_t tasks, mesh_capacity, payload, counts, map, vertices, primitives, indices, args, bytes;
+    uint32_t tasks, mesh_capacity, payload, counts, map, vertices, primitives, indices, mesh_counts, args, bytes;
 } O2nMeshBatch;
 typedef struct { uint32_t task, child; } O2nMeshGroup;
 /* Largest safe nonempty batch (or false for invalid inputs / insufficient budget).
