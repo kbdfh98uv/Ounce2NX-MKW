@@ -4,6 +4,7 @@ Unreleased development changes, relative to upstream Ounce2NX v0.1.3. This is no
 
 | Change | Source | Verification scope |
 | --- | --- | --- |
+| Native Mesh Vertex Adapter and synthetic indirect rasterization | [37fcbe1](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/37fcbe16947459699e5b4337cb808c693bcfcb7a) · [notes](research/shaders/mesh-vertex-adapter.md) | 29/29 mesh host tests; real MKW linkage and Maxwell pending |
 | Geometry output finalizer, indirect draw argument and bounded scratch | [6566d2b](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/6566d2b342293fe50500a849e9613f218765d105) · [notes](research/shaders/mesh-finalizer.md) | 24 host tests passed; vertex adapter and Deko3D execution pending |
 | Task/mesh compute wrapper generator and per-meshlet count allocation | [3ae169c](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/3ae169c8905a305a9a2281689c38ee256261f96e) · [notes](research/shaders/mesh-compute-wrappers.md) | 16 host tests incl. 2 synthetic GL integration tests; no UAM/console certification |
 | Mesh ISBE layout, diagnostic body prep and guarded translator mode | [240507d](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/240507dc7ef12e185cf80f3d9155b30c20d8fcef) · [notes](research/shaders/mesh-isbe-and-backend.md) | Host layout/output tests; translator and GPU execution unverified |

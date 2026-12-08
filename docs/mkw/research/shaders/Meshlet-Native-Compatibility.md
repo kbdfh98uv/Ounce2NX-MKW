@@ -39,3 +39,7 @@ Use shader-venv Python for Zstandard when needed. Output must stay outside publi
 ## Geometry finalization
 
 [Geometry output finalizer](mesh-finalizer.md): stable live-index compaction, indirect draw arguments, bounded scratch and synthetic GL pipeline tests. Vertex adapter, real shader linkage and Deko3D execution remain pending.
+
+## Native Mesh Vertex Adapter
+
+[Vertex-pulling adapter](mesh-vertex-adapter.md): explicit fragment linkage, direct and per-primitive paths, and complete synthetic indirect rasterization on host GL. Actual MKW program pairing, DKSH pack and NVN/Deko3D runtime remain pending.
