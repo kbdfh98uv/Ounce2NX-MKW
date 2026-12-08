@@ -163,3 +163,78 @@ bool o2n_mb_emit(O2nMbCache *cache,const O2nMbBinds *want,O2nMbEmitFn fn,void *c
     }
     cache->have=x;cache->valid=true;return true;
 }
+
+static void bump(uint64_t *r) { if(*r!=UINT64_MAX) ++*r; }
+bool o2n_mb_capture_buffer(O2nMbStage *s,O2nMbRevision *rev,bool storage,unsigned slot,uint64_t addr,uint64_t size) {
+    if(!s||!rev||slot>=16)return false;
+    O2nMbExtent *e=(storage?s->ssbo:s->ubo)+slot,old=*e;
+    bool ok=o2n_mb_record_buffer(s,storage,slot,addr,size);
+    if(storage&&(old.addr!=e->addr||old.size!=e->size||old.reserved!=e->reserved))bump(&rev->c0);
+    return ok;
+}
+bool o2n_mb_capture_handle(O2nMbStage *s,O2nMbRevision *rev,unsigned kind,unsigned slot,uint64_t handle) {
+    if(!s||!rev||!o2n_mb_handle_range(O2N_MB_TASK,kind,slot,1))return false;
+    uint32_t *a[]={s->tex,s->img,s->septex,s->sepsamp};
+    if(a[kind][slot]!=(uint32_t)handle){
+        a[kind][slot]=(uint32_t)handle;bump(&rev->c2);
+    }
+    return true;
+}
+bool o2n_mb_capture_push(O2nMbPush *p,uint64_t *rev,unsigned block,size_t off,size_t n,const void *data) {
+    if(!p||!rev||block>=O2N_MB_PUSH_BLOCKS||off>O2N_MB_PUSH_BLOCK_BYTES||
+       n>O2N_MB_PUSH_BLOCK_BYTES-off||(n&&!data))return false;
+    if(n&&memcmp(p->bytes[block]+off,data,n)){
+        memmove(p->bytes[block]+off,data,n);bump(rev);
+    }
+    return true;
+}
+bool o2n_mb_bank_mask(const uint8_t *p,size_t len,unsigned stage,unsigned *mask) {
+    if(!p||!mask||!base(stage)||len<12||memcmp(p,"O2NMRB01",8)||p[8]!=stage||
+       p[10]||p[11]||len!=12u+8u*p[9]||len>508)return false;
+    unsigned m=0;
+    for(unsigned i=12;i<len;i+=8) {
+        if(p[i]!=0)continue;
+        switch(p[i+2]) {
+        case C0:m|=O2N_MB_BANK_C0;break;
+        case C2:m|=O2N_MB_BANK_C2;break;
+        case PUSH:m|=O2N_MB_BANK_PUSH;break;
+        default:break;
+        }
+    }
+    *mask=m;return true;
+}
+static bool bank_upload(O2nMbUploadFn fn,void *ctx,const void *data,uint32_t n,O2nMbExtent *out) {
+    O2nMbExtent e={0};
+    if(!fn(ctx,data,n,&e)||e.size<n||!extent(e,0))return false;
+    *out=e;return true;
+}
+bool o2n_mb_banks(O2nMbBankCache *c,unsigned stage,unsigned mask,const O2nMbStage *s,
+                  const O2nMbRevision *rev,uint32_t bi,const O2nMbPush *push,
+                  uint64_t pr,O2nMbUploadFn upload,void *ctx,O2nMbPrivate *out) {
+    if(!c||!base(stage)||!s||!rev||!upload||!out||(mask&~7u)||
+       ((mask&O2N_MB_BANK_PUSH)&&!push))return false;
+    /* One cache per stage. A different logical state invalidates both banks. */
+    if(c->state!=s){c->valid&=~(O2N_MB_BANK_C0|O2N_MB_BANK_C2);c->state=s;}
+    if(c->c0_rev!=rev->c0||c->base_instance!=bi||rev->c0==UINT64_MAX)c->valid&=~O2N_MB_BANK_C0;
+    if(c->c2_rev!=rev->c2||rev->c2==UINT64_MAX)c->valid&=~O2N_MB_BANK_C2;
+    if(c->push!=push||c->push_rev!=pr||pr==UINT64_MAX)c->valid&=~O2N_MB_BANK_PUSH;
+    uint32_t bank[O2N_MB_C2_BYTES/4];
+    if((mask&O2N_MB_BANK_C0)&&!(c->valid&O2N_MB_BANK_C0)){
+        if(!o2n_mb_c0(stage,s,bi,bank)||!bank_upload(upload,ctx,bank,O2N_MB_C0_BYTES,&c->c0))return false;
+        c->c0_rev=rev->c0;c->base_instance=bi;c->valid|=O2N_MB_BANK_C0;
+    }
+    if((mask&O2N_MB_BANK_C2)&&!(c->valid&O2N_MB_BANK_C2)){
+        o2n_mb_c2(s,bank);
+        if(!bank_upload(upload,ctx,bank,O2N_MB_C2_BYTES,&c->c2))return false;
+        c->c2_rev=rev->c2;c->valid|=O2N_MB_BANK_C2;
+    }
+    if((mask&O2N_MB_BANK_PUSH)&&!(c->valid&O2N_MB_BANK_PUSH)){
+        if(!bank_upload(upload,ctx,push->bytes,sizeof push->bytes,&c->push_extent))return false;
+        c->push=push;c->push_rev=pr;c->valid|=O2N_MB_BANK_PUSH;
+    }
+    O2nMbPrivate x=*out;
+    x.c0=(mask&O2N_MB_BANK_C0)?c->c0:(O2nMbExtent){0};
+    x.c2=(mask&O2N_MB_BANK_C2)?c->c2:(O2nMbExtent){0};
+    x.push=(mask&O2N_MB_BANK_PUSH)?c->push_extent:(O2nMbExtent){0};
+    *out=x;return true;
+}
