@@ -2,9 +2,9 @@
 
 ## Current status (2026-12-08)
 
-Upstream baseline: Ounce2NX v0.1.3, commit 77a4656. Fork implementations now include packed RomFS, mandatory lazy mode and kernel telemetry, BAHS extraction/census, and native CASP lowering. Host checks are documented in the linked research notes; full Switch cross-build and actual game execution remain unverified. No active MKW profile yet. The local report matches all four reference NSO prefixes and the RomFS version marker; see [local inventory](research/local-inventory-180.md).
+Upstream baseline: Ounce2NX v0.1.3, commit 77a4656. Fork implementations now include packed RomFS, mandatory lazy mode and kernel telemetry, BAHS extraction/census, native CASP lowering, and PACGA compatibility lowering. The actual five local NSOs passed the full C classifier and host apply with zero recognized unsupported instructions; see [PACGA evidence](research/pacga.md). Host checks are documented in the linked research notes; full Switch cross-build and actual game execution remain unverified. No active MKW profile yet. The local report matches all four reference NSO prefixes and the RomFS version marker; see [local inventory](research/local-inventory-180.md).
 
-Current blocker: investigate 58 PACGA matches in the SDK and reconcile the NDSR extraction gap, using the current classifier and actual 1.8.0 report. First milestone: a complete playable race on stock Switch V1. 30 FPS is a target only. Keep a single rolling blocker rather than a numbered roadmap.
+Current blocker: reconcile the NDSR extraction gap and prepare the verified profile. The PACGA CPU scan blocker has been removed; execution and context-switch validation remain pending. First milestone: a complete playable race on stock Switch V1. 30 FPS is a target only. Keep a single rolling blocker rather than a numbered roadmap.
 
 ## Where work belongs
 
@@ -68,7 +68,7 @@ Switch V1, 4 GB physical memory, stock clocks first; record actual available app
 | Mandatory lazy heap and telemetry | Implemented, host parser tests reported; game-specific memory work incomplete |
 | BAHS and all-stage census | Implemented, nine local tests passed; 11,565 unique keys inventoried; NDSR pending |
 | CASP | Implemented, host model tests reported; real A57 concurrency pending |
-| SDK PACGA | 58 matches in local pre-CASP Python scan; exact current C scan and solution pending |
+| SDK PACGA | 58 sites translated; actual five NSOs passed current C scan/apply on host; hardware and context semantics pending |
 | Full runtime and shader tools build | Not verified in this fork |
 | Actual MKW shader compilation | Not tested |
 | Boot/menu/race on Switch V1 | Not tested |

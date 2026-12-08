@@ -4,6 +4,7 @@ Unreleased development changes, relative to upstream Ounce2NX v0.1.3. This is no
 
 | Change | Source | Verification scope |
 | --- | --- | --- |
+| Native PACGA compatibility lowering, expanded console self-test | [3f99e0c](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/3f99e0ce23368fea2c38a6ea9e88593b2f13158d) · [notes](research/pacga.md) | Actual five NSOs passed host scan/apply; model tests; no hardware authentication or console validation |
 | Native CASP lowering (eight size/order variants), extended console self-test | [76a7f12](https://github.com/kbdfh98uv/Ounce2NX-MK/commit/76a7f124299ffeafc5c5f2c840ce5323b29c2e21) · [notes](research/casp.md) | Host emitter/model checks; A57 execution pending |
 | BAHS parser, nested SARC traversal, stage census and identity guard | [3c3fdbf](https://github.com/kbdfh98uv/Ounce2NX-MK/commit/3c3fdbf6516e0f53f4e318162bb057af17709164) · [notes](research/shaders/BAHS-implementation.md) | Synthetic host checks; actual dump pending |
 | Mandatory lazy heap and raw kernel memory diagnostics | [d0ad3ed](https://github.com/kbdfh98uv/Ounce2NX-MK/commit/d0ad3ed17ce23356752f47ba2f7b26aa6f60a09d) · [notes](research/ounce2nx/memory-implementation.md) | Host parser checks; runtime validation pending |

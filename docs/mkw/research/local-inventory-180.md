@@ -67,3 +67,7 @@ The local first CASP differs from the upstream issue's first word/offset; do not
 4. Cross-build runtime and exercise self-tests, packed RomFS, heap/GPU residency and actual boot. No hardware success or performance is established by this report.
 
 The final report does not add a current C classifier run, all PACGA offsets, instruction-use contexts, the exact skipped NDSR path, or compiler/hardware tests. Its ARM64 results still derive from the pre-CASP Python port; the earlier prefilter warning therefore remains applicable. No repeat extraction or full RomFS raw-magic scan needed just to produce this report. Source evidence remains local/private.
+
+## Follow-up: actual C scan after PACGA implementation
+
+The five supplied NSOs have now been directly inspected, their text hashes verified, and every aligned text word scanned with the current C rewriter. The former Python prefilter is no longer needed for these results. Baseline after CASP rejected 58 PACGA in sdk only; updated host scan/apply passed 5/5 modules, zero recognized unsupported words. See [PACGA evidence](pacga.md) for exact scope and limitations. The older CPU table above is historical, not the current rejection count.

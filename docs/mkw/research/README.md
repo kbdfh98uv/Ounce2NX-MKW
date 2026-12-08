@@ -35,3 +35,7 @@ The upstream snapshots report results on PC/Mac; none establishes gameplay, memo
 ## Actual local 1.8.0 inventory
 
 [Local analysis evidence](local-inventory-180.md): module identity, RomFS, all-stage shader census, NDSR gap and SDK PACGA findings; limitations of raw magic scan and old Python classifier. Use this before deciding new patches.
+
+## PACGA implementation and actual NSO scan
+
+[PACGA evidence](pacga.md): native compatibility mix, actual SDK context-use observations, full current C scan and successful host apply on all five local 1.8.0 NSOs. Physical validation remains pending.

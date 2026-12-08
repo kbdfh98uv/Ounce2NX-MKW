@@ -101,6 +101,9 @@ PARTS = [
      "The exception lets programs built with them carry any licence."),
 
     # --- the runtime
+    ("mkw-recomp (PACGA compatibility mix)", "supplied source snapshot", "MIT",
+     "https://github.com/adriadam10/mkw-recomp", ("runtime",),
+     {"mkw-recomp-PACGA.txt": "docs/mkw/research/pacga-license.txt"}, ""),
     ("libvpx (VP8 and VP9 decoders)", "v1.17.0", "BSD-3-Clause, with Google's patent grant",
      "https://chromium.googlesource.com/webm/libvpx", ("runtime",),
      {"libvpx.txt": "third_party/libvpx/LICENSE", "libvpx-PATENTS.txt": "third_party/libvpx/PATENTS",
