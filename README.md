@@ -14,7 +14,7 @@
 </div>
 
 > [!IMPORTANT]
-> **Mario Kart World is not playable in this fork yet.** There is no verified MKW build, installable game profile, gameplay demonstration or measured frame rate. This repository contains experimental compatibility code and research, not a ready-to-play port.
+> **Mario Kart World is not playable in this fork yet.** A version-locked 1.8.0 identity profile is now committed, but it still needs verification against the original local dump. There is no verified boot, installed playable build, gameplay demonstration or measured frame rate. This repository contains experimental compatibility code and research, not a ready-to-play port.
 
 ## What is Ounce2NX-MK?
 
@@ -35,10 +35,10 @@ No game data is distributed. The project requires a user's own legally obtained 
 | Shader extraction | BAHS reader, SARC traversal, stage census | [Synthetic host tests](docs/mkw/research/shaders/BAHS-implementation.md); [Local census](docs/mkw/research/local-inventory-180.md): 11,565 all-stage unique keys; [NDSR reader integrated](docs/mkw/research/shaders/NDSR-implementation.md), real pack pending |
 | Ampere → Maxwell | Existing offline translator retained | [Research](docs/mkw/research/shaders/README.md); MKW compilation pending |
 | Mesh / task shaders | Synthetic task-to-pixel pipeline, bounded fenced arena, revisioned resource banks, lazy conventional state restoration Maxwell synchronization policy and opt-in GPU-sanitized indirect records; NVN2 replay/service integration at source level, actual mesh drawing disabled | [Meshlet Native Compatibility](docs/mkw/research/shaders/Meshlet-Native-Compatibility.md) |
-| MKW 1.8.0 profile | Not active | [Local identity matches reference](docs/mkw/research/local-inventory-180.md); profile pending |
+| MKW 1.8.0 profile | Versioned identity profile committed; real-dump verification pending | [Profile and verifier](games/mario-kart-world/README.md); [six synthetic CI tests](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48183542745) |
 | Boot, gameplay and performance | Not verified | No Switch 1 measurement |
 
-**Current focus:** validate the integrated NDSR reader on the actual package and prepare the verified 1.8.0 profile. All five local NSOs now pass the recognized-instruction rewrite scan and host apply; console execution remains untested. The [local inventory report](docs/mkw/research/local-inventory-180.md) records the evidence. Full Switch runtime cross-build and physical console tests are still required.
+**Current focus:** run the committed profile verifier against the original 1.8.0 ExeFS/RomFS, then validate the integrated NDSR reader on the actual package. The profile's five full Build IDs come from the [sanitized local inventory report](docs/mkw/research/local-inventory-180.md); CI tests only synthetic fixtures. The full Switch runtime cross-build and standalone synthetic Mesh NRO cross-build have passed, but physical console execution, shader compilation and gameplay remain untested.
 
 See the [development guide](docs/mkw/README.md) and [fork change history](docs/mkw/changelog.md) for the evidence behind these entries.
 
@@ -96,7 +96,7 @@ These checks do not establish a successful Switch cross-build or a playable race
 | [Development guide](docs/mkw/README.md) | Current blocker, repository layout, acceptance criteria |
 | [Fork change history](docs/mkw/changelog.md) | Changes specific to this fork |
 | [Research library](docs/mkw/research/README.md) | Source comparisons and technical findings |
-| [Profile staging](games/mario-kart-world/README.md) | Version-locked profile preparation |
+| [MKW profile](games/mario-kart-world/README.md) | Version-locked 1.8.0 identity profile, local verifier and packaging handoff |
 | [Contributing](CONTRIBUTING.md) | Reproducible reports and contribution rules |
 | [Upstream usage](docs/mkw/upstream-guide.md) | Inherited Ounce2NX functionality and prerequisites |
 | [Building](docs/building.md) · [CLI](docs/usage.md) · [Profiles](docs/profile.md) | Toolchain and runtime documentation |
