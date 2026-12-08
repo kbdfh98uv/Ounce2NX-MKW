@@ -103,6 +103,15 @@ class ComputePipeline(unittest.TestCase):
         for g,(task,child) in enumerate([(101,0),(101,1),(102,0)]):
             for v in range(65):self.assertEqual(vertices[(g*65+v)*7:(g*65+v+1)*7],[(task+700)*10000+child*1000+v*10+c for c in range(7)])
             self.assertEqual(primitives[g*70:g*70+2],[123,child]);self.assertEqual(indices[g*105:g*105+3],[g*65,g*65+32,g*65+64]);self.assertEqual(indices[g*105+3],sentinel)
+        # Continue the actual task/compact/mesh pipeline into finalization.
+        fp=gl.compile((ROOT/'src/runtime/shaders/mesh_finalize_prefix.comp').read_text())
+        fs=gl.compile((ROOT/'src/runtime/shaders/mesh_finalize_scatter.comp').read_text())
+        f=dict(params=gl.buf([cap,0,65,35,3,1,1,0]),counts=b['mesh_counts'],prefix=gl.buf([sentinel]*cap),source=b['indices'],output=gl.buf([sentinel]*(cap*105)),args=b['args'])
+        gl.run(fp,dict(params=0,counts=0,prefix=1,args=4),f,1)
+        gl.run(fs,dict(params=0,counts=0,prefix=1,source=2,output=3,args=4),f,indirect=f['args'])
+        gl.glFinish()
+        self.assertEqual(gl.read(b['args'],16)[8:15],[9,1,0,0,0,0,3])
+        self.assertEqual(gl.read(f['output'],9),[0,1,2,105,106,107,210,211,212])
         # Overflow in task count must invalidate indirect consumption, not clamp.
         b['params']=gl.buf([3,100,1,cap]);gl.run(cp,dict(params=0,counts=0,map=1,args=2),b,1)
         b['mesh_counts']=gl.buf([sentinel]*cap);gl.run(mp,mc['bindings'],b,indirect=b['args']);gl.glFinish()

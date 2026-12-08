@@ -1,0 +1,31 @@
+#version 430
+// One workgroup per reserved meshlet, or use the compact dispatch grid.
+// Consumer must order this pass before reading indirect draw arguments.
+layout(local_size_x = 32) in;
+layout(std140, binding = 0) uniform Params {
+    uint capacity, direct_groups, vertices, primitives;
+    uint topology, has_task, primitive_mode, reserved;
+} p;
+layout(std430, binding = 0) readonly buffer Counts { uint counts[]; };
+layout(std430, binding = 1) readonly buffer Prefix { uint offsets[]; };
+layout(std430, binding = 2) readonly buffer SourceIndices { uint source_indices[]; };
+layout(std430, binding = 3) writeonly buffer DrawIndices { uint draw_indices[]; };
+layout(std430, binding = 4) buffer Args { uint args[]; };
+void main() {
+    uint g = gl_WorkGroupID.x;
+    if (g >= args[14] || g >= p.capacity) return;
+    uint stride = p.primitives * p.topology;
+    uint n = counts[g] * p.topology, src = g * stride, dst = offsets[g];
+    for (uint i = gl_LocalInvocationIndex; i < n; i += gl_WorkGroupSize.x) {
+        uint v = source_indices[src + i];
+        if (v < g * p.vertices || v - g * p.vertices >= p.vertices) {
+            atomicOr(args[13], 2u);
+            atomicExchange(args[8], 0u);
+        } else {
+            // In primitive mode, the index is a unique source corner ID.
+            // A vertex-pulling adapter can retrieve both original vertex and
+            // primitive attributes without copying expanded vertex records.
+            draw_indices[dst + i] = p.primitive_mode == 0u ? v : src + i;
+        }
+    }
+}

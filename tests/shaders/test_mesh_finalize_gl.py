@@ -1,0 +1,56 @@
+"""Synthetic GL finalization tests; no Maxwell or real-game claims."""
+import random
+import unittest
+from test_mesh_wrap_gl import GL, ROOT
+
+class Finalize(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try: cls.gl = GL()
+        except (OSError, RuntimeError) as e: raise unittest.SkipTest(str(e))
+        cls.prefix = cls.gl.compile((ROOT/'src/runtime/shaders/mesh_finalize_prefix.comp').read_text())
+        cls.scatter = cls.gl.compile((ROOT/'src/runtime/shaders/mesh_finalize_scatter.comp').read_text())
+    @classmethod
+    def tearDownClass(cls): cls.gl.close()
+    def run_case(self, counts, nv, np, top, mode, task=False, live=None, error=0, bad=False):
+        gl=self.gl; cap=len(counts); live=cap if live is None else live
+        stride=np*top; sentinel=0xdeadbeef
+        data=[sentinel]*(cap*stride); want=[]
+        for g,n in enumerate(counts):
+            if g>=live or n>np: continue
+            for i in range(n*top):
+                v=g*nv+(i*7+g)%nv;data[g*stride+i]=v
+                want.append(g*stride+i if mode else v)
+        if bad: data[0]=nv
+        args=[max(live,1),1,1,live,error]+[sentinel]*11
+        b=dict(params=gl.buf([cap,live,nv,np,top,int(task),mode,0]),counts=gl.buf(counts),prefix=gl.buf([sentinel]*cap),source=gl.buf(data),output=gl.buf([sentinel]*(cap*stride)),args=gl.buf(args))
+        gl.run(self.prefix,dict(params=0,counts=0,prefix=1,args=4),b,1)
+        gl.run(self.scatter,dict(params=0,counts=0,prefix=1,source=2,output=3,args=4),b,max(live,1))
+        gl.glFinish(); got=gl.read(b['args'],16)
+        self.assertEqual(got[:5],args[:5])
+        if error or live>cap or any(n>np for n in counts[:live]):
+            self.assertEqual(got[8:15],[0,0,0,0,0,1,0]); self.assertEqual(gl.read(b['output'],cap*stride),[sentinel]*(cap*stride))
+        elif bad:
+            self.assertEqual(got[8],0); self.assertEqual(got[13],2)
+        else:
+            self.assertEqual(got[8:15],[len(want),1,0,0,0,0,live])
+            self.assertEqual(gl.read(b['output'],cap*stride),want+[sentinel]*(cap*stride-len(want)))
+            prefix=[]; at=0
+            for n in counts[:live]:prefix.append(at);at+=n*top
+            self.assertEqual(gl.read(b['prefix'],cap),prefix+[sentinel]*(cap-live))
+    def test_modes_and_topologies(self):
+        for mode in (0,1):
+            for top in (1,2,3): self.run_case([0,3,0,1,2,0],7,4,top,mode)
+    def test_random_and_max_groups(self):
+        rng=random.Random(123)
+        for _ in range(20):
+            n=rng.randint(1,256); self.run_case([rng.randint(0,9) for _ in range(n)],23,9,3,rng.randrange(2),True,rng.randint(0,n))
+        self.run_case([i%4 for i in range(8192)],8,3,3,1,True)
+    def test_reject_invalid_or_empty(self):
+        self.run_case([0,0,0],8,3,3,0,True,0)
+        self.run_case([1,2,3],8,3,3,0,True,3,1)
+        self.run_case([1,0xffffffff,2],8,3,3,0)
+        self.run_case([1,2],8,3,3,0,True,3)
+        self.run_case([1,2,0],8,3,3,1,bad=True)
+
+if __name__=='__main__': unittest.main(verbosity=2)
