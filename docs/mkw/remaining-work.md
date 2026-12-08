@@ -48,7 +48,8 @@ Relevant implementation/evidence: [project status](README.md), [local 1.8.0 inve
 ## Runtime build, boot and diagnostics
 
 - [x] CI built the complete game runtime (`o2n-game.nso` and `o2n-game.npdm`) on commit `2ae0a5a`.
-- [ ] Fix the standalone Mesh certification NRO compile error described above; build the NRO and publish its artifact.
+- [x] Rename the colliding `u32` helper to `read_le32` in commit `4b57363`.
+- [ ] Confirm the standalone Mesh certification NRO builds in CI and publish its artifact.
 - [ ] Run runtime self-tests on physical Switch V1 and retain logs.
 - [ ] Verify title launch, runtime entry, loader, module mapping, relocations, and transition into the game's entry point.
 - [ ] Capture the first real boot failure with module, operation, result code, and relevant bounded diagnostics.
@@ -130,7 +131,8 @@ The local census reports 11,565 unique stage keys across Vertex, Pixel, Compute,
 
 The fork has substantial synthetic infrastructure: parsing/research, wrappers, pack format, binding capture, resource state, arena/session management, encoder, indirect execution, synchronization, and a standalone diagnostic. Real MKW Mesh/Task rendering remains unverified and production replay must stay opt-in/disabled until qualified.
 
-- [ ] Fix and cross-build the standalone synthetic Mesh certification NRO.
+- [x] Fix the `u32`/libnx typedef collision in the standalone Mesh certification source (`4b57363`).
+- [ ] Complete the follow-up NRO cross-build and publish its artifact.
 - [ ] Run conservative and candidate synchronization policies on physical Switch V1; retain logs, verifier output, driver errors, and GPU timestamp data.
 - [ ] Stress fences, queue retirement, resource lifetime, state restoration, repeated batches, capacity limits, and failure/quarantine paths on hardware.
 - [ ] Verify actual MKW NVN2 Mesh/Task descriptor ABI, count/first layout, task/mesh/pixel tuple, resource bindings, push data, and lifetime rules against the private 1.8.0 capture.
