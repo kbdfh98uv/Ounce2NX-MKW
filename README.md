@@ -84,6 +84,7 @@ python3 tests/shaders/test_agl.py
 python3 tests/shaders/test_ndsr.py
 python3 tests/romfs/test_packed.py
 python3 tests/romfs/test_transfer.py
+python3 -m unittest discover -s tests/profile -p 'test_*.py' -v
 bash tests/memory/run.sh
 ```
 
