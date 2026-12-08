@@ -49,3 +49,7 @@ Use shader-venv Python for Zstandard when needed. Output must stay outside publi
 [Resource binding](mesh-resource-binding.md): strict offline logical-stage plans, portable C resolution, dirty masks, synthetic compute and NVN replay capture source. Actual reflection, push/deferred state, physical binding and mesh pack/queue integration remain pending.
 
 [Resource binding completion follow-up](mesh-binding-completion.md): bounded deferred handle snapshots, raw push capture and physical emission adapter; 42 host tests. Actual shader binding ABI and mesh execution integration pending.
+
+## Native Mesh Shader Pack
+
+[Independent mesh shader pack](mesh-shader-pack.md): deduplicated offline pack builder, exact original-key lookup, lazy verified C reader, bounded metadata and 46 host tests. Real UAM outputs, program pair evidence and console executor integration pending.
