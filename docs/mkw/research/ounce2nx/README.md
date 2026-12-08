@@ -18,3 +18,5 @@ Source: user-supplied Ounce2NX-main.zip, 998 non-directory entries, SHA-256 ebc2
 6. **Confirmed missing implementation:** mesh/task stages are omitted by extraction; NVN mesh draws are logged no-ops. Determine which MKW passes depend on them and implement a bounded fallback; do not assume simply dropping foliage is safe.
 
 The three upstream games are explicitly work in progress. Profile comments identify which experiments ran on console, which were checked with Unicorn and which remain unverified. Preserve this evidence distinction. No code from the game dumps or reference projects has been imported by this research commit.
+
+- [P01/P02: RomFS alternatives, host benchmark and preferred raw image design](romfs-alternatives.md)

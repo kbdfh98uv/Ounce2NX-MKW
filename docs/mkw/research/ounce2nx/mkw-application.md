@@ -22,3 +22,7 @@ config/settings.ini.example: log_level, svc_trace, ipc_trace, boot_stop=selftest
 Reuse already existing runtime and tools first; reference sources can fix specific gaps. Keep game profile build-locked; distinguish verified old words from guessed offsets. Commit source/test changes together, keep game-neutral runtime and MIT-compatible attribution. Avoid unrelated release/appimage work while boot is blocked. Test portable common components on host with synthetic input; make check-public, check-cave when assembly changes, app build when toolchain available. Release workflow is manual/tag-triggered, not a push CI check. Hardware-only checks remain pending. Track exact runtime build ID, dump ID, settings, actual game speed, peak memory, frame time and correctness; report missing evidence explicitly.
 
 Current blocker: local dump not verified; large RomFS capacity is independently actionable now with synthetic inputs. No production code or tests changed or run in the research commit.
+
+## RomFS architecture decision proposal
+
+See [RomFS alternatives and host measurements](romfs-alternatives.md). Preferred: offline standard raw RomFS image, bounded split reader using existing IStorage contract, retain loose backend. Research only; no runtime changes. P01/P02 remain open.
