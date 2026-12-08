@@ -2,9 +2,9 @@
 
 ## Current status (2026-12-08)
 
-Upstream baseline: Ounce2NX v0.1.3, commit 77a4656. Fork implementations now include packed RomFS, mandatory lazy mode and kernel telemetry, BAHS extraction/census, native CASP lowering, and PACGA compatibility lowering. The actual five local NSOs passed the full C classifier and host apply with zero recognized unsupported instructions; see [PACGA evidence](research/pacga.md). Host checks are documented in the linked research notes; full Switch cross-build and actual game execution remain unverified. No active MKW profile yet. The local report matches all four reference NSO prefixes and the RomFS version marker; see [local inventory](research/local-inventory-180.md).
+Upstream baseline: Ounce2NX v0.1.3, commit 77a4656. Fork implementations include packed RomFS, mandatory lazy mode and kernel telemetry, BAHS/NDSR extraction work, native CASP lowering, and PACGA compatibility lowering. The actual five local NSOs passed the current C classifier and host apply with zero recognized unsupported instructions; see [PACGA evidence](research/pacga.md). **CI update:** commit `2ae0a5a` successfully built the patched UAM and complete Switch game runtime (`o2n-game.nso`/`.npdm`). This is a cross-build result, not a console boot. The same run's standalone Mesh certification NRO failed to compile because `tests/hardware/mesh/mesh_cert.c` defines `u32`, colliding with libnx's `u32` typedef; see [the failed run](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48165845489). No active MKW profile yet. The local report matches all four reference NSO prefixes and the RomFS version marker; see [local inventory](research/local-inventory-180.md).
 
-Current blocker: validate the integrated NDSR reader against the actual package and prepare the verified profile. The PACGA CPU scan blocker has been removed; execution and context-switch validation remain pending. First milestone: a complete playable race on stock Switch V1. 30 FPS is a target only. Keep a single rolling blocker rather than a numbered roadmap.
+Immediate CI blocker: rename the Mesh certification helper and restore the standalone NRO build. The rolling game blocker remains validating the integrated NDSR reader against the actual package and preparing the verified profile. The PACGA CPU scan blocker has been removed; execution and context-switch validation remain pending. First gameplay milestone: a complete playable race on stock Switch V1. 30 FPS is a target only. See the [consolidated remaining-work checklist](remaining-work.md) for subsystem tasks and evidence-based acceptance criteria. Keep a single rolling game blocker rather than treating the checklist as a sequence of artificial phases.
 
 ## Where work belongs
 
@@ -69,12 +69,12 @@ Switch V1, 4 GB physical memory, stock clocks first; record actual available app
 | BAHS and all-stage census | Implemented, nine local tests passed; 11,565 unique keys inventoried; NDSR reader implemented, real package validation pending |
 | CASP | Implemented, host model tests reported; real A57 concurrency pending |
 | SDK PACGA | 58 sites translated; actual five NSOs passed current C scan/apply on host; hardware and context semantics pending |
-| Full runtime and shader tools build | Not verified in this fork |
-| Actual MKW shader compilation | Not tested |
+| Full runtime Switch cross-build | Passed in CI on `2ae0a5a`; console execution pending |
+| Standalone Mesh certification NRO | Latest CI blocked by `u32` helper/libnx typedef name collision |\n| Actual MKW shader compilation | Not tested |
 | Boot/menu/race on Switch V1 | Not tested |
 | Memory and FPS | Not measured |
 
-See [fork change history](changelog.md), [research library](research/README.md) and the [public status table](../../README.md#project-status). Update evidence with actual results, not estimated completion percentages.
+See the [remaining-work checklist](remaining-work.md), [fork change history](changelog.md), [research library](research/README.md) and the [public status table](../../README.md#project-status). Update evidence with actual results, not estimated completion percentages.
 
 Mesh/task follow-up: [Meshlet Native Compatibility](research/shaders/Meshlet-Native-Compatibility.md) has a tested host planner, compaction oracle, GLSL prototype and targeted capture. No mesh rendering or GPU compilation yet.
 
