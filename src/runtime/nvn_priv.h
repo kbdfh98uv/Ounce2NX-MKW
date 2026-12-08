@@ -668,6 +668,8 @@ typedef struct {
     /* Logical NVN2 resource stages, separate from the six ordinary stages.
        Recorded now; no mesh program is dispatched until pack/queue integration. */
     O2nMbStage mesh_resources[2];
+    O2nMbRevision mesh_revision[2]; /* logical bank changes, not physical bindings */
+    uint64_t mesh_push_revision[2];
     O2nMbPush mesh_push[2]; /* raw graphics/compute groups, no stage alias */
     const O2nMbDeferred *mesh_deferred; /* valid only during one submit */
     uint32_t mesh_deferred_cursor;
