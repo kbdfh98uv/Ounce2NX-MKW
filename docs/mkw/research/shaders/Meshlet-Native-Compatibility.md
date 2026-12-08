@@ -43,3 +43,7 @@ Use shader-venv Python for Zstandard when needed. Output must stay outside publi
 ## Native Mesh Vertex Adapter
 
 [Vertex-pulling adapter](mesh-vertex-adapter.md): explicit fragment linkage, direct and per-primitive paths, and complete synthetic indirect rasterization on host GL. Actual MKW program pairing, DKSH pack and NVN/Deko3D runtime remain pending.
+
+## Native Mesh Resource Binding
+
+[Resource binding](mesh-resource-binding.md): strict offline logical-stage plans, portable C resolution, dirty masks, synthetic compute and NVN replay capture source. Actual reflection, push/deferred state, physical binding and mesh pack/queue integration remain pending.
