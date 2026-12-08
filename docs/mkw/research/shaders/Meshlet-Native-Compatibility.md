@@ -35,3 +35,7 @@ Use shader-venv Python for Zstandard when needed. Output must stay outside publi
 ## Compute wrappers follow-up
 
 [Task/mesh wrappers](mesh-compute-wrappers.md): actual synthetic task → compact → indirect mesh compute execution passed in host OpenGL; output contract and planner extended for per-meshlet counts. Finalization, real shader translation and NVN/Deko3D runtime still pending.
+
+## Geometry finalization
+
+[Geometry output finalizer](mesh-finalizer.md): stable live-index compaction, indirect draw arguments, bounded scratch and synthetic GL pipeline tests. Vertex adapter, real shader linkage and Deko3D execution remain pending.
