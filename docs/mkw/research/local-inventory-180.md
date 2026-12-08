@@ -1,10 +1,10 @@
 # Mario Kart World 1.8.0 — local analysis evidence
 
-Collected 2026-12-08 UTC by the owner's local analysis agent. Input: user-supplied report_work.zip, SHA-256 9d249f6af552387ba39b8415af8afa5769653c411f1401e63deb8ddce9ccb109. Extraction used fork commit 827ef06dfbd2dff9335affc8fca43a4aedd9848b, before CASP support. The user reported 662 seconds for extraction. The archive contains the TSV manifests, JSON reports, test and extraction logs and local analysis scripts, but no final REPORT.md. This document is a sanitized synthesis, not an independent rerun on original game data. No raw manifests, personal paths, proprietary binaries or local scripts are published.
+Collected 2026-12-08 UTC by the owner's local analysis agent. Input: user-supplied report_work.zip, SHA-256 9d249f6af552387ba39b8415af8afa5769653c411f1401e63deb8ddce9ccb109. Extraction used fork commit 827ef06dfbd2dff9335affc8fca43a4aedd9848b, before CASP support. The user reported 662 seconds for extraction. The preliminary archive contained TSV manifests, JSON reports, logs and analysis scripts. The subsequent final MKW_180_REPORT.zip (3,305,456 bytes, SHA-256 5ba2465bcf27d3c49c2a1fbf89e894a4710737314c1d1afeaa51a06c0b78b0fd) contains eleven files, including REPORT.md. Its TSV row counts and JSON RomFS extension totals were independently recounted from the supplied archive and agree with the preliminary headline results. The identity report and original scan remain from 827ef06. This document is a sanitized synthesis, not an independent rerun on original game data. No raw manifests, personal paths, proprietary binaries or local scripts are published.
 
 ## Identity
 
-All four reference NSO ID prefixes match. The local identity report records verified segment hashes for all five NSOs. Build IDs are 32-byte fields, shown in full below.
+All four reference NSO ID prefixes match. The local identity report records all 15 segment hashes verified against their respective NSO headers for all five NSOs. Build IDs are 32-byte fields, shown in full below.
 
 | Module | Build ID | Text bytes |
 | --- | --- | ---: |
@@ -22,7 +22,8 @@ The latest RomFS inventory reports ResourceSizeTable.Product.180.Nin_Ounce_NVN2.
 - 23 distinct filename extensions; sum of extension counts and bytes agrees with totals.
 - 140974 .zs files, 17918788425 bytes; same number reported with Zstandard header magic.
 - Zero scan errors reported. Largest file 487408791 bytes.
-- Raw magic occurrence counts are provisional: SARC reports 164 starting-with-magic files but only 18 containing-magic files, Zstandard has a similar contradiction. Current script attempts full raw-byte scans, not structural validation or decompression; embedded signatures can be coincidental. Do not use these figures as validated archive counts. No need to rerun the full raw-byte scan for shader work.
+- The final raw-byte scan supersedes the inconsistent preliminary counts: SARC 164 files starting with magic, 182 files containing magic, 182 occurrences; Zstandard 140974 / 184431 / 185041; BAHS 1 / 5 / 11; NDSR 0 / 5 / 5; BNSH and BFSHA 0 / 0 / 0. These are raw signature matches in stored bytes, not validated container counts or counts after decompression. The extractor independently reports one skipped NDSR container, but the final log does not identify its source path. The final scan took 1588.8 seconds. No further full raw-byte scan is needed for shader work.
+- Minor transcription error in REPORT.md: .xtx total is 3,851,384 bytes in the JSON, not 385,138. The JSON sums exactly to 23,483,877,087 bytes.
 
 ## Shader extraction
 
@@ -65,4 +66,4 @@ The local first CASP differs from the upstream issue's first word/offset; do not
 3. Generate and review a version-locked local profile with correct numeric version and module IDs, then build conventional shaders with the existing toolchain. Keep game-derived assets private.
 4. Cross-build runtime and exercise self-tests, packed RomFS, heap/GPU residency and actual boot. No hardware success or performance is established by this report.
 
-No repeat extraction or full RomFS raw-magic scan needed just to produce this report. Source evidence remains local/private.
+The final report does not add a current C classifier run, all PACGA offsets, instruction-use contexts, the exact skipped NDSR path, or compiler/hardware tests. Its ARM64 results still derive from the pre-CASP Python port; the earlier prefilter warning therefore remains applicable. No repeat extraction or full RomFS raw-magic scan needed just to produce this report. Source evidence remains local/private.
