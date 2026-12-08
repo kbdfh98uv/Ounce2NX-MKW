@@ -1,0 +1,230 @@
+# Mario Kart World 1.8.0 — remaining work and acceptance checklist
+
+**Status snapshot:** 2026-12-08  
+**Target:** Mario Kart World 1.8.0 on stock Nintendo Switch V1 (Maxwell GPU, Cortex-A57, 4 GB physical RAM).  
+**Primary acceptance goal:** complete one race from menu to results without a crash or out-of-memory failure. A stable 30 FPS is a target, not a demonstrated result.
+
+This is the consolidated engineering backlog. It deliberately separates **implemented**, **host-tested**, **cross-built**, **console-tested**, and **gameplay-verified** work. A parser test, synthetic GPU test, successful NRO link, or host-side scan must never be described as proof that MKW runs.
+
+## Status vocabulary
+
+- [ ] **Not implemented / not integrated:** code or wiring is still missing.
+- [ ] **Implemented, validation pending:** code exists, but the required test has not passed.
+- [ ] **Host-tested only:** portable tests pass; Switch behavior is unknown.
+- [ ] **Cross-build passed:** the relevant Switch target compiled in CI; this does not prove it boots.
+- [ ] **Console-tested:** tested on physical Switch hardware with retained logs.
+- [ ] **Gameplay-verified:** demonstrated in the actual MKW build under the stated conditions.
+- **Conditional:** investigate whether MKW 1.8.0 actually uses the feature before implementing it. Do not add support for an unused API merely to make an API checklist look complete.
+
+The checkboxes below are open work items, not claims that every listed feature is definitely required by MKW. Close an item only with the evidence specified.
+
+## Current verified state and immediate blocker
+
+- The current repository has a version-locked local 1.8.0 identity report and an all-stage shader census. The report is a sanitized synthesis of user-supplied analysis, not a fresh independent scan of original game files.
+- Packed RomFS, lazy-memory foundations, BAHS/NDSR parsing work, CASP/PACGA lowering, and extensive synthetic Mesh/Task infrastructure exist. Their individual notes define the limits of each test.
+- The latest recorded CI run for commit `2ae0a5a` passed public-tree/host verification and built the patched UAM plus the complete `o2n-game.nso`/`.npdm` runtime.
+- That same CI run failed while compiling the standalone Mesh certification NRO: `tests/hardware/mesh/mesh_cert.c:42` declares a function named `u32`, conflicting with libnx's existing `u32` typedef. Rename the helper (for example, `read_u32_le`) and rerun the workflow. This is a certification-harness compile failure, not evidence that the main runtime failed to compile.
+- No actual MKW boot, menu, race, memory fit, or FPS result on Switch V1 has been demonstrated.
+- There is no active, verified MKW profile or completed MKW shader pack yet.
+
+Latest run: [Mesh certification build](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48165845489).  
+Relevant implementation/evidence: [project status](README.md), [local 1.8.0 inventory](research/local-inventory-180.md), [memory implementation](research/ounce2nx/memory-implementation.md), [packed RomFS](research/ounce2nx/romfs-implementation.md), [Mesh hardware certification](research/shaders/mesh-hardware-certification.md).
+
+---
+
+## Profile identity and reproducible build
+
+- [ ] Generate the profile from the matching 1.8.0 ExeFS using the documented profile generator.
+- [ ] Set and verify numeric update version `917504`; do not rely on the source directory name (the local dump was under a directory named `base`, which would make the generator infer version 0).
+- [ ] Add all five verified NSO build IDs: `main`, `rtld`, `sdk`, `subsdk0`, and `subsdk1`.
+- [ ] Verify the profile's title ID, module IDs, ExeFS/RomFS pairing, and version before packaging. Preserve an existing title ID once saves or installations depend on it.
+- [ ] Review every game-specific patch against the exact module build ID, offset convention, expected original instruction, replacement instruction, reason, provenance, and test evidence.
+- [ ] Do not invent offsets or transplant patches from another update.
+- [ ] Keep local configuration, game dumps, extracted code, generated title data, and proprietary assets out of the public repository.
+- [ ] Build and package the profile through the normal project scripts; install it on the target console and retain sanitized build/install logs.
+
+**Acceptance:** the profile is reproducibly generated for 1.8.0, identity checks pass, and the title package installs without modifying or misidentifying another build.
+
+## Runtime build, boot and diagnostics
+
+- [x] CI built the complete game runtime (`o2n-game.nso` and `o2n-game.npdm`) on commit `2ae0a5a`.
+- [ ] Fix the standalone Mesh certification NRO compile error described above; build the NRO and publish its artifact.
+- [ ] Run runtime self-tests on physical Switch V1 and retain logs.
+- [ ] Verify title launch, runtime entry, loader, module mapping, relocations, and transition into the game's entry point.
+- [ ] Capture the first real boot failure with module, operation, result code, and relevant bounded diagnostics.
+- [ ] Verify crash reporting, log retrieval, and clean failure paths when a required feature is unavailable.
+- [ ] Re-run the full CI and host test suite after each change; distinguish a runtime build from a game boot.
+
+**Acceptance:** the actual 1.8.0 title reaches the game's entry point on stock Switch V1 with no unresolved loader or patch failure.
+
+## CPU, ABI, SDK and Horizon services
+
+Implemented work includes CASP and PACGA compatibility lowering, but host evidence is not physical Cortex-A57 evidence.
+
+- [ ] Run the current C instruction classifier over all aligned text words in all five 1.8.0 NSOs; publish sanitized module/offset/opcode summaries and inspect possible embedded data false positives.
+- [ ] Re-run classifier and rewrite tests after every emitter or decoder change.
+- [ ] Execute CASP tests on Cortex-A57, including all supported sizes/orderings and multi-thread contention.
+- [ ] Execute PACGA compatibility tests on the console and validate the actual SDK call contexts. The current deterministic compatibility lowering is not an implementation of pointer authentication cryptography; document exactly which guest behavior it supports.
+- [ ] Validate atomicity, memory ordering, alignment, exclusive-monitor behavior, and context switches on hardware.
+- [ ] Audit stack/register preservation, exception paths, thread startup, TLS, and ABI assumptions for rewritten code.
+- [ ] Inventory the actual SDK 21 instructions and system calls used by MKW 1.8.0. Investigate MTE, authenticated loads, and other newer instruction families only when present in reachable game code.
+- [ ] Trace actual Horizon service calls and identify missing or semantically different services used before and during a race.
+- [ ] Validate thread creation, priorities/affinity, synchronization objects, events, IPC, shared memory, filesystem services, and time/tick behavior as they are encountered.
+- [ ] Do not fake success for unsupported services or replace unknown instructions with NOPs/arbitrary values.
+
+**Acceptance:** all reachable CPU instructions and required OS services used on the tested boot/race path have a documented, semantics-preserving implementation and hardware test.
+
+## RomFS and asset streaming
+
+The local inventory reports 206,202 files, 123 directories, and 23,483,877,087 bytes (21.871 GiB). The packed-image writer/reader path has portable tests; physical SD/runtime behavior is not certified.
+
+- [ ] Cross-build the packed RomFS runtime path as part of the full Switch runtime (the latest runtime CI build includes these sources, but no console mount/read result exists).
+- [ ] Build a packed image from the verified 1.8.0 RomFS and run the full host verifier.
+- [ ] Transfer the multi-part image to the actual SD card using the staging/verification workflow.
+- [ ] Mount the image on Switch V1 and read files at the beginning, middle, end, and across part boundaries.
+- [ ] Test large files, short reads, EOF, zero-length files, missing files, and malformed/mismatched manifests.
+- [ ] Exercise simultaneous read requests and repeated open/close cycles; verify handles and buffers remain valid.
+- [ ] Measure SD throughput, latency, peak resident memory, and metadata allocation on hardware.
+- [ ] Verify recovery behavior after interrupted transfer; never launch from an incomplete staging directory.
+- [ ] Document limitations: boot-time reader checks layout/length but does not re-hash every part; full SHA-256 verification currently occurs on the host/transfer path.
+- [ ] Test compatibility with existing loose RomFS profiles and ensure packed-mode guards reject incompatible overlays/options.
+
+**Acceptance:** the real packed 1.8.0 image mounts and serves the assets needed for boot and a full race, with no corruption, missing-file failure, or unacceptable memory overhead.
+
+## CPU and GPU memory budget
+
+The current lazy heap configuration is a foundation, not proof that a Switch 1 can hold MKW. The configured 9,728 MiB virtual reservation is not 9,728 MiB of physical RAM.
+
+- [ ] Run lazy heap setup, fault/commit, reclaim, and remap self-tests on Switch V1.
+- [ ] Record kernel memory totals/free/used, system-resource usage, guest committed pages, runtime heap, GPU pools, shader code, queue scratch, and staging separately.
+- [ ] Measure peaks at boot, menu, course loading, race, results, and repeated transitions. Current periodic samples are not exact instantaneous peaks.
+- [ ] Verify that reclaim never frees guest pages or GPU resources still in use.
+- [ ] Test allocation failure and recovery paths under real memory pressure.
+- [ ] Determine the actual MKW terrain/tile, texture, mip, render-target, command, shader-code, and queue-scratch working sets.
+- [ ] Validate sparse GPU virtual-pool mapping, page sizes, remapping, depth storage, readback, and CPU/GPU cache coherency on Maxwell hardware.
+- [ ] Establish explicit budgets and safe eviction rules for textures, terrain tiles, transient geometry, shader code, and staging.
+- [ ] Implement asset streaming/LOD or residency changes only from measured evidence and verified game behavior.
+- [ ] Do not use SD swap, arbitrary live-buffer eviction, unsafe synchronization shortcuts, or misleading memory clamps as substitutes for a real memory plan.
+
+**Acceptance:** repeated course loads and a full race complete on stock Switch V1 without OOM, invalid mapping, stale GPU data, or use-after-free; peak measurements and budgets are recorded.
+
+## Shader extraction, translation and compilation
+
+The local census reports 11,565 unique stage keys across Vertex, Pixel, Compute, Mesh and Task. These are discovered keys, not successfully translated or compiled shaders. One NDSR container remains a key extraction gap in the supplied report.
+
+- [ ] Validate the NDSR reader against the actual private 1.8.0 container and identify the exact previously skipped container.
+- [ ] Reconcile normalized stage/key/control/variation sets against the reference inventory; investigate the 36-key numerical difference rather than treating a ratio as extraction recall.
+- [ ] Confirm all shader variants and VS/PS pairings, including keys with multiple controls.
+- [ ] Run the complete extraction and shader build pipeline on the local 1.8.0 data with the documented tool revisions.
+- [ ] Build conventional Vertex/Pixel shaders to Maxwell DKSH and record per-key success/failure.
+- [ ] Build Compute shaders and validate shared-memory, register, local-memory, scratch, image, sampler, and binding requirements.
+- [ ] Investigate every failed translation/compile; prioritize shaders required for boot, menus, course rendering, characters, vehicles, UI, and essential effects.
+- [ ] Validate floating-point precision, denormals, atomics, texture formats, image formats, and shader ABI against actual game behavior.
+- [ ] Generate a versioned shader pack and verify key lookup, stage, digest, scratch requirement, and lazy residency in the runtime.
+- [ ] Test cache invalidation and fix-pack rebuilds after tool, source, binding, or profile changes.
+- [ ] Keep game-derived shader binaries and proprietary inputs private; publish only sanitized counts, hashes where safe, and reproducible tool instructions.
+
+**Acceptance:** all shaders needed for the tested boot/menu/race path have matching, compiled Maxwell modules and load correctly on the console. Full census completion is a separate goal.
+
+## Mesh and Task shader path
+
+The fork has substantial synthetic infrastructure: parsing/research, wrappers, pack format, binding capture, resource state, arena/session management, encoder, indirect execution, synchronization, and a standalone diagnostic. Real MKW Mesh/Task rendering remains unverified and production replay must stay opt-in/disabled until qualified.
+
+- [ ] Fix and cross-build the standalone synthetic Mesh certification NRO.
+- [ ] Run conservative and candidate synchronization policies on physical Switch V1; retain logs, verifier output, driver errors, and GPU timestamp data.
+- [ ] Stress fences, queue retirement, resource lifetime, state restoration, repeated batches, capacity limits, and failure/quarantine paths on hardware.
+- [ ] Verify actual MKW NVN2 Mesh/Task descriptor ABI, count/first layout, task/mesh/pixel tuple, resource bindings, push data, and lifetime rules against the private 1.8.0 capture.
+- [ ] Complete extraction and translation for the actual Mesh/Task records, not just synthetic modules.
+- [ ] Validate wrapper semantics and generated geometry against known reference output.
+- [ ] Compile the actual required Mesh/Task shader modules for Maxwell and check scratch/register/shared-memory requirements.
+- [ ] Integrate real replay behind an explicit opt-in only after the synthetic hardware gates pass.
+- [ ] Compare real output with the game's expected geometry; validate indirect dispatch/draw arguments and all compute-to-graphics barriers.
+- [ ] Verify coexistence with conventional graphics/compute and correct restoration of NVN state after mesh execution.
+- [ ] Measure arena high-water, shader residency, queue scratch, fence wait, and GPU time under actual game workloads.
+
+**Acceptance:** real 1.8.0 Mesh/Task workloads render correct geometry on Switch V1 without corrupting conventional graphics, leaking resources, or violating synchronization. Synthetic PASS alone does not close this section.
+
+## NVN, Deko3D and presentation
+
+Do not attempt to implement every NVN feature indiscriminately. First establish which operations MKW actually calls on the required path.
+
+- [ ] Collect a sanitized runtime census of NVN entry points and command opcodes used during boot, menu, course load, race, and results.
+- [ ] Compare that census against implemented handlers and `OP_UNSUPPORTED` diagnostics.
+- [ ] Implement and test only the missing operations that are actually required; retain explicit failures for unsupported, unused paths.
+- [ ] Validate command-buffer recording/replay, queue submission, resource hazards, fences, barriers, and cross-queue ordering.
+- [ ] Validate image layouts, tiling/block-linear formats, depth/stencil, MSAA, resolves, copies, samplers, views, and format conversions used by MKW.
+- [ ] Validate framebuffer/render-target state, blend/depth/raster state, viewport/scissor, primitive/index formats, and indirect draw behavior.
+- [ ] Validate swapchain creation, image presentation, resize/rotation, frame pacing, and error recovery.
+- [ ] Audit NVN features such as HDR, VRS, dirty tile maps, ray tracing, and GPU-generated commands as **conditional**: implement only if the game's required path uses them.
+- [ ] Verify all graphics resource lifetimes and state restoration around the experimental Mesh path.
+
+**Acceptance:** no required NVN operation on the tested game path is silently unsupported, and rendered output is correct and stable.
+
+## Input, audio, video and other game services
+
+These areas must be measured from actual game execution; their presence in the SDK does not prove MKW uses every feature.
+
+- [ ] Validate controller discovery, button/axis mapping, analog range/dead zone, hot-plug, and input latency.
+- [ ] Validate audio device initialization, output format, mixing, timing, volume, and sustained playback during a race.
+- [ ] Validate video playback for required intro/staff-roll or other reachable clips, including the actual codecs and memory usage. Do not treat optional video as a boot blocker unless the game requires it.
+- [ ] Validate filesystem/content services, save data, settings persistence, and clean shutdown.
+- [ ] Validate network/online services only if required for the chosen offline acceptance path; online functionality is not part of the first-race acceptance gate.
+- [ ] Record every missing service with the first call site, parameters, result, and whether it blocks offline gameplay.
+
+**Acceptance:** all services required to launch and complete the offline race path work reliably; optional online/full-feature coverage remains explicitly separate.
+
+## Game-specific performance and visual reductions
+
+Performance patches come after correctness and must preserve simulation timing.
+
+- [ ] Establish a stock-clock baseline before applying optimizations.
+- [ ] Confirm that configured render-size changes actually alter MKW's internal render targets and allocations.
+- [ ] Validate resolution scaling, dynamic-resolution floor, UI resolution, aspect ratio, and presentation dimensions.
+- [ ] Measure shadow-map sizes, shadow distance, terrain LOD, texture/mipmap residency, post-processing, particles, reflections, and other expensive effects.
+- [ ] Create game-specific patches only after verifying the exact 1.8.0 code path and original instructions.
+- [ ] Measure each change independently; keep a record of visual/correctness regressions and performance impact.
+- [ ] Ensure reduced rendering work does not alter physics, race simulation, animation timing, or game speed.
+- [ ] Treat overclocking as a separately reported experiment, not the stock Switch V1 result.
+
+**Acceptance:** each optimization has reproducible before/after frame-time and correctness evidence. No claimed improvement from a presentation cap alone.
+
+## Hardware gameplay validation and performance report
+
+- [ ] Boot the installed 1.8.0 title on stock-clock Switch V1.
+- [ ] Reach the title screen and main menu.
+- [ ] Navigate menus and select an offline race.
+- [ ] Load a course and verify terrain, sky, characters, karts, UI, effects, and audio.
+- [ ] Complete a full race with steering, acceleration, braking, items, collisions, and finish/results flow.
+- [ ] Repeat the race and course load to expose leaks, cache issues, and cumulative memory growth.
+- [ ] Record console model/revision, firmware, handheld/docked state, clocks, runtime commit, profile version, shader-pack hash, and test date.
+- [ ] Record FPS distribution and frame-time percentiles, CPU/GPU time if measurable, resolution, memory high-water, shader failures, logs, and crashes.
+- [ ] State unknown metrics as unknown; do not estimate them.
+- [ ] Treat one successful run as an initial proof only; repeat for stability.
+- [ ] Keep open-world, online play, every cup/course, and full feature coverage as later acceptance goals.
+
+**Acceptance:** one complete offline race from menu to results on stock Switch V1, no crash/OOM, correct controls and useful rendering, with a retained reproducible test report. The 30 FPS target is evaluated from actual frame-time data; it is not implied by a 30 FPS cap.
+
+## Release, documentation and maintenance
+
+- [ ] Keep the top-level status table synchronized with the evidence ledger and this checklist.
+- [ ] Add a short research note for every significant subsystem change: design, source provenance, tests, limitations, and next hardware gate.
+- [ ] Run `make check-public`, relevant host tests, shader tests, and `make check-cave` when applicable.
+- [ ] Keep CI green for the runtime and standalone diagnostics; upload synthetic certification artifacts.
+- [ ] Do not publish game dumps, keys, proprietary assets, extracted code, shader binaries, private logs, or local paths.
+- [ ] Record third-party source provenance and license obligations before importing code.
+- [ ] Do not announce compatibility or publish a playable release until the hardware gameplay acceptance above passes.
+- [ ] Publish a release note with exact game version, console/firmware tested, known limitations, and reproducible installation instructions.
+
+## Work order
+
+The next concrete actions, based on current evidence, are:
+
+1. Fix the `u32` name collision in `tests/hardware/mesh/mesh_cert.c` and rerun [the failed CI run](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48165845489).
+2. Use the passing runtime cross-build as the new baseline; do not describe it as a game boot.
+3. Generate and review the real 1.8.0 profile with version `917504` and the five verified module IDs.
+4. Validate the actual NDSR container and reconcile the shader inventory.
+5. Build the conventional shader pack and begin console validation of the runtime, packed RomFS, and memory foundations.
+6. Continue Mesh/Task hardware qualification in parallel only through the standalone synthetic diagnostic; keep real replay disabled until the hardware and ABI gates are met.
+7. Capture the first actual MKW boot, then work from the earliest reproducible blocker.
+
+Update this document when evidence changes. A checkbox is closed only when its acceptance evidence exists in the repository or in a referenced sanitized hardware report.
