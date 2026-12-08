@@ -92,7 +92,7 @@ def simulate(code, insn, mode, retry):
 
 
 class Stats(C.Structure):
-    _fields_ = [('sites', C.c_uint32*6), ('unsupported', C.c_uint32),
+    _fields_ = [('sites', C.c_uint32*7), ('unsupported', C.c_uint32),
                 ('first_off', C.c_uint32), ('first_insn', C.c_uint32),
                 ('patch_words', C.c_uint64), ('svc_seen', C.c_uint8*32)]
 

@@ -43,6 +43,7 @@
  *     svc   #0x29
  *     stp   x0, x1, [x9, #56]
  *     [CASP tests below: all eight size/order forms, scratch pair at mem+80]
+ *     [PACGA tests below: normal, overlapping, XZR and SP operands]
  *     ldp   x29, x30, [sp], #16
  *     retab
  */
@@ -59,6 +60,9 @@ static const uint32_t k_blob[] = {
     0xf2d579a3, 0x52800424, 0x52800585, 0x08227d44, 0xa90b0d22, 0x52800422,
     0x528005a3, 0x08627d44, 0xa90c0d22, 0x52800442, 0x52800583, 0x0822fd44,
     0xa90d0d22, 0x528006e4, 0x52800845, 0x0862fd44, 0xa90e0d22,
+    /* PACGA: known mix, destination alias, original SP, discarded result. */
+    0xd2800022, 0xd2800043, 0x9ac33044, 0xf9007924, 0x9ac33042, 0xf9007d22,
+    0x910003e5, 0x9adf33e3, 0x9ac533e6, 0x9ac630bf, 0xa9101923,
     0xa8c17bfd, 0xd65f0fff,
 };
 
@@ -138,9 +142,9 @@ int o2n_selftest(char *err, size_t errsz)
         snprintf(err, errsz, "rewrite: %s", rerr);
         goto out;
     }
-    O2N_INFO("selftest: rewrote ret_pac %u lse %u rcpc %u svc %u tick %u (%zu patch words)",
+    O2N_INFO("selftest: rewrote ret_pac %u lse %u rcpc %u svc %u tick %u pacga %u (%zu patch words)",
              st.sites[O2N_SITE_RET_PAC], st.sites[O2N_SITE_LSE], st.sites[O2N_SITE_RCPC],
-             st.sites[O2N_SITE_SVC], st.sites[O2N_SITE_TICK], t.patch_used);
+             st.sites[O2N_SITE_SVC], st.sites[O2N_SITE_TICK], st.sites[O2N_SITE_PACGA], t.patch_used);
     if (R_FAILED(rc)) {
         snprintf(err, errsz, "MapProcessCodeMemory: 0x%x", rc);
         goto out;
@@ -154,7 +158,7 @@ int o2n_selftest(char *err, size_t errsz)
     O2N_INFO("selftest: mapped at 0x%lx, running", (unsigned long)dst);
     o2n_logfile_pump();
 
-    _Alignas(16) uint64_t mem[30] = {10};
+    _Alignas(16) uint64_t mem[34] = {10};
     BlobRun run = {dst, mem};
     Thread th;
     rc = threadCreate(&th, blob_thread, &run, NULL, 0x4000, 0x2C, -2);
@@ -207,6 +211,9 @@ int o2n_selftest(char *err, size_t errsz)
         {"CASPL W low mismatch", mem[26] == 33 && mem[27] == 44},
         {"CASPAL W match", mem[28] == 33 && mem[29] == 44},
         {"CASP W final memory", mem[10] == (55ull | (66ull << 32)) && mem[11] == 40},
+        {"PACGA known mix", mem[30] == 0xadcd919f00000000ull},
+        {"PACGA destination alias", mem[31] == mem[30]},
+        {"PACGA original SP and XZR", mem[32] == mem[33] && (mem[32] & 0xffffffffu) == 0},
     };
     int bad = 0;
     for (size_t k = 0; k < O2N_ARRAY_SIZE(checks); k++) {

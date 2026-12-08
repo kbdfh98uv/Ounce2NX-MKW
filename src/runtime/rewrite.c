@@ -166,8 +166,8 @@ int o2n_rewrite_classify(uint32_t i, const O2nRewriteOptions *opt)
     if ((i & 0xFFFFFBE0u) == 0xDAC143E0u) { /* XPACI, XPACD */
         return O2N_SITE_NOP;
     }
-    if ((i & 0xFFE0FC00u) == 0x9AC03000u) { /* PACGA: result is data, not a pointer */
-        return O2N_SITE_UNSUPPORTED;
+    if ((i & 0xFFE0FC00u) == 0x9AC03000u) { /* PACGA: compatibility mix, not hardware authentication */
+        return O2N_SITE_PACGA;
     }
     if ((i & 0xFF200400u) == 0xF8200400u) { /* LDRAA, LDRAB */
         return O2N_SITE_UNSUPPORTED;
@@ -556,6 +556,46 @@ static bool emit_casp(Asm *a, uint32_t i, uint64_t ret)
     return put_b(a, ret);
 }
 
+/* Compatibility mix adapted from mkw-recomp runtime/cpu/cpu.h rt_pacga
+ * (Copyright (c) 2026 Adrià, MIT; see docs/mkw/research/pacga-license.txt).
+ * This preserves deterministic comparisons within a process, NOT hardware
+ * authentication or APGAKey semantics. No calls, TLS, or NZCV changes. */
+static void put_mov64(Asm *a, unsigned rd, uint64_t value)
+{
+    put(a, e_movz(true, rd, (unsigned)(value & 0xFFFFu)));
+    for (unsigned k = 1; k < 4; k++) {
+        put(a, 0xF2800000u | (k << 21) |
+                   ((uint32_t)((value >> (16 * k)) & 0xFFFFu) << 5) | rd);
+    }
+}
+
+static bool emit_pacga(Asm *a, uint32_t i, uint64_t ret)
+{
+    unsigned rd = i & 31, rn = (i >> 5) & 31, rm = (i >> 16) & 31;
+    if (rd == REG_ZR) {
+        return put_b(a, ret); /* result discarded; no guest state changes */
+    }
+    unsigned r[2];
+    if (pick_scratch(r, 2, rd, rn, rm) != 0) {
+        return false;
+    }
+    unsigned h = r[0], c = r[1];
+    int frame = save_scratch(a, r, 2);
+    put_mov64(a, c, 0x9E3779B97F4A7C15ull);
+    if (rm == REG_SP) {
+        put(a, e_add_imm(h, REG_SP, (unsigned)frame));
+        rm = h; /* original SP, before the spill */
+    }
+    put(a, e_mul(h, rm, c));
+    put(a, e_alu(OP_EOR, true, h, rn, h));
+    put_mov64(a, c, 0xC2B2AE3D27D4EB4Full);
+    put(a, e_mul(h, h, c));
+    put(a, 0xCA400000u | (h << 16) | (29u << 10) | (h << 5) | h); /* eor h,h,h,lsr #29 */
+    put(a, 0x92607C00u | (h << 5) | rd); /* and rd,h,#0xffffffff00000000 */
+    restore_scratch(a, r, 2, frame);
+    return put_b(a, ret);
+}
+
 static bool emit_tick(Asm *a, uint32_t i, uint64_t ret)
 {
     unsigned rd = i & 31;
@@ -596,6 +636,8 @@ size_t o2n_rewrite_stub_words(uint32_t insn, const O2nRewriteOptions *opt)
         return 9 + 1; /* + alignment pad */
     case O2N_SITE_TICK:
         return 8;
+    case O2N_SITE_PACGA:
+        return 17; /* includes SP reconstruction and return branch */
     default:
         return 0;
     }
@@ -615,6 +657,9 @@ long o2n_rewrite_emit(uint32_t insn, uint64_t site_addr, uint64_t stub_addr,
         } else {
             ok = is_cas(insn) ? emit_cas(&a, insn, ret) : emit_lse_amo(&a, insn, ret);
         }
+        break;
+    case O2N_SITE_PACGA:
+        ok = emit_pacga(&a, insn, ret);
         break;
     case O2N_SITE_TICK:
         ok = emit_tick(&a, insn, ret);
@@ -711,7 +756,7 @@ int o2n_rewrite_apply(O2nRewriteTarget *t, const O2nRewriteOptions *opt, O2nRewr
 const char *o2n_site_kind_name(int kind)
 {
     static const char *const names[O2N_SITE_KINDS] = {"ret_pac", "nop", "rcpc",
-                                                      "lse",     "svc", "tick"};
+                                                      "lse",     "svc", "tick", "pacga"};
     if (kind >= 0 && kind < O2N_SITE_KINDS) {
         return names[kind];
     }
