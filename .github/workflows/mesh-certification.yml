@@ -29,7 +29,7 @@ jobs:
       - name: Dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git make cmake ninja-build patch ca-certificates g++ meson python3-mako bison flex
+          apt-get install -y --no-install-recommends git make cmake ninja-build patch ca-certificates g++ meson python3-mako bison flex libegl1 libgl1 libgl1-mesa-dri
           need=""
           for p in deko3d uam; do dkp-pacman -Q "$p" >/dev/null 2>&1 || need="$need $p"; done
           if [ -n "$need" ]; then dkp-pacman -Sy --noconfirm $need; fi
@@ -40,7 +40,13 @@ jobs:
           make check-public
           cc -std=c11 -O2 -Wall -Wextra -Werror tests/hardware/mesh/test_verify.c -o /tmp/mesh-verify
           /tmp/mesh-verify
-          O2N_DEKO_INCLUDE="$DEVKITPRO/portlibs/switch/include" python3 -m unittest discover -s tests/shaders -p 'test_mesh*.py' -v
+          deko_header="$(dkp-pacman -Ql deko3d | awk '$2 ~ /\/deko3d\.h$/ {print $2; exit}')"
+          test -n "$deko_header"
+          test -f "$deko_header"
+          export O2N_DEKO_INCLUDE="$(dirname "$deko_header")"
+          echo "Deko3D headers: $O2N_DEKO_INCLUDE"
+          export EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
+          python3 -m unittest discover -s tests/shaders -p 'test_mesh*.py' -v
       - name: Patched UAM and complete runtime
         run: |
           ./scripts/build-shader-tools.sh --uam-only

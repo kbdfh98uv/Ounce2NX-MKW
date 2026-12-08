@@ -36,7 +36,8 @@ enum { NVN_STAGES=6 };
 #define DkStage_Fragment 4
 #define DkStage_Compute 5
 #define DkStage_MaxGraphics 5
-#define DkStageFlag_Compute (1u<<5)
+#define DkStageFlag_Vertex (1u<<DkStage_Vertex)
+#define DkStageFlag_Compute (1u<<DkStage_Compute)
 #define DkStageFlag_Fragment (1u<<4)
 #define DkStageFlag_GraphicsMask 31u
 #define NVN_DIRTY_GFX 1u
