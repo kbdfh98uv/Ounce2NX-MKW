@@ -82,7 +82,8 @@ Switch V1, 4 GB physical memory, stock clocks first; record actual available app
 | CASP | Implemented, host model tests reported; real A57 concurrency pending |
 | SDK PACGA | 58 sites translated; actual five NSOs passed current C scan/apply on host; hardware and context semantics pending |
 | Full runtime Switch cross-build | Passed in the follow-up CI workflow at `4b57363`; console execution pending |
-| Standalone Mesh certification NRO | Follow-up CI built and uploaded the synthetic NRO; physical Switch test pending |\n| Actual MKW shader compilation | Not tested |
+| Standalone Mesh certification NRO | Follow-up CI built and uploaded the synthetic NRO; physical Switch test pending |
+| Actual MKW shader compilation | Not tested |
 | Boot/menu/race on Switch V1 | Not tested |
 | Memory and FPS | Not measured |
 
