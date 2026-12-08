@@ -20,37 +20,37 @@ The checkboxes below are open work items, not claims that every listed feature i
 
 ## Current verified state and immediate blocker
 
-- The current repository has a version-locked local 1.8.0 identity report and an all-stage shader census. The report is a sanitized synthesis of user-supplied analysis, not a fresh independent scan of original game files.
-- Packed RomFS, lazy-memory foundations, BAHS/NDSR parsing work, CASP/PACGA lowering, and extensive synthetic Mesh/Task infrastructure exist. Their individual notes define the limits of each test.
-- The CI run on commit `2ae0a5a` passed public-tree/host verification and built the patched UAM plus the complete `o2n-game.nso`/`.npdm` runtime.
-- That run's standalone Mesh certification NRO compile failure was caused by a helper named `u32` colliding with libnx's `u32` typedef. The helper and its call sites were renamed to `read_le32` in commit [`4b57363`](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/4b57363c133316d8f3ef35105305d8774cd2ca6e).
-- The follow-up [Mesh certification workflow](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933) must finish successfully before the NRO build can be considered verified. Host verification passed on that run; a successful NRO artifact and console execution are not yet confirmed.
-- No actual MKW boot, menu, race, memory fit, or FPS result on Switch V1 has been demonstrated.
-- There is no active, verified MKW profile or completed MKW shader pack yet.
+- The repository now contains a multi-version MKW profile: games/mario-kart-world/profile.ini plus versions/917504/version.ini.
+- The profile pins numeric update version 917504 and five full 32-byte NSO Build IDs (main, rtld, sdk, subsdk0 and subsdk1), transcribed from the sanitized owner-supplied [local inventory](research/local-inventory-180.md). This environment has not independently rescanned the original dump.
+- scripts/verify_mkw_identity.py checks the profile table, all five local NSO headers, the main.npdm program ID (to prevent reusing the game's own ID), and the Product.180 marker in the sibling RomFS. It does not infer the update version from the source directory name.
+- The [MKW profile identity workflow](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48183542745) passed public-tree validation and six synthetic host tests. These fixtures verify the checker logic; they do not validate the original game files.
+- The earlier Mesh certification helper collision was fixed by renaming u32 to read_le32 in commit [4b57363](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/4b57363c133316d8f3ef35105305d8774cd2ca6e). The follow-up [Mesh certification workflow](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933) completed successfully and uploaded the standalone synthetic NRO artifact.
+- No actual MKW boot, menu, race, memory fit or FPS result on Switch V1 has been demonstrated. The profile currently has no game-specific patches or compiled MKW shader pack.
 
-Latest run: [Mesh certification build](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933).  
-Relevant implementation/evidence: [project status](README.md), [local 1.8.0 inventory](research/local-inventory-180.md), [memory implementation](research/ounce2nx/memory-implementation.md), [packed RomFS](research/ounce2nx/romfs-implementation.md), [Mesh hardware certification](research/shaders/mesh-hardware-certification.md).
+Relevant implementation/evidence: [project status](README.md), [local 1.8.0 inventory](research/local-inventory-180.md), [identity reference](research/identity.md), [profile verifier](../../scripts/verify_mkw_identity.py), [memory implementation](research/ounce2nx/memory-implementation.md), [packed RomFS](research/ounce2nx/romfs-implementation.md), [Mesh hardware certification](research/shaders/mesh-hardware-certification.md).
 
 ---
 
 ## Profile identity and reproducible build
 
-- [ ] Generate the profile from the matching 1.8.0 ExeFS using the documented profile generator.
-- [ ] Set and verify numeric update version `917504`; do not rely on the source directory name (the local dump was under a directory named `base`, which would make the generator infer version 0).
-- [ ] Add all five verified NSO build IDs: `main`, `rtld`, `sdk`, `subsdk0`, and `subsdk1`.
-- [ ] Verify the profile's title ID, module IDs, ExeFS/RomFS pairing, and version before packaging. Preserve an existing title ID once saves or installations depend on it.
-- [ ] Review every game-specific patch against the exact module build ID, offset convention, expected original instruction, replacement instruction, reason, provenance, and test evidence.
-- [ ] Do not invent offsets or transplant patches from another update.
-- [ ] Keep local configuration, game dumps, extracted code, generated title data, and proprietary assets out of the public repository.
+- [x] Commit the shared Ounce2NX profile with a stable, generated application title ID.
+- [x] Add the numeric update directory versions/917504/ rather than trusting the local dump folder name (the supplied dump was stored under base).
+- [x] Pin all five full 32-byte NSO Build IDs: main, rtld, sdk, subsdk0 and subsdk1, based on the sanitized local inventory report.
+- [x] Add scripts/verify_mkw_identity.py to compare profile metadata, the five NSO headers, main.npdm's program ID and the Product.180 RomFS marker.
+- [x] Add six synthetic host tests and a dedicated CI workflow; public-tree check and all six tests pass.
+- [ ] Run the verifier against the original local 1.8.0 ExeFS and its sibling RomFS; retain the sanitized output.
+- [ ] Confirm the local ExeFS/RomFS pair is the intended dump and the five full Build IDs match it.
 - [ ] Build and package the profile through the normal project scripts; install it on the target console and retain sanitized build/install logs.
+- [ ] Review every future game-specific patch against the exact module Build ID, offset convention, expected original instruction, replacement instruction, reason, provenance and test evidence.
+- [ ] Keep local configuration, game dumps, extracted code, generated title data and proprietary assets out of the public repository.
 
-**Acceptance:** the profile is reproducibly generated for 1.8.0, identity checks pass, and the title package installs without modifying or misidentifying another build.
+**Acceptance:** the actual local dump passes the verifier, the title package builds and installs without misidentifying another build, and subsequent patches remain tied to the matching module IDs.
 
 ## Runtime build, boot and diagnostics
 
 - [x] CI built the complete game runtime (`o2n-game.nso` and `o2n-game.npdm`) on commit `2ae0a5a`.
 - [x] Rename the colliding `u32` helper to `read_le32` in commit `4b57363`.
-- [ ] Confirm the standalone Mesh certification NRO builds in CI and publish its artifact.
+- [x] Follow-up CI built the standalone Mesh certification NRO and published the mesh-cert-switch-v1 artifact (run 48181454933).
 - [ ] Run runtime self-tests on physical Switch V1 and retain logs.
 - [ ] Verify title launch, runtime entry, loader, module mapping, relocations, and transition into the game's entry point.
 - [ ] Capture the first real boot failure with module, operation, result code, and relevant bounded diagnostics.
@@ -222,11 +222,10 @@ Performance patches come after correctness and must preserve simulation timing.
 
 The next concrete actions, based on current evidence, are:
 
-1. Confirm the follow-up Mesh certification workflow builds and uploads the standalone NRO; then test the synthetic diagnostic on physical Switch V1.
-2. Generate and review the real 1.8.0 profile with version `917504` and the five verified module IDs.
+1. Run scripts/verify_mkw_identity.py against the actual local 1.8.0 ExeFS/RomFS and retain the sanitized report.
+2. Run the synthetic Mesh certification NRO on physical Switch V1 and record the result; do not enable real game Mesh/Task replay based on CI alone.
 3. Validate the actual NDSR container and reconcile the shader inventory.
-4. Build the conventional shader pack and begin console validation of the runtime, packed RomFS, and memory foundations.
-5. Keep real Mesh/Task replay disabled until synthetic hardware and actual ABI gates pass.
-6. Capture the first actual MKW boot, then work from the earliest reproducible blocker.
+4. Build the conventional shader pack and begin console validation of the runtime, packed RomFS and memory foundations.
+5. Capture the first actual MKW boot, then work from the earliest reproducible blocker.
 
 Update this document when evidence changes. A checkbox is closed only when its acceptance evidence exists in the repository or in a referenced sanitized hardware report.
