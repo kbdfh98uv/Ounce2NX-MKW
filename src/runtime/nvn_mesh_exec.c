@@ -34,6 +34,7 @@ const O2nMeResident *o2n_me_module(O2nMeModules *m,uint32_t id) {
     dkShaderInitialize(&r->shader,&maker);
     if(!dkShaderIsValid(&r->shader)||dkShaderGetStage(&r->shader)!=(desc.role==O2N_MP_VERTEX?DkStage_Vertex:DkStage_Compute))return NULL;
     if(desc.bind)memcpy(r->plan,b+desc.dksh,desc.bind);
+    if(desc.bind&&!o2n_mb_bank_mask(r->plan,desc.bind,desc.role==O2N_MP_TASK?O2N_MB_TASK:O2N_MB_MESH,&r->bank_mask))return NULL;
     r->plan_bytes=desc.bind;r->c1=c1;if(desc.c1)r->c1.size=desc.c1;r->ready=true;
     return r;
 }
