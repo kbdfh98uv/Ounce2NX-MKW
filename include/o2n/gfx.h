@@ -129,6 +129,8 @@ void *o2n_nvn_lookup(const char *name);
 unsigned o2n_nvn_implemented(void);
 /* The game's folder on the card (for the shader pack); boot, before entry. */
 void o2n_nvn_set_game_dir(const char *dir);
+/* Full selected main NSO ID, supplied by boot before game entry. */
+void o2n_nvn_set_mesh_build(const uint8_t build[32]);
 /* That folder ("" before boot set it). */
 const char *o2n_nvn_game_dir(void);
 /* The NVN layer's boot self-test (launcher thread, graphics service up). */

@@ -4183,6 +4183,10 @@ static bool nvnProgramSetShaders(NvnProg *p, int n, const NvnShaderData *sd)
     NvnProgHost *h = nvn_prog_host(slot);
     h->n = (uint32_t)n;
     for (int i = 0; i < n; i++) {
+        if (sd[i].control && o2n_gate_readable((uint64_t)(uintptr_t)sd[i].control, 0x57)) {
+            h->mesh_kind[i] = o2n_mn_kind(sd[i].control, 0x57);
+            h->mesh_any |= h->mesh_kind[i] != 0;
+        }
         h->keyed[i] = shader_key(&sd[i], &h->key[i], &h->c1[i], &h->c1n[i]);
         if (!h->keyed[i]) {
             /* Its draws are skipped: the first 8 and every power of two
@@ -6994,10 +6998,24 @@ S2(nvnCommandBufferComputeDirtyTileMapEx, S2_DTM)
 S2(nvnCommandBufferCopyAccelerationStructure, S2_RT)
 S2(nvnCommandBufferDispatchRays, S2_RT)
 S2(nvnCommandBufferDispatchRaysIndirect, S2_RT)
-S2(nvnCommandBufferDrawMeshTasks, S2_MESH)
+/* The 1D ABI is documented by nxnative and mkw-recomp. Record the original
+   values; never turn an indirect GPU address into a recording-time count. */
+static void nvnCommandBufferDrawMeshTasks(O2nNvnCmd *c, int first, int count)
+{
+    O2nMnDraw v;
+    if (!o2n_mn_direct(&v, first, count)) return;
+    O2nMnDraw *r = PUT(c, OP_MESH_DRAW, O2nMnDraw);
+    if (r) *r = v;
+}
 S2(nvnCommandBufferDrawMeshTasks3D, S2_MESH)
 S2(nvnCommandBufferDrawMeshTasks3DIndirect, S2_MESH)
-S2(nvnCommandBufferDrawMeshTasksIndirect, S2_MESH)
+static void nvnCommandBufferDrawMeshTasksIndirect(O2nNvnCmd *c, uint64_t addr)
+{
+    O2nMnDraw v;
+    if (!o2n_mn_indirect(&v, addr)) return;
+    O2nMnDraw *r = PUT(c, OP_MESH_DRAW, O2nMnDraw);
+    if (r) *r = v;
+}
 S2(nvnCommandBufferEnableExclusiveScissor, S2_S2U)
 S2(nvnCommandBufferEndDeviceCommands, S2_DEVCMD)
 S2(nvnCommandBufferGetAccelerationStructureVisualizationData, S2_RT)

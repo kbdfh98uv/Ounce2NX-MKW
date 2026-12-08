@@ -45,6 +45,8 @@
 #include "o2n/reclaim.h"
 #include "o2n/nvn_fmt.h"
 #include "o2n/nvn_pack.h"
+#include "o2n/mesh_nvn.h"
+#include "o2n/mesh_session.h"
 #include "o2n/dksh_edit.h"
 #include "o2n/nvn_vmap.h"
 #include "o2n/fpsblock.h"
@@ -633,10 +635,22 @@ static uint32_t g_code_used[CODE_ARENAS], g_code_size[CODE_ARENAS];
 static uint32_t g_ncode;
 static int32_t g_code_cur = -1; /* the block small shaders go into */
 static char g_game_dir[O2N_PATH_MAX];
+static uint8_t g_mesh_build[32];
+static O2nMnPack g_mesh_pack;
+static O2nMnTrace g_mesh_trace;
+static O2nMnGpu g_mesh_gpu; /* one provider for all queues; not activated yet */
+
+/* Boot supplies the selected main NSO ID, not an ID read from the pack. */
+void o2n_nvn_set_mesh_build(const uint8_t build[32])
+{
+    if (build) memcpy(g_mesh_build, build, sizeof g_mesh_build);
+    else memset(g_mesh_build, 0, sizeof g_mesh_build);
+}
 
 void o2n_nvn_set_game_dir(const char *dir)
 {
     snprintf(g_game_dir, sizeof(g_game_dir), "%s", dir);
+    o2n_nvn_set_mesh_build(NULL);
 }
 
 /* A log or capture file: in the game's log folder (o2n_log_dir). */
@@ -5136,6 +5150,7 @@ static void queue_flush(DkQueue dq)
 static void ring_begin(NvnQueueHost *q)
 {
     QueueRing *r = &g_rings[q - g_nvn.queues];
+    if (g_mesh_gpu.arena.dev) o2n_mng_new_list(&g_mesh_gpu);
     dkCmdBufClear(q->cb);
     r->ntouched = 0;
     ring_take(q, r);
@@ -5158,6 +5173,12 @@ static void ring_submit(NvnQueueHost *q)
         __asm__ volatile("dsb st" ::: "memory");
         r->prog_ok[k] = 1;
     }
+    /* Seal before the original ring fences: the mesh fence itself can take
+       command memory, which must be accounted by the slice fences below. */
+    bool mesh_segment = g_mesh_gpu.state == O2N_MNG_RECORD;
+    uint32_t mesh_errors = g_dk_errors;
+    if (mesh_segment && !o2n_mng_seal(&g_mesh_gpu, q->q, q->cb))
+        O2N_ERR("NVN mesh: lease could not be sealed; arena quarantined");
     /* Every slice this submit wrote is free again once the GPU passed here. */
     for (uint32_t i = 0; i < r->ntouched; i++) {
         uint32_t s = r->touched[i];
@@ -5189,6 +5210,9 @@ static void ring_submit(NvnQueueHost *q)
     g_ring_rec_lo[q - g_nvn.queues] = q->records;
     dkQueueSubmitCommands(q->q, list);
     dkQueueFlush(q->q);
+    if (mesh_segment && g_mesh_gpu.state == O2N_MNG_SEALED &&
+        !o2n_mng_submitted(&g_mesh_gpu, q->q, mesh_errors == g_dk_errors && !dkQueueIsInErrorState(q->q)))
+        O2N_ERR("NVN mesh: uncertain submit; arena quarantined");
     q->submits++;
     static bool error_logged;
     if (!q->in_error && dkQueueIsInErrorState(q->q)) {
@@ -5477,6 +5501,7 @@ static uint32_t queue_fini(uint32_t slot)
             O2N_ERR("NVN: queue %u is closed with its GPU channel failed (after %lu submits)",
                     slot, (unsigned long)q->submits);
         }
+        if (g_mesh_gpu.arena.dev) (void)o2n_mng_poll(&g_mesh_gpu);
         dkQueueDestroy(q->q);
     }
     if (q->cb) {
@@ -6676,13 +6701,50 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
         rs->gs_check = 1;
     }
     NvnProgHost *p = nvn_prog_host(r->prog);
-    if (!p || !prog_load(p)) {
+    /* Task/mesh logical stage bindings are not ordinary Deko3D compute.
+       The mask independently binds/unbinds each requested stage. */
+    if (r->stages & 0xc0u) {
+        rs->mesh_bind_mask = r->stages;
+        for (unsigned st = O2N_MN_TASK; st <= O2N_MN_MESH; ++st) {
+            if (r->stages & (1u << (6 + st))) {
+                uint64_t key = 0;
+                bool valid = !r->prog || (p && p->used &&
+                    o2n_mn_key(p->key, p->keyed, p->mesh_kind, p->n, st, &key));
+                o2n_mn_set(&rs->mesh_selection, st, key, valid);
+            }
+        }
+    }
+    bool pixel = (mask & DkStageFlag_Fragment) != 0;
+    if (p && p->used && p->mesh_any) {
+        rs->mesh_bind_mask = r->stages;
+        if (pixel) {
+            uint64_t key = 0;
+            bool valid = o2n_mn_key(p->key, p->keyed, p->mesh_kind, p->n, O2N_MN_PIXEL, &key);
+            o2n_mn_set(&rs->mesh_selection, O2N_MN_PIXEL, key, valid);
+        }
+        /* A distinct candidate can be useful even before the actual SDK
+           stage mask is certified. Log the raw mask, never infer it. */
+        uint64_t candidate[3] = {0};
+        unsigned invalid = 0;
+        for (unsigned st = 0; st < 3; ++st)
+            if (!o2n_mn_key(p->key, p->keyed, p->mesh_kind, p->n, st, &candidate[st])) invalid |= 1u << st;
+        if (o2n_mn_trace_once(&g_mesh_trace, candidate, r->stages, 1u + invalid))
+            O2N_INFO("NVN mesh candidate: task %016lx mesh %016lx pixel %016lx mask 0x%x invalid 0x%x",
+                     (unsigned long)candidate[0], (unsigned long)candidate[1], (unsigned long)candidate[2],
+                     r->stages, invalid);
+        /* Never ask the conventional pack to load a logical task/mesh module. */
         return;
     }
+    if (!p || !p->used || !prog_load(p)) {
+        if (pixel) o2n_mn_set(&rs->mesh_selection, O2N_MN_PIXEL, 0, !r->prog);
+        return;
+    }
+    uint64_t pixel_key = 0;
     const DkShader *sh[NVN_STAGES];
     uint32_t n = 0;
     for (uint32_t i = 0; i < p->n; i++) {
         if (mask & (1u << p->sh[i]->dk_stage)) {
+            if (pixel && p->sh[i]->dk_stage == DkStage_Fragment) pixel_key = p->sh[i]->key;
             if (p->sh[i]->scratch > q->scratch) {
                 /* This queue's scratch is too small for it: a compute
                    shader is bound on the big-scratch queue at each
@@ -6696,9 +6758,58 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
             sh[n++] = &p->sh[i]->shader;
         }
     }
+    if (pixel) o2n_mn_set(&rs->mesh_selection, O2N_MN_PIXEL, pixel_key, pixel_key != 0);
     if (mask) {
         dkCmdBufBindShaders(q->cb, mask, sh, n);
     }
+}
+
+/* Lazy discovery and replay preflight. A valid pack is necessary but not
+   sufficient: actual UAM slots, resource ABI, queue lifetime and indirect
+   generation still require certification. Do not advertise or emit draws. */
+static void mesh_draw_probe(NvnQueueHost *q, const O2nMnDraw *r)
+{
+    NvnReplayState *rs = &q->rs;
+    O2nMnSelection *sel = &rs->mesh_selection;
+    if (!g_mesh_pack.tried) {
+        char path[O2N_PATH_MAX];
+        if (snprintf(path, sizeof path, "%s/%s", g_game_dir, O2N_MP_NAME) < (int)sizeof path &&
+            o2n_mn_open(&g_mesh_pack, path, g_mesh_build)) {
+            O2N_INFO("NVN mesh: %u programs, %u modules, %u index bytes (diagnostic only)",
+                     g_mesh_pack.pack.programs, g_mesh_pack.pack.modules, g_mesh_pack.index_bytes);
+        } else {
+            g_mesh_pack.tried = true;
+            O2N_ERR("NVN mesh: missing or invalid private pack for selected main build ID");
+        }
+    }
+    const O2nMpProgram *p = o2n_mn_select(sel, &g_mesh_pack.pack);
+    if (p && !sel->pixel_checked) {
+        PackPart *part = NULL;
+        pack_open();
+        const O2nPackIndex *e = pack_find(p->pixel_key, &part);
+        sel->pixel_verified = e && swap_key(p->pixel_key) == p->pixel_key &&
+            !depth_off_key(p->pixel_key) && o2n_mn_pixel_file(p, part->f, e->off, e->size);
+        sel->pixel_checked = true;
+    }
+    /* Rate-limit diagnostics to the first eight and powers of two. */
+    static uint32_t count;
+    uint32_t n = ++count;
+    bool unique = false;
+    if (!sel->reported) {
+        unique = o2n_mn_trace_once(&g_mesh_trace, sel->key, rs->mesh_bind_mask, 16u + sel->invalid);
+        sel->reported = true;
+    }
+    if (unique || n <= 8 || (n && !(n & (n - 1)))) {
+        O2nMeshBatch b;
+        bool fit = p && !r->indirect && o2n_mesh_plan(&p->limits, r->count, 8u<<20, &b);
+        O2N_INFO("NVN mesh: draw %u first %u count %u indirect 0x%lx task %016lx mesh %016lx "
+                 "pixel %016lx mask 0x%x tuple %s pixel entry %s resources %s planned groups %u; execution disabled",
+                 n, r->first, r->count, (unsigned long)r->indirect,
+                 (unsigned long)sel->key[0], (unsigned long)sel->key[1], (unsigned long)sel->key[2],
+                 rs->mesh_bind_mask, p ? "found" : "missing", sel->pixel_verified ? "matched" : "unverified",
+                 rs->mesh_resource_fault ? "faulted" : "captured", fit ? b.tasks : 0);
+    }
+    q->skipped_draws++;
 }
 
 /* gpu_barrier_l2 (o2n/config.h): the mode, and whether game barriers flush
@@ -6955,6 +7066,7 @@ static const char *const k_op_name[OP_COUNT] = {
     [OP_EVENT] = "event",                   [OP_CLEAR_BUF] = "clear buffer",
     [OP_MULTI_DRAW_COUNT] = "DRAW indirect count",
     [OP_SEP_TEXTURE] = "separate texture",  [OP_SEP_SAMPLER] = "separate sampler",
+    [OP_MESH_DRAW] = "mesh draw (diagnostic)",
     [OP_MESH_PUSH] = "mesh push snapshot", [OP_MESH_DEFERRED_HANDLES] = "mesh deferred handles",
 };
 
@@ -11292,7 +11404,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     if ((rs->render_off &&
          (op == OP_CLEAR_COLOR || op == OP_CLEAR_DS || op == OP_CLEAR_TEX || op == OP_DRAW ||
           op == OP_DRAW_IDX || op == OP_DRAW_INDIRECT || op == OP_DRAW_IDX_INDIRECT ||
-          op == OP_MULTI_DRAW_COUNT)) ||
+          op == OP_MULTI_DRAW_COUNT || op == OP_MESH_DRAW)) ||
         (rs->compute_off && (op == OP_DISPATCH || op == OP_DISPATCH_INDIRECT)) ||
         (rs->copy_off && (op == OP_COPY_BUF || op == OP_COPY_B2T || op == OP_COPY_T2B ||
                           op == OP_COPY_T2T || op == OP_CLEAR_BUF))) {
@@ -11451,6 +11563,14 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     case OP_PROGRAM:
         bind_program(q, pl);
         break;
+    case OP_MESH_DRAW: {
+        const O2nMnDraw *r = pl;
+        if (size != sizeof(*r) || !o2n_mn_draw_valid(r)) {
+            rs->mesh_resource_fault = true;
+            q->skipped_draws++;
+        } else mesh_draw_probe(q, r);
+        break;
+    }
     case OP_MESH_PUSH: {
         const RecMeshPush *r = pl;
         if (size < sizeof(*r) || r->group > 1 || r->size > size - sizeof(*r) ||
@@ -11495,8 +11615,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             t[r->stage][r->slot][1] = r->size;
             rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
         } else if (r->stage >= O2N_MB_TASK && r->stage <= O2N_MB_MESH) {
-            (void)o2n_mb_record_buffer(&rs->mesh_resources[r->stage - O2N_MB_TASK],
-                                       op == OP_SSBO, r->slot, r->addr, r->size);
+            if (!o2n_mb_record_buffer(&rs->mesh_resources[r->stage - O2N_MB_TASK],
+                                      op == OP_SSBO, r->slot, r->addr, r->size))
+                rs->mesh_resource_fault = true;
         }
         break;
     }
@@ -11513,8 +11634,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             }
             rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
         } else if (r->stage >= O2N_MB_TASK && r->stage <= O2N_MB_MESH) {
-            (void)o2n_mb_record_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
-                                       op == OP_IMAGE, r->slot, r->handle);
+            if (!o2n_mb_record_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
+                                      op == OP_IMAGE, r->slot, r->handle))
+                rs->mesh_resource_fault = true;
         }
         break;
     }
@@ -11531,8 +11653,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             }
             rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
         } else if (r->stage >= O2N_MB_TASK && r->stage <= O2N_MB_MESH) {
-            (void)o2n_mb_record_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
-                                       op == OP_SEP_SAMPLER ? 3 : 2, r->slot, r->handle);
+            if (!o2n_mb_record_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
+                                      op == OP_SEP_SAMPLER ? 3 : 2, r->slot, r->handle))
+                rs->mesh_resource_fault = true;
         }
         break;
     }
@@ -13342,7 +13465,13 @@ static uint32_t device_reset(void)
         }
         g_nvn.pools[i].state = 0;
     }
+    if (!o2n_mng_fini(&g_mesh_gpu)) {
+        O2N_ERR("NVN mesh: cannot prove retirement; device reset refused");
+        return k_fail;
+    }
     big_fini();
+    o2n_mn_close(&g_mesh_pack); /* all queues were retired above */
+    memset(&g_mesh_trace, 0, sizeof g_mesh_trace);
     o2n_nvn_vpool_device_reset();
     __atomic_store_n(&g_nvn.device_up, false, __ATOMIC_RELEASE);
     for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {

@@ -20,7 +20,7 @@ class Execution(unittest.TestCase):
         (p/'pixel-vertex-only').write_bytes((p/'shaders.pack').read_bytes()[48:48+520])
         cls.exe=p/'mesh-exec'
         subprocess.run(['cc','-std=c99','-Wall','-Wextra','-Werror','-O2','-Iinclude','-isystem',os.environ['O2N_DEKO_INCLUDE'],
-                        'tests/shaders/mesh_exec_mock.c','src/runtime/nvn_mesh_exec.c','src/runtime/nvn_mesh_bind.c','src/runtime/nvn_mesh_arena.c',
+                        'tests/shaders/mesh_exec_mock.c','src/runtime/nvn_mesh_exec.c','src/runtime/nvn_mesh_bind.c','src/runtime/nvn_mesh_arena.c','src/runtime/nvn_mesh_session.c','src/common/mesh_nvn.c',
                         'src/common/mesh_binding.c','src/common/mesh_pack.c','src/common/mesh_plan.c','src/common/codec.c','src/common/util.c',
                         '-o',str(cls.exe)],cwd=ROOT,check=True)
         cls.args=[str(cls.exe),str(p/'out/shaders.mesh.pack'),str(p/'pixel-task'),str(p/'pixel-direct'),str(p/'pixel-vertex-only')]+[f.stems[k].split('-')[1] for k in ('ts','ms','direct')]
@@ -31,6 +31,8 @@ class Execution(unittest.TestCase):
     def test_vertex_only_adapter(self):subprocess.run(self.args+['3'],check=True)
     def test_arena_real_encoder_and_retirement(self):subprocess.run(self.args+['4'],check=True)
     def test_arena_budget_exhaustion_and_fault(self):subprocess.run(self.args+['5'],check=True)
+    def test_service_session_file_to_fence(self):subprocess.run(self.args+['6'],check=True)
+    def test_uncertain_submit_quarantine(self):subprocess.run(self.args+['7'],check=True)
     def test_corruption_driver_and_upload_failure(self):subprocess.run(self.args+['2'],check=True)
 
 if __name__=='__main__':unittest.main(verbosity=2)

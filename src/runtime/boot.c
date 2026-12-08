@@ -1385,6 +1385,9 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
             FAIL("%s: %s", g_b.dump.modules[k], perr);
         }
         o2n_layout_add(&g_b.lay, g_b.dump.modules[k], &h);
+        if (!strcmp(g_b.dump.modules[k], "main")) {
+            o2n_nvn_set_mesh_build(h.module_id);
+        }
     }
     const O2nModuleLayout *last = &g_b.lay.mod[g_b.lay.count - 1];
     uint64_t modules_end = last->offset + last->size;

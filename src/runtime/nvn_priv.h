@@ -19,6 +19,7 @@
 
 #include "o2n/gfx.h"
 #include "o2n/mesh_binding.h"
+#include "o2n/mesh_nvn.h"
 #include "o2n/nvn_abi.h"
 #include "o2n/nvn_cmd.h" /* IWYU pragma: export */
 #include "o2n/pgate.h"
@@ -99,6 +100,7 @@ enum {
     OP_SEP_SAMPLER, /* nvnCommandBufferBindSeparateSampler(s): RecHandle */
     OP_MESH_PUSH, /* raw NVN2 group/selector, inline byte snapshot */
     OP_MESH_DEFERRED_HANDLES, /* mesh-only submit-time handle array */
+    OP_MESH_DRAW, /* typed 1D direct/indirect record; diagnostic only */
     OP_COUNT
 };
 
@@ -578,6 +580,7 @@ typedef struct {
     /* With present_gate_keep (nvn_dk.c keep_draw): 0 not looked up since
        the load, 1 a shader of it is listed, 2 none is. Service thread. */
     uint8_t pg_keep;
+    uint8_t mesh_kind[NVN_STAGES], mesh_any; /* occupies former tail padding */
 } NvnProgHost;
 
 #define NVN_DIRTY_GFX 1u
@@ -668,6 +671,8 @@ typedef struct {
     O2nMbPush mesh_push[2]; /* raw graphics/compute groups, no stage alias */
     const O2nMbDeferred *mesh_deferred; /* valid only during one submit */
     uint32_t mesh_deferred_cursor;
+    uint32_t mesh_bind_mask; /* raw mask for ABI diagnostics */
+    O2nMnSelection mesh_selection; /* exact logical keys; never use a stale tuple */
     bool mesh_resource_fault; /* sticky until queue reset; future draws must reject */
 } NvnReplayState;
 

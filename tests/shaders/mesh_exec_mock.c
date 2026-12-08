@@ -1,5 +1,5 @@
 /* Real Deko3D declarations, mocked implementation. No GPU execution. */
-#include "o2n/mesh_arena.h"
+#include "o2n/mesh_session.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +30,7 @@ static DkBufExtents ubo[6],ssbo[16],vbuf[3];
 static const DkShader *current,*graphics[2];
 static DkGpuAddr index_addr;
 static char events[32];static unsigned event_count;
-static O2nMeResident resident[O2N_MP_MAX_MODULES];
+static O2nMeResident resident_store[O2N_MP_MAX_MODULES],*resident=resident_store;
 static O2nMpPack pack;static O2nMpProgram program;static O2nMeshBatch batch;
 static O2nMbExtent arena={0x10000000u,1u<<20,0};
 static bool task;
@@ -114,7 +114,7 @@ static void arena_tests(O2nMeModules*m,O2nMeStream*s,O2nMeDraw*d,unsigned mode){
         expect_arena(&a,m,s,d);assert(!memcmp(saved,dkMemBlockGetCpuAddr(a.persistent),256)&&reads==r&&made==ma);
         assert(o2n_ma_discard(&a));assert(!o2n_ma_begin(&a,q2,cb));retire(&a,1);
         assert(o2n_ma_begin(&a,q2,cb));assert(o2n_ma_discard(&a));assert(a.peak==cfg.total&&signals==2);
-        memset(resident,0,sizeof resident);o2n_me_invalidate(s);assert(o2n_ma_fini(&a)&&destroyed==made);
+        memset(resident,0,sizeof resident_store);o2n_me_invalidate(s);assert(o2n_ma_fini(&a)&&destroyed==made);
     }else{
         fail_make=1;assert(!o2n_ma_begin(&a,q,cb)&&!a.allocated);fail_make=0;
         assert(o2n_ma_begin(&a,q,cb));uint8_t data[257];memset(data,0x77,sizeof data);O2nMbExtent e={0};
@@ -135,6 +135,28 @@ static void arena_tests(O2nMeModules*m,O2nMeStream*s,O2nMeDraw*d,unsigned mode){
         a.fault=false;retire(&a,0);assert(o2n_ma_fini(&a));
     }
 }
+static void session_tests(const char *path,const uint8_t build[32],O2nMeDraw*d,unsigned mode){
+    O2nMnPack f={0};O2nMnGpu s={0};O2nMaConfig cfg=config();DkDevice dev=(DkDevice)(uintptr_t)1;DkQueue q=(DkQueue)(uintptr_t)2,q2=(DkQueue)(uintptr_t)3;
+    assert(o2n_mn_open(&f,path,build));assert(!o2n_mng_prepare(&s,&f,dev,mock_make,&cfg,1));
+    assert(o2n_mng_prepare(&s,&f,dev,mock_make,&cfg,65536)&&!made&&s.cpu_bytes<=65536);
+    resident=s.modules.slots;assert(o2n_mng_begin(&s,q,cb)&&o2n_mng_begin(&s,q,cb)&&!o2n_mng_begin(&s,q2,cb));
+    d->tasks=UINT32_MAX;uint32_t n=99;assert(!o2n_mng_batch(&s,d,&n)&&!n&&!event_count&&!shader_inits);
+    d->tasks=3;expect_arena(&s.arena,&s.modules,&s.stream,d);
+    unsigned si=shader_inits,ma=made;assert(si==6&&ma==4);
+    /* Exercise the actual service-facing batch entry with exact parameter range. */
+    uint32_t at=s.arena.pages[s.arena.active].used;
+    param=(O2nMbExtent){dkMemBlockGetGpuAddr(s.arena.ring)+at,512,0};event_count=0;
+    assert(o2n_mng_batch(&s,d,&n)&&n==3&&!strcmp(events,"FTPCFMPXPSFD")&&shader_inits==si&&made==ma);
+    assert(o2n_mng_seal(&s,q,cb)&&!o2n_mng_begin(&s,q,cb)&&!o2n_mng_fini(&s));
+    if(mode==7){
+        assert(!o2n_mng_submitted(&s,q,false)&&s.state==O2N_MNG_FAULT&&!o2n_mng_fini(&s)&&!destroyed);
+        /* Mock cleanup only; a real uncertain submission must remain quarantined. */
+        s.state=O2N_MNG_SEALED;s.arena.fault=false;assert(o2n_mng_submitted(&s,q,true));
+    }else assert(o2n_mng_submitted(&s,q,true));
+    o2n_mng_new_list(&s);assert(!s.stream.bindings.valid&&!o2n_mng_begin(&s,q2,cb)&&!o2n_mng_fini(&s));
+    retire(&s.arena,0);assert(o2n_mng_poll(&s)&&o2n_mng_fini(&s)&&destroyed==made);
+    resident=resident_store;o2n_mn_close(&f);
+}
 int main(int argc,char**argv){
     assert(argc==9);file=read_file(argv[1],&file_bytes);uint32_t epn,edn;uint8_t*ep=read_file(argv[2],&epn),*ed=read_file(argv[3],&edn);
     uint32_t evn;uint8_t*ev=read_file(argv[4],&evn);
@@ -147,7 +169,8 @@ int main(int argc,char**argv){
     assert(o2n_mp_find(&pack,0,dk,12,&program));assert(o2n_me_pixel(&direct,&program,&pixel,0,ed,edn));
     O2nMbStage state={0};O2nMbPrivate priv={0};O2nMeDraw draw={tk,mk,11,100,256,512,arena,&state,&state,&priv,&priv,&p};
     unsigned before=reads;uint32_t n=99;
-    if(mode>=4){arena_tests(&modules,&stream,&draw,mode);}
+    if(mode>=6){session_tests(argv[1],build,&draw,mode);}
+    else if(mode>=4){arena_tests(&modules,&stream,&draw,mode);}
     else if(mode==0){
         expect(&modules,&stream,&draw);assert(batch.tasks<draw.tasks);assert(reads-before==6&&allocs==6&&shader_inits==6&&uploads==2);
         unsigned r=reads,a=allocs,u=uploads;draw.first_task+=batch.tasks;expect(&modules,&stream,&draw);assert(reads==r&&allocs==a&&uploads==u+1);
