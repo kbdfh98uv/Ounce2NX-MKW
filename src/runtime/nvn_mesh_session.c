@@ -28,7 +28,22 @@ bool o2n_mng_begin(O2nMnGpu *s,DkQueue q,DkCmdBuf cb) {
     if(!s||!s->arena.dev||!q||!cb)return false;
     if(s->state==O2N_MNG_RECORD)return s->queue==q&&s->stream.cb==cb;
     if(s->state!=O2N_MNG_IDLE||!o2n_ma_begin(&s->arena,q,cb))return false;
-    s->queue=q;s->stream.cb=cb;s->state=O2N_MNG_RECORD;o2n_me_invalidate(&s->stream);return true;
+    s->queue=q;s->stream.cb=cb;s->state=O2N_MNG_RECORD;
+    memset(s->banks,0,sizeof s->banks);o2n_me_invalidate(&s->stream);return true;
+}
+bool o2n_mng_resources(O2nMnGpu *s,unsigned stage,uint32_t module,const O2nMbStage *state,
+                       const O2nMbRevision *rev,uint32_t bi,const O2nMbPush *push,
+                       uint64_t push_rev,O2nMbPrivate *out) {
+    if(!s||s->state!=O2N_MNG_RECORD||s->arena.fault||!state||!rev||!out||
+       (stage!=O2N_MB_TASK&&stage!=O2N_MB_MESH)||!s->modules.pack||
+       module>=s->modules.count)return false;
+    O2nMpModule desc;
+    if(!o2n_mp_module(s->modules.pack,module,&desc)||
+       desc.role!=(stage==O2N_MB_TASK?O2N_MP_TASK:O2N_MP_MESH))return false;
+    const O2nMeResident *r=o2n_me_module(&s->modules,module);
+    if(!r)return false;
+    return o2n_mb_banks(&s->banks[stage-O2N_MB_TASK],stage,r->bank_mask,state,rev,bi,
+                        push,push_rev,o2n_ma_upload,&s->arena,out);
 }
 bool o2n_mng_batch(O2nMnGpu *s,const O2nMeDraw *d,uint32_t *n) {
     if(n)*n=0;
