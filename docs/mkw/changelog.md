@@ -4,6 +4,7 @@ Unreleased development changes, relative to upstream Ounce2NX v0.1.3. This is no
 
 | Change | Source | Verification scope |
 | --- | --- | --- |
+| Native Mesh GPU Arena, fenced constant pages and permanent c1 | [1b3fe34](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/1b3fe3461401d7148e0351da936339a949bc2cf5) · [notes](research/shaders/mesh-gpu-arena.md) | 52 host tests; actual encoder with mock driver, NVN queue lifecycle pending |
 | Native Mesh Command Execution and lazy DKSH residency | [83d0a61](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/83d0a610d516a780a309f1837164c57cc9b5ae2c) · [notes](research/shaders/mesh-command-execution.md) | 50 host tests; real header/mock driver, GPU arena and NVN hooks pending |
 | Independent mesh shader pack, offline deduplication and lazy reader | [759aa4d](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/759aa4d84e5238ba88f61ab91ad4bea50f04eaa1) · [notes](research/shaders/mesh-shader-pack.md) | 46 host tests; simulated UAM, actual game pack and console executor pending |
 | Mesh deferred handle snapshots, raw push capture, physical binding adapter | [d67985c](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/d67985cc46cd9bddfdd4998f2e77469f5b71ae6d) · [notes](research/shaders/mesh-binding-completion.md) | 42 host tests; Deko3D mock API, actual ABI and renderer integration pending |

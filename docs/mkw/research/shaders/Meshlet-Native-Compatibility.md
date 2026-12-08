@@ -57,3 +57,7 @@ Use shader-venv Python for Zstandard when needed. Output must stay outside publi
 ## Native Mesh Command Execution
 
 [Deko3D command encoder](mesh-command-execution.md): lazy DKSH residency, bounded task/direct mesh dispatch, shared physical binding cache, ordered finalization and indexed indirect draw. 50 host tests; actual allocator, fences and NVN replay integration pending.
+
+## Native Mesh GPU Arena
+
+[Global fenced GPU arena](mesh-gpu-arena.md): bounded shared geometry, immutable constant pages, permanent guest c1, lazy DKSH code blocks, actual encoder integration with a mock driver; 52 host tests. NVN service lifecycle, real shader pack and console execution remain pending.
