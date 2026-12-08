@@ -1,6 +1,6 @@
 """Finds every NVN2 shader in a Switch 2 dump: the first step of a shader pack.
 
-usage: o2n_shextract.py [-j N] [--nro <file>]... <exefs dir> <romfs dir> <out dir>
+usage: o2n_shextract.py [-j N] [--nro <file>]... [--expect-main <hex prefix>] <exefs dir> <romfs dir> <out dir>
 
 Every <build ID>.nro in the modules folder next to <exefs dir> (where
 scripts/sdftp.py pull-modules puts the modules the runtime saved on the
@@ -16,6 +16,7 @@ Writes into <out dir>:
                  the keys of their vertex, hull, domain, geometry and pixel
                  shaders, '-' for a stage they do not have; one line per
                  program of two or more stages, each once
+  census.tsv     all discovered stages, runtime keys, control variants and counts
   summary.txt    shaders per stage and per source, and what was skipped
 
 The key is the runtime's (src/runtime/nvn.c shader_key): the first 16 hex
@@ -64,6 +65,7 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import o2n_cra  # noqa: E402
+import o2n_agl  # noqa: E402
 
 CTL_MAGIC = bytes.fromhex("34127698")
 GLSLC_MAGIC = b"\x91\x68\x86\x19"
@@ -188,6 +190,7 @@ class Found:
         self.index = {}  # key -> (stage, offset, control length, code length, source)
         self.programs = set()  # (vs, hs, ds, gs, ps) keys, "-" for none
         self.skipped = collections.Counter()
+        self.census = {}  # (stage, runtime key, normalized full control hash) -> (count, source)
 
     def close(self):
         if self.part:
@@ -202,10 +205,14 @@ class Found:
             self.skipped["NVN2 control section and code area disagree"] += 1
             return None
         st = nvn2_stage(ctl, code)
+        k = shader_key(ctl, code)
+        variant = hashlib.sha256(bytes(ctl[:0x30]) + bytes(4) + bytes(ctl[0x34:])).hexdigest()
+        ident = (st or "unknown", k, variant)
+        count, source = self.census.get(ident, (0, where))
+        self.census[ident] = (count + 1, source)
         if st not in TAKEN:
             self.skipped["stage %s (no translation)" % (st or "unknown")] += 1
             return None
-        k = shader_key(ctl, code)
         if k in self.index:
             return st, k
         if self.part is None:
@@ -303,10 +310,61 @@ def bnsh_shaders(d, base, label, found):
             taken.append(found.add("%s#BNSH@%#x#var%d" % (label, base, v), d[a:a + nctl],
                                    d[b:b + ncode]))
         found.program(taken)
+        # Optional NVN2 slots: old program layouts end before them. Only
+        # a matching stage byte and bounded descriptor establish a record.
+        for offset, stage in ((0x38, 8), (0x40, 6), (0x48, 7)):
+            sc = q(base + prog + offset)
+            if not sc or base + sc + 0x20 > len(d):
+                continue
+            pc, pk, nk, nc = struct.unpack_from("<QQII", d, base + sc + 8)
+            a, b = base + pc, base + pk
+            if not 0x57 <= nc < 0x10000 or a + nc > len(d) or b + nk > len(d):
+                continue
+            ctl = d[a:a+nc]
+            if nvn2_ctl(ctl) and ctl[0x56] == stage:
+                found.add("%s#BNSH@%#x#var%d" % (label, base, v), ctl, d[b:b+nk])
 
 
-def scan_blob(d, label, found):
-    """GLSLC outputs and BNSH files anywhere in d."""
+def scan_blob(d, label, found, depth=0):
+    """Structured agl/SARC containers, then embedded GLSLC and BNSH."""
+    if depth > 8:
+        found.skipped["nested archive depth limit"] += 1
+        return
+    if d[:4] == b"BAHS":
+        try:
+            entries, pairs, note = o2n_agl.bahs(d, label, nvn2_ctl, nvn2_stage)
+        except ValueError:
+            found.skipped["malformed BAHS"] += 1
+            return
+        if note:
+            found.skipped[note] += 1
+        taken = {a: found.add("%s#BAHS@%#x" % (label, a), ctl, code) for a, ctl, code in entries}
+        for v, p in pairs:
+            vs, ps = taken.get(v), taken.get(p)
+            if vs and ps and vs[0] == "vs" and ps[0] == "ps":
+                found.program([vs, ps])
+        return
+    if d[:4] == b"SARC":
+        members = iter(o2n_agl.sarc_members(d))
+        while True:
+            try:
+                name, member = next(members)
+            except StopIteration:
+                break
+            except ValueError:
+                found.skipped["malformed SARC"] += 1
+                break
+            scan_blob(member, label + "#" + name, found, depth + 1)
+        return
+    if d[:4] == ZSTD_MAGIC:
+        z = zstd_decompress(d)
+        if z is None:
+            found.skipped["nested zstd (no zstd module)"] += 1
+        else:
+            scan_blob(z, label, found, depth + 1)
+        return
+    if d[:4] == b"NDSR":
+        found.skipped["NDSR container (reader not implemented)"] += 1
     if GLSLC_MAGIC in d:
         glslc_shaders(d, label, found)
     at = d.find(BNSH_MAGIC)
@@ -492,7 +550,7 @@ def scan_file(job):
         raise RuntimeError("%s: %s" % (label, e)) from None
     finally:
         found.close()
-    return label, part, found.index, found.skipped, found.programs
+    return label, part, found.index, found.skipped, found.programs, found.census
 
 
 # --- Shin'en's SHN! shader files ---------------------------------------------------
@@ -667,11 +725,16 @@ def main():
     args = sys.argv[1:]
     jobs_n = os.cpu_count() or 4
     nros = []
-    while len(args) >= 2 and args[0] in ("-j", "--nro"):
+    expected_main = None
+    while len(args) >= 2 and args[0] in ("-j", "--nro", "--expect-main"):
         if args[0] == "-j":
             jobs_n = int(args[1])
-        else:
+        elif args[0] == "--nro":
             nros.append(args[1])
+        else:
+            expected_main = args[1].lower()
+            if not re.fullmatch(r"(?:[0-9a-f]{2}){8,32}", expected_main):
+                sys.exit("o2n_shextract: invalid expected main build ID prefix")
         args = args[2:]
     if len(args) != 3:
         sys.exit(__doc__)
@@ -679,6 +742,13 @@ def main():
     main_nso = os.path.join(exefs, "main")
     if not os.path.isfile(main_nso):
         sys.exit("o2n_shextract: no main in %s" % exefs)
+    if not os.path.isdir(romfs):
+        sys.exit("o2n_shextract: missing RomFS directory")
+    if expected_main is not None:
+        with open(main_nso, "rb") as f:
+            header = f.read(0x60)
+        if len(header) != 0x60 or header[:4] != b"NSO0" or not header[0x40:0x60].hex().startswith(expected_main):
+            sys.exit("o2n_shextract: main build ID mismatch")
     nros += saved_modules(exefs, nros)
     files = sorted((os.path.join(dp, f), "/" + os.path.relpath(os.path.join(dp, f), romfs))
                    for dp, _, fs in os.walk(romfs) for f in fs)
@@ -714,18 +784,22 @@ def main():
     conflicts = []
     results = {}
     programs = set()
+    census = {}
     with cf.ProcessPoolExecutor(jobs_n) as ex:
         futures = [ex.submit(scan_file, (n, p, label, cra, out))
                    for n, (p, label, cra, _size) in enumerate(jobs)]
         for done, fu in enumerate(cf.as_completed(futures), 1):
             try:
-                label, part, index, sk, progs = fu.result()
+                label, part, index, sk, progs, seen = fu.result()
             except RuntimeError as e:
                 ex.shutdown(wait=False, cancel_futures=True)
                 sys.exit("o2n_shextract: %s" % e)
             results[label] = (part, index)
             skipped.update(sk)
             programs |= progs
+            for ident, (count, source) in seen.items():
+                old, first = census.get(ident, (0, source))
+                census[ident] = (old + count, min(first, source))
             print("o2n_shextract: %d/%d files, %s: %d shader(s)" % (done, len(jobs), label,
                                                                    len(index)), flush=True)
     # Keys in job order (main, then the RomFS by size), the first copy kept.
@@ -747,9 +821,20 @@ def main():
         f.write("\t".join(STAGES[:5]) + "\n")
         for prog in sorted(programs):
             f.write("\t".join(prog) + "\n")
+    with open(os.path.join(out, "census.tsv"), "w", encoding="utf-8") as f:
+        f.write("stage\tkey\tcontrol_sha256\trecords\ttranslation_supported\tsource\n")
+        for (stage, key, variant), (count, source) in sorted(census.items()):
+            f.write("%s\t%s\t%s\t%d\t%s\t%s\n" % (stage, key, variant, count,
+                    "yes" if stage in TAKEN else "no", source.replace("\t", " ").replace("\n", " ")))
     by_stage = collections.Counter(v[1] for v in keys.values())
     lines = ["shaders: %d (%s)" % (len(keys), ", ".join("%s %d" % (s, by_stage[s])
                                                          for s in STAGES if by_stage[s]))]
+    lines.append("census: %d records, %d stage/key/control variants (all discovered stages)" %
+                 (sum(n for n, _ in census.values()), len(census)))
+    census_stages = collections.Counter()
+    for (stage, _, _), (count, _) in census.items():
+        census_stages[stage] += count
+    lines.append("discovered records by stage: " + ", ".join("%s %d" % item for item in sorted(census_stages.items())))
     lines.append("graphics programs of two or more stages in the containers: %d" % len(programs))
     lines.append("by source (where each key was first found):")
     for label, n in per_src.most_common():
