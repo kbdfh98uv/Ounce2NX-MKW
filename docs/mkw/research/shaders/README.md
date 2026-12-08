@@ -21,3 +21,7 @@ Verified archive blobs match fork HEAD d0ad3ed exactly: extractor 5ea571e, build
 Key confirmed result: BAHS reader absent; two synthetic BAHS containers yield 2 records each in nxnative and 0 in Ounce2NX with no skip report. nxnative's 8 BAHS tests pass. Its shared-memory rewrite Python suite: 6 cases, 4 pass, 2 skip (Metal environment unavailable). These are host tests, not GPU execution. No .NET, uam or devkitPro in this local environment, no local game dump. No MKW shader has been compiled to Maxwell here.
 
 Decision proposed: preserve offline Ryujinx/nxnative -> GLSL -> patched uam -> DKSH -> deko3d. Port missing container extraction first. Then actual 1.8.0 census, classify failures and fix only what evidence requires. Mesh/task need a separate fallback; don't claim they're implemented. 48 KiB shared memory is NOT automatically unsupported on Maxwell; test native dispatch first.
+
+## Implemented
+
+[BAHS and census implementation](BAHS-implementation.md) — adapted reader, stage census, Build ID guard, nine passing host tests. Real MKW extraction/compilation pending.
