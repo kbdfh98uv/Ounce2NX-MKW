@@ -1,0 +1,128 @@
+"""Offline reflection -> C stage binding resolution, with independent checks."""
+import ctypes as C
+import copy
+import hashlib
+import json
+import pathlib
+import random
+import struct
+import subprocess
+import tempfile
+import unittest
+from test_mesh_wrap import body,refl,fixture,isbe,w
+import o2n_mesh_binding as m
+
+ROOT=pathlib.Path(__file__).resolve().parents[2]
+U=C.c_uint32
+class Ext(C.Structure):
+    _fields_=[('addr',C.c_uint64),('size',U),('reserved',U)]
+class State(C.Structure):
+    _fields_=[('ubo',Ext*16),('ssbo',Ext*16),('tex',U*32),('img',U*8),('septex',U*128),('sepsamp',U*128)]
+class Private(C.Structure):
+    _fields_=[(n,Ext) for n in ('support','c0','c1','c2','push')]+[('aux',Ext*9)]
+class Binds(C.Structure):
+    _fields_=[('ubo',Ext*16),('ssbo',Ext*16),('tex',U*32),('img',U*8),('mask',U*4)]
+
+def fixture_plan(st):
+    i=isbe.layout(*fixture(kind=6 if st=='ts' else 7));r=refl(i)
+    r.update(key='test-'+st,original_key='0'*16,textures=[],images=[])
+    r['cbufs']=[dict(binding=j+1,slot=b) for j,b in enumerate((0,3,24))]
+    r['sbufs']=[dict(binding=0,slot=99,cb_slot=0,cb_offset=m.BASE[st][1]//4+4)]
+    r['textures']=[dict(binding=0,handle=8,cbuf_slot=-1,array=2),dict(binding=2,handle=(0x168//4)|((0x568//4)<<14)|(1<<28),cbuf_slot=-1,array=1)]
+    r['images']=[dict(binding=0,handle=0x120//4,cbuf_slot=-1)]
+    decl='layout(binding=0,std140) uniform _support_buffer { uint s; };\n'
+    decl+=''.join(f'layout(binding={j},std140) uniform Bank{j} {{ uint data{j}; }};\n' for j in (1,2,3))
+    decl+='layout(binding=0,std430) buffer Guest { uint d[]; } guest;\nlayout(binding=0) uniform sampler2D tx[2];\nlayout(binding=2) uniform sampler2D sep;\nlayout(binding=0,r32ui) uniform uimage2D im;\n'
+    s=body(i,'').replace('void main()',decl+'void main()');s,c=w.wrap(s,i,r);c.update(key=r['key'],original_key=r['original_key'])
+    return r,c,s
+
+def state(seed):
+    s=State();p=Private()
+    for j in range(16):s.ubo[j]=Ext(seed+0x100*j,256,0);s.ssbo[j]=Ext(seed+0x10000+0x100*j,256+j,0)
+    for name,n in [('tex',32),('img',8),('septex',128),('sepsamp',128)]:
+        for j in range(n):getattr(s,name)[j]=(j+1)<<20 if name=='sepsamp' else seed+j
+    for j,n in enumerate(('support','c0','c1','c2','push')):setattr(p,n,Ext(seed+0x20000+j*0x1000,4096,0))
+    for j in range(9):p.aux[j]=Ext(seed+0x30000+j*0x1000,4096,0)
+    return s,p
+
+class Binding(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp=tempfile.TemporaryDirectory();lib=pathlib.Path(cls.tmp.name)/'mb.so'
+        subprocess.run(['cc','-std=c99','-Wall','-Wextra','-Werror','-O2','-shared','-fPIC','-Iinclude','src/common/mesh_binding.c','-o',str(lib)],cwd=ROOT,check=True)
+        cls.lib=C.CDLL(str(lib));cls.lib.o2n_mb_resolve.argtypes=[C.c_char_p,C.c_size_t,U,C.POINTER(State),C.POINTER(Private),C.POINTER(Binds)];cls.lib.o2n_mb_resolve.restype=C.c_bool
+        cls.lib.o2n_mb_c0.argtypes=[U,C.POINTER(State),U,C.POINTER(U)];cls.lib.o2n_mb_c0.restype=C.c_bool
+        cls.lib.o2n_mb_c2.argtypes=[C.POINTER(State),C.POINTER(U)]
+        cls.lib.o2n_mb_diff.argtypes=[C.POINTER(Binds),C.POINTER(Binds),C.POINTER(U)]
+    @classmethod
+    def tearDownClass(cls):cls.tmp.cleanup()
+    def resolve(self,b,stage,s,p,o):return self.lib.o2n_mb_resolve(b,len(b),stage,C.byref(s),C.byref(p),C.byref(o))
+    def test_stage_and_handles(self):
+        a=[]
+        for st,seed in [('ts',0x1000),('ms',0x2000)]:
+            r,c,src=fixture_plan(st);b=m.compile_bindings(r,c,src);s,p=state(seed);o=Binds();stage=m.BASE[st][0]
+            self.assertTrue(self.resolve(b,stage,s,p,o));self.assertEqual(o.ssbo[0].addr,s.ssbo[1].addr)
+            self.assertEqual([o.ubo[j].addr for j in range(4)],[p.support.addr,p.c0.addr,s.ubo[0].addr,p.push.addr])
+            self.assertEqual(list(o.tex)[:3],[s.tex[0],s.tex[1],s.septex[0]|s.sepsamp[0]])
+            self.assertEqual(o.img[0],s.img[0]);self.assertEqual(o.ubo[c['bindings']['params']].addr,p.aux[0].addr)
+            for n,j in c['bindings'].items():
+                if n!='params':self.assertEqual(o.ssbo[j].addr,p.aux[m.AUX.index(n)].addr)
+            self.assertFalse(self.resolve(b,13-stage,s,p,o));a.append(o)
+        dirty=(U*4)();self.lib.o2n_mb_diff(C.byref(a[0]),C.byref(a[1]),dirty);self.assertTrue(all(dirty))
+        self.lib.o2n_mb_diff(C.byref(a[0]),C.byref(a[0]),dirty);self.assertEqual(list(dirty),[0]*4)
+    def test_banks(self):
+        s,p=state(0x1000);s.ssbo[0]=Ext(0x123456789,1024,0)
+        for st,base,slots in m.BASE.values():
+            out=(U*512)();self.assertTrue(self.lib.o2n_mb_c0(st,C.byref(s),99,out))
+            self.assertEqual(list(out)[base//4:base//4+4],[0x23456789,1,1024,0]);self.assertEqual(out[0x310//4],0)
+            self.assertEqual(out[0x644//4],99);self.assertEqual(out[(base+16*slots)//4],0)
+        out=(U*640)();self.lib.o2n_mb_c2(C.byref(s),out)
+        for o,n,count in [(0x20,'tex',32),(0x120,'img',8),(0x168,'septex',128),(0x568,'sepsamp',128)]:
+            self.assertEqual([out[o//4+2*j] for j in range(count)],list(getattr(s,n)))
+            self.assertEqual([out[o//4+2*j+1] for j in range(count)],[0]*count)
+        self.assertEqual(out[0x160//4],0)
+    def test_rejections(self):
+        r,c,src=fixture_plan('ms');b=m.compile_bindings(r,c,src);s,p=state(0x1000);o=Binds();C.memset(C.byref(o),0xa5,C.sizeof(o));before=bytes(o)
+        for data in (b[:-1],b+b'0',b[:12]+bytes((0,6,0,0,0,0,0,0))+b[20:],b[:12]+b[20:28]+b[20:],b[:8]+bytes((6,))+b[9:]):
+            self.assertFalse(self.resolve(data,7,s,p,o));self.assertEqual(bytes(o),before)
+        for field,extent in [('c0',Ext(0x1000,16,0)),('push',Ext(0x1000,0,0)),('support',Ext(0x1001,4096,0))]:
+            q=Private.from_buffer_copy(bytes(p));setattr(q,field,extent);self.assertFalse(self.resolve(b,7,s,q,o));self.assertEqual(bytes(o),before)
+        for change in (dict(cb_slot=24),dict(cb_offset=0x310//4),dict(cb_offset=0x770//4+32),dict(binding=16)):
+            q=copy.deepcopy(r);q['sbufs'][0].update(change)
+            with self.assertRaises(ValueError):m.compile_bindings(q,c,src)
+        q=copy.deepcopy(r);q['textures'][0]['array']=4096
+        with self.assertRaises(ValueError):m.compile_bindings(q,c,src)
+        with self.assertRaises(ValueError):m.compile_bindings(r,c,src.replace('binding=2) uniform sampler2D sep','binding=3) uniform sampler2D sep'))
+    def test_prepare_integration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=pathlib.Path(tmp);src=root/'body';gl=root/'gl';dst=root/'wrap';src.mkdir();gl.mkdir()
+            i=isbe.layout(*fixture(kind=6));key='0'*16;raw='1'*64;stem='ts-'+key+'-'+raw
+            r=refl(i);r.update(key=stem,original_key=key,textures=[],images=[])
+            (src/'jobs.json').write_text(json.dumps([dict(key=stem)]))
+            (src/'body_report.json').write_text(json.dumps([dict(stage='ts',key=key,raw_sha256=raw,layout=i)]))
+            (gl/(stem+'.glsl')).write_text(body(i,''));(gl/(stem+'.json')).write_text(json.dumps(r))
+            report=w.prepare(src,gl,dst);self.assertEqual(report[0]['resource_binding'],'planned')
+            plan=(dst/(stem+'.bind')).read_bytes();meta=json.loads((dst/(stem+'.json')).read_text())
+            self.assertEqual(meta['resource_binding_sha256'],hashlib.sha256(plan).hexdigest())
+            self.assertFalse(meta['runtime_ready'])
+            with self.assertRaisesRegex(ValueError,'hash mismatch'):
+                m.compile_bindings(r,meta,(dst/(stem+'.comp')).read_text()+' ')
+            r['sbufs']=[dict(binding=0,slot=0,cb_slot=0,cb_offset=0x310//4)]
+            (gl/(stem+'.json')).write_text(json.dumps(r));dst=root/'blocked'
+            report=w.prepare(src,gl,dst);self.assertEqual(report[0]['resource_binding'],'blocked');self.assertFalse((dst/(stem+'.bind')).exists())
+
+    def test_random_dirty(self):
+        rng=random.Random(123)
+        for _ in range(10000):
+            a,b=Binds(),Binds();want=[]
+            for k,n in enumerate((6,16,32,8)):
+                name=('ubo','ssbo','tex','img')[k];mask=0
+                for j in range(n):
+                    x,y=rng.randrange(4),rng.randrange(4)
+                    for o,z in [(a,x),(b,y)]:
+                        if z:o.mask[k]|=1<<j;getattr(o,name)[j]=Ext(z*256,256,0) if k<2 else z
+                    if x!=y:mask|=1<<j
+                want.append(mask)
+            d=(U*4)();self.lib.o2n_mb_diff(C.byref(a),C.byref(b),d);self.assertEqual(list(d),want)
+
+if __name__=='__main__':unittest.main(verbosity=2)

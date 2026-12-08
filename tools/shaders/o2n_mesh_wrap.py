@@ -176,6 +176,8 @@ def pair_limits(task, mesh, child_limit):
 
 
 def prepare(body_dir, glsl_dir, dst):
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import o2n_mesh_binding as resource_binding
     body_dir, glsl_dir, dst = map(pathlib.Path,(body_dir,glsl_dir,dst))
     jobs = json.loads((body_dir/'jobs.json').read_text(encoding='utf-8'))
     layouts = {(x['stage'],x['key'],x['raw_sha256']):x['layout'] for x in json.loads((body_dir/'body_report.json').read_text(encoding='utf-8')) if 'layout' in x}
@@ -195,7 +197,15 @@ def prepare(body_dir, glsl_dir, dst):
             src=(glsl_dir/(stem+'.glsl')).read_text(encoding='utf-8')
             text,contract=wrap(src,info,refl)
             contract.update(key=stem,original_key=key,source_sha256=hashlib.sha256(src.encode()).hexdigest())
+            contract['wrapper_sha256']=hashlib.sha256(text.encode()).hexdigest()
             (dst/(stem+'.comp')).write_text(text,encoding='utf-8')
+            try:
+                plan=resource_binding.compile_bindings(refl,contract,text)
+                (dst/(stem+'.bind')).write_bytes(plan)
+                contract['resource_binding_sha256']=hashlib.sha256(plan).hexdigest()
+                entry['resource_binding']='planned'
+            except (ValueError,KeyError,TypeError) as e:
+                entry.update(resource_binding='blocked',binding_reason=str(e))
             (dst/(stem+'.json')).write_text(json.dumps(contract,indent=2)+'\n',encoding='utf-8')
             entry['status']='wrapped'
         except (ValueError,KeyError,OSError) as e:
