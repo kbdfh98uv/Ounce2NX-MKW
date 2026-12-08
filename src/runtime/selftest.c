@@ -42,6 +42,7 @@
  *     mov   x3, #0
  *     svc   #0x29
  *     stp   x0, x1, [x9, #56]
+ *     [CASP tests below: all eight size/order forms, scratch pair at mem+80]
  *     ldp   x29, x30, [sp], #16
  *     retab
  */
@@ -49,7 +50,16 @@ static const uint32_t k_blob[] = {
     0xd503237f, 0xa9bf7bfd, 0xd28000a2, 0xf8e20003, 0xf9000403, 0xd28001e4, 0xd2800545,
     0xc8e4fc05, 0xf9000804, 0xf8bfc006, 0xf9000c06, 0xd53be027, 0xf9001007, 0xaa0003e9,
     0x52800421, 0x52800002, 0xd2800003, 0xd4000521, 0xa9028520, 0x52800001, 0x52900022,
-    0x72bfffe2, 0xd2800003, 0xd4000521, 0xa9038520, 0xa8c17bfd, 0xd65f0fff,
+    0x72bfffe2, 0xd2800003, 0xd4000521, 0xa9038520,
+    /* CASP X/W: match, high mismatch, low mismatch, and same-pair or match. */
+    0x9101412a, 0xd2800142, 0xd2800283, 0xa9000d42, 0xd28003c4, 0xd2800505,
+    0x48227d44, 0xa9060d22, 0xd28003c2, 0xd2800523, 0x48627d44, 0xa9070d22,
+    0xd28003e2, 0xd2800503, 0x4822fd44, 0xa9080d22, 0x4862fd42, 0xa9090d22,
+    0xa9400d42, 0xa90a0d22, 0x52800162, 0x528002c3, 0x29000d42, 0xf2d579a2,
+    0xf2d579a3, 0x52800424, 0x52800585, 0x08227d44, 0xa90b0d22, 0x52800422,
+    0x528005a3, 0x08627d44, 0xa90c0d22, 0x52800442, 0x52800583, 0x0822fd44,
+    0xa90d0d22, 0x528006e4, 0x52800845, 0x0862fd44, 0xa90e0d22,
+    0xa8c17bfd, 0xd65f0fff,
 };
 
 #define PAGE 0x1000
@@ -144,7 +154,7 @@ int o2n_selftest(char *err, size_t errsz)
     O2N_INFO("selftest: mapped at 0x%lx, running", (unsigned long)dst);
     o2n_logfile_pump();
 
-    uint64_t mem[12] = {10};
+    _Alignas(16) uint64_t mem[30] = {10};
     BlobRun run = {dst, mem};
     Thread th;
     rc = threadCreate(&th, blob_thread, &run, NULL, 0x4000, 0x2C, -2);
@@ -187,6 +197,16 @@ int o2n_selftest(char *err, size_t errsz)
         {"scaled counter", mem[4] >= lo && mem[4] <= hi},
         {"gate answer (GetInfo 33)", mem[5] == 0 && mem[6] == 0x1000},
         {"kernel call (GetInfo CoreMask)", mem[7] == 0 && mem[8] == cores},
+        {"CASP X match", mem[12] == 10 && mem[13] == 20},
+        {"CASPA X high mismatch", mem[14] == 30 && mem[15] == 40},
+        {"CASPL X low mismatch", mem[16] == 30 && mem[17] == 40},
+        {"CASPAL X same pair", mem[18] == 30 && mem[19] == 40},
+        {"CASP X final memory", mem[20] == 30 && mem[21] == 40},
+        {"CASP W match and zero extension", mem[22] == 11 && mem[23] == 22},
+        {"CASPA W high mismatch", mem[24] == 33 && mem[25] == 44},
+        {"CASPL W low mismatch", mem[26] == 33 && mem[27] == 44},
+        {"CASPAL W match", mem[28] == 33 && mem[29] == 44},
+        {"CASP W final memory", mem[10] == (55ull | (66ull << 32)) && mem[11] == 40},
     };
     int bad = 0;
     for (size_t k = 0; k < O2N_ARRAY_SIZE(checks); k++) {

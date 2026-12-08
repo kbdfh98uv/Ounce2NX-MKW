@@ -28,6 +28,19 @@ static uint32_t e_stxr(unsigned sz, bool rel, unsigned ws, unsigned rt, unsigned
     return 0x08007C00u | (sz << 30) | (rel ? 1u << 15 : 0) | (ws << 16) | (rn << 5) | rt;
 }
 
+/* Pair-exclusive forms: size is 2 (W pair) or 3 (X pair). */
+static uint32_t e_ldxp(bool sf, bool acq, unsigned rt, unsigned rt2, unsigned rn)
+{
+    return 0x887F0000u | (sf ? 1u << 30 : 0) | (acq ? 1u << 15 : 0) |
+           (rt2 << 10) | (rn << 5) | rt;
+}
+
+static uint32_t e_stxp(bool sf, bool rel, unsigned ws, unsigned rt, unsigned rt2, unsigned rn)
+{
+    return 0x88200000u | (sf ? 1u << 30 : 0) | (rel ? 1u << 15 : 0) |
+           (ws << 16) | (rt2 << 10) | (rn << 5) | rt;
+}
+
 static uint32_t e_alu(uint32_t op32, bool sf, unsigned rd, unsigned rn, unsigned rm)
 {
     return op32 | (sf ? 0x80000000u : 0) | (rm << 16) | (rn << 5) | rd;
@@ -199,7 +212,8 @@ int o2n_rewrite_classify(uint32_t i, const O2nRewriteOptions *opt)
         return O2N_SITE_LSE;
     }
     if (is_casp(i)) {
-        return O2N_SITE_UNSUPPORTED;
+        /* Pair starts must be even; odd encodings are architecturally undefined. */
+        return (i & ((1u << 16) | 1u)) ? O2N_SITE_UNSUPPORTED : O2N_SITE_LSE;
     }
     if ((i & 0x3F200C00u) == 0x19000000u) { /* LDAPUR*, STLUR* */
         return O2N_SITE_UNSUPPORTED;
@@ -273,10 +287,15 @@ static bool put_b(Asm *a, uint64_t target)
     return true;
 }
 
+static uint32_t e_cbnz(bool sf, unsigned rt, int64_t d)
+{
+    return (sf ? 0xB5000000u : 0x35000000u) |
+           (((uint32_t)(d >> 2) & 0x7FFFFu) << 5) | rt;
+}
+
 static void put_cbnz_w(Asm *a, unsigned rt, uint64_t target)
 {
-    int64_t d = (int64_t)(target - pc(a));
-    put(a, 0x35000000u | (((uint32_t)(d >> 2) & 0x7FFFFu) << 5) | rt);
+    put(a, e_cbnz(false, rt, (int64_t)(target - pc(a))));
 }
 
 static void put_bcond(Asm *a, unsigned cond, uint64_t target)
@@ -469,6 +488,74 @@ static bool emit_cas(Asm *a, uint32_t i, uint64_t ret)
     return ok;
 }
 
+/* CASP is an atomic operation on the whole pair. In particular, on A57
+ * a 128-bit LDXP may tear: even a comparison mismatch must complete an
+ * exclusive store of the OLD pair and retry if that store fails. Merely
+ * CLREX on mismatch is not sufficient (LLVM D106039, GCC PR111404).
+ * EOR/CBNZ comparisons preserve NZCV. Never change guest outputs or read
+ * memory between the load and store except for the exclusive accesses. */
+static bool emit_casp(Asm *a, uint32_t i, uint64_t ret)
+{
+    bool sf = (i >> 30) & 1, acq = (i >> 22) & 1, rel = (i >> 15) & 1;
+    unsigned rs = (i >> 16) & 31, rn = (i >> 5) & 31, rt = i & 31;
+    if ((rs | rt) & 1) {
+        return false;
+    }
+    unsigned r[4];
+    int count = 3 + (rn == REG_SP), n = 0;
+    for (unsigned k = 9; k <= 17 && n < count; k++) {
+        if (k != rn && k != rs && k != rs + 1 && k != rt && k != rt + 1) {
+            r[n++] = k;
+        }
+    }
+    if (n != count) {
+        return false;
+    }
+    unsigned lo = r[0], hi = r[1], status = r[2];
+    unsigned addr = rn == REG_SP ? r[3] : rn;
+    int frame = save_scratch(a, r, count);
+    if (rn == REG_SP) {
+        put(a, e_add_imm(addr, REG_SP, (unsigned)frame));
+    }
+    uint64_t loop = pc(a);
+    put(a, e_ldxp(sf, acq, lo, hi, addr));
+    if (rs == rt) {
+        /* Equal compare/desired operands: a validated atomic snapshot. */
+        put(a, e_stxp(sf, rel, status, lo, hi, addr));
+        put_cbnz_w(a, status, loop);
+    } else {
+        put(a, e_alu(OP_EOR, sf, status, lo, rs));
+        size_t b0 = a->n;
+        put(a, 0);
+        put(a, e_alu(OP_EOR, sf, status, hi, rs + 1));
+        size_t b1 = a->n;
+        put(a, 0);
+        put(a, e_stxp(sf, rel, status, rt, rt + 1, addr));
+        put_cbnz_w(a, status, loop);
+        size_t bd = a->n;
+        put(a, 0);
+        size_t fail = a->n;
+        put(a, e_stxp(sf, rel, status, lo, hi, addr));
+        put_cbnz_w(a, status, loop);
+        size_t done = a->n;
+        if (b0 < a->cap) {
+            a->out[b0] = e_cbnz(sf, status, (int64_t)(fail - b0) * 4);
+        }
+        if (b1 < a->cap) {
+            a->out[b1] = e_cbnz(sf, status, (int64_t)(fail - b1) * 4);
+        }
+        if (bd < a->cap) {
+            a->out[bd] = 0x14000000u | (uint32_t)(done - bd);
+        }
+    }
+    put(a, e_mov(sf, rs, lo));
+    if (rs + 1 != REG_ZR) {
+        put(a, e_mov(sf, rs + 1, hi));
+    }
+    restore_scratch(a, r, count, frame);
+    return put_b(a, ret);
+}
+
 static bool emit_tick(Asm *a, uint32_t i, uint64_t ret)
 {
     unsigned rd = i & 31;
@@ -523,7 +610,11 @@ long o2n_rewrite_emit(uint32_t insn, uint64_t site_addr, uint64_t stub_addr,
     bool ok;
     switch (o2n_rewrite_classify(insn, opt)) {
     case O2N_SITE_LSE:
-        ok = is_cas(insn) ? emit_cas(&a, insn, ret) : emit_lse_amo(&a, insn, ret);
+        if (is_casp(insn)) {
+            ok = emit_casp(&a, insn, ret);
+        } else {
+            ok = is_cas(insn) ? emit_cas(&a, insn, ret) : emit_lse_amo(&a, insn, ret);
+        }
         break;
     case O2N_SITE_TICK:
         ok = emit_tick(&a, insn, ret);

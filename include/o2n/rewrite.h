@@ -10,6 +10,7 @@
  *   nop      register forms of PAC, AUT and XPAC; STG (no writeback); SB -> NOP
  *   rcpc     LDAPR/LDAPRB/LDAPRH -> LDAR/LDARB/LDARH              in place
  *   lse      LD<op>/SWP/CAS (all sizes and orderings) -> LDXR/STXR stub
+ *            CASP (both pair sizes, all orderings) -> LDXP/STXP retry stub
  *   svc      SVC #imm -> stub that calls the runtime's SVC gate
  *   tick     MRS CNTPCT_EL0/CNTVCT_EL0 -> stub that rescales the counter
  *            (Switch 2 SDKs convert ticks at 31.25 MHz; the Switch 1
