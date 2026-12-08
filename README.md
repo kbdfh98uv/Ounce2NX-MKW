@@ -32,13 +32,13 @@ No game data is distributed. The project requires a user's own legally obtained 
 | ARM64 PACGA | Native compatibility mix implemented | [Actual NSO scan](docs/mkw/research/pacga.md): 58 SDK sites, zero recognized unsupported words across five modules; hardware pending |
 | Large RomFS | Optional packed image backend | [Portable tests](docs/mkw/research/ounce2nx/romfs-implementation.md); console pending |
 | Memory management | Lazy heap guard and physical telemetry added | [Partial integration](docs/mkw/research/ounce2nx/memory-implementation.md); terrain residency unresolved |
-| Shader extraction | BAHS reader, SARC traversal, stage census | [Synthetic host tests](docs/mkw/research/shaders/BAHS-implementation.md); [Local census](docs/mkw/research/local-inventory-180.md): 11,565 all-stage unique keys; NDSR gap |
+| Shader extraction | BAHS reader, SARC traversal, stage census | [Synthetic host tests](docs/mkw/research/shaders/BAHS-implementation.md); [Local census](docs/mkw/research/local-inventory-180.md): 11,565 all-stage unique keys; [NDSR reader integrated](docs/mkw/research/shaders/NDSR-implementation.md), real pack pending |
 | Ampere → Maxwell | Existing offline translator retained | [Research](docs/mkw/research/shaders/README.md); MKW compilation pending |
 | Mesh / task shaders | Not implemented | [Fallback research](docs/mkw/research/shaders/compute-mesh.md) |
 | MKW 1.8.0 profile | Not active | [Local identity matches reference](docs/mkw/research/local-inventory-180.md); profile pending |
 | Boot, gameplay and performance | Not verified | No Switch 1 measurement |
 
-**Current focus:** implement the missing NDSR reader and prepare the verified 1.8.0 profile. All five local NSOs now pass the recognized-instruction rewrite scan and host apply; console execution remains untested. The [local inventory report](docs/mkw/research/local-inventory-180.md) records the evidence. Full Switch runtime cross-build and physical console tests are still required.
+**Current focus:** validate the integrated NDSR reader on the actual package and prepare the verified 1.8.0 profile. All five local NSOs now pass the recognized-instruction rewrite scan and host apply; console execution remains untested. The [local inventory report](docs/mkw/research/local-inventory-180.md) records the evidence. Full Switch runtime cross-build and physical console tests are still required.
 
 See the [development guide](docs/mkw/README.md) and [fork change history](docs/mkw/changelog.md) for the evidence behind these entries.
 
@@ -81,6 +81,7 @@ Portable checks, with the documented Python dependencies and a host C compiler:
 python3 tests/cpu/test_casp.py
 python3 tests/cpu/test_pacga.py
 python3 tests/shaders/test_agl.py
+python3 tests/shaders/test_ndsr.py
 python3 tests/romfs/test_packed.py
 python3 tests/romfs/test_transfer.py
 bash tests/memory/run.sh

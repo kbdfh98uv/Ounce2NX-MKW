@@ -25,3 +25,7 @@ Decision proposed: preserve offline Ryujinx/nxnative -> GLSL -> patched uam -> D
 ## Implemented
 
 [BAHS and census implementation](BAHS-implementation.md) — adapted reader, stage census, Build ID guard, nine passing host tests. Real MKW extraction/compilation pending.
+
+## NDSR follow-up
+
+[NDSR Native Integration](NDSR-implementation.md): bounded reader, reference comparisons, host tests and targeted validation plan. Real NDSR package extraction and DKSH compilation pending.

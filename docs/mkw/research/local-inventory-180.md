@@ -71,3 +71,7 @@ The final report does not add a current C classifier run, all PACGA offsets, ins
 ## Follow-up: actual C scan after PACGA implementation
 
 The five supplied NSOs have now been directly inspected, their text hashes verified, and every aligned text word scanned with the current C rewriter. The former Python prefilter is no longer needed for these results. Baseline after CASP rejected 58 PACGA in sdk only; updated host scan/apply passed 5/5 modules, zero recognized unsupported words. See [PACGA evidence](pacga.md) for exact scope and limitations. The older CPU table above is historical, not the current rejection count.
+
+## Follow-up: NDSR reader
+
+The [NDSR integration](shaders/NDSR-implementation.md) is implemented and tested with synthetic data and reference parser comparisons. The preceding inventory totals remain the last measured full-dump counts. Actual NDSR extraction, unique key reconciliation and compilation pending; do not add the hypothesized 36 to measured totals yet.
