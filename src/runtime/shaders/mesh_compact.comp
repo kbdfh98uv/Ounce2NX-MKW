@@ -1,0 +1,26 @@
+#version 430
+// Experimental portable compact pass: fixed bounded batch, stable order.
+// Host must bind validated extents and order task writes -> compact -> mesh.
+// args: dispatch xyz, valid group count, error. Mesh consumer MUST guard by
+// valid count AND error, because a zero count uses a single dummy workgroup.
+// No draw arguments yet: mesh output finalization must generate those.
+layout(local_size_x = 1) in;
+layout(std430, binding = 0) readonly buffer Counts { uint counts[]; };
+layout(std430, binding = 1) writeonly buffer GroupMap { uvec2 groups[]; };
+layout(std430, binding = 2) buffer Args { uint args[]; };
+layout(std140, binding = 0) uniform Params { uint tasks, first_task, child_limit, capacity; };
+void main() {
+    args[0] = 1u; args[1] = 1u; args[2] = 1u; args[3] = 0u; args[4] = 1u;
+    if (tasks > 256u || child_limit == 0u || child_limit > 32u ||
+        (tasks != 0u && first_task > 0xffffffffu - (tasks - 1u))) return;
+    uint n = 0u;
+    for (uint t = 0u; t < tasks; ++t) {
+        uint c = counts[t];
+        if (c > child_limit || c > capacity - n) return;
+        n += c;
+    }
+    uint k = 0u;
+    for (uint t = 0u; t < tasks; ++t)
+        for (uint c = 0u; c < counts[t]; ++c) groups[k++] = uvec2(first_task + t, c);
+    args[0] = max(n, 1u); args[3] = n; args[4] = 0u;
+}
