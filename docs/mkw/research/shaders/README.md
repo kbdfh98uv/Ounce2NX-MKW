@@ -29,3 +29,7 @@ Decision proposed: preserve offline Ryujinx/nxnative -> GLSL -> patched uam -> D
 ## NDSR follow-up
 
 [NDSR Native Integration](NDSR-implementation.md): bounded reader, reference comparisons, host tests and targeted validation plan. Real NDSR package extraction and DKSH compilation pending.
+
+## Meshlet Native Compatibility
+
+[Implementation foundation](Meshlet-Native-Compatibility.md): bounded batching, stable compaction, targeted capture and remaining translation/runtime requirements.

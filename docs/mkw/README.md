@@ -75,3 +75,5 @@ Switch V1, 4 GB physical memory, stock clocks first; record actual available app
 | Memory and FPS | Not measured |
 
 See [fork change history](changelog.md), [research library](research/README.md) and the [public status table](../../README.md#project-status). Update evidence with actual results, not estimated completion percentages.
+
+Mesh/task follow-up: [Meshlet Native Compatibility](research/shaders/Meshlet-Native-Compatibility.md) has a tested host planner, compaction oracle, GLSL prototype and targeted capture. No mesh rendering or GPU compilation yet.
