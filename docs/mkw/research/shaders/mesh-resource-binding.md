@@ -29,3 +29,7 @@ Local isolated work tree used published wrapper, finalizer, adapter and upstream
 - Need final UAM reflection/physical binding verification, actual shader pack pairing and metadata, validated GPU backing for c0/c1/c2/push/aux, Deko3D binding emission/cache ownership, command barriers, and arena fences. The new stage state is captured but not yet consumed. All eight NVN mesh draw commands remain stubs. This is a validated host foundation plus source-level replay capture, not a runtime-complete renderer.
 
 Next use: real private Drive capture -> mesh-body -> wrapper + .bind report. Resolve remaining actual reflection blockers and wire the plan into the separate mesh pack and bounded Deko3D path before enabling draws. Preserve original optimized conventional paths.
+
+## Completion follow-up
+
+[Deferred snapshots, push capture and physical emission](mesh-binding-completion.md) adds raw push recording, bounded per-submit mesh deferred handle snapshots and a tested Deko3D API adapter. Real shader bank mapping, deferred buffer/push ABI and execution integration remain pending.

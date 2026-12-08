@@ -4,6 +4,7 @@ Unreleased development changes, relative to upstream Ounce2NX v0.1.3. This is no
 
 | Change | Source | Verification scope |
 | --- | --- | --- |
+| Mesh deferred handle snapshots, raw push capture, physical binding adapter | [d67985c](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/d67985cc46cd9bddfdd4998f2e77469f5b71ae6d) · [notes](research/shaders/mesh-binding-completion.md) | 42 host tests; Deko3D mock API, actual ABI and renderer integration pending |
 | Native Mesh Resource Binding and logical replay capture | [be9d157](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/be9d157466c8c5fb25afc3b7ada164d1e31656e8), [1d8d456](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/1d8d456e9a723ac7141dd30158d0daeda329a62b) · [notes](research/shaders/mesh-resource-binding.md) | 36 host tests passed; replay source uncompiled on Switch, actual reflection and physical binding pending |
 | Native Mesh Vertex Adapter and synthetic indirect rasterization | [37fcbe1](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/37fcbe16947459699e5b4337cb808c693bcfcb7a) · [notes](research/shaders/mesh-vertex-adapter.md) | 29/29 mesh host tests; real MKW linkage and Maxwell pending |
 | Geometry output finalizer, indirect draw argument and bounded scratch | [6566d2b](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/6566d2b342293fe50500a849e9613f218765d105) · [notes](research/shaders/mesh-finalizer.md) | 24 host tests passed; vertex adapter and Deko3D execution pending |
