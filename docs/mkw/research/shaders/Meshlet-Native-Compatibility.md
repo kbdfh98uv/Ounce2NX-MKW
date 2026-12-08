@@ -73,3 +73,7 @@ Use shader-venv Python for Zstandard when needed. Output must stay outside publi
 ## Native Mesh State Restoration
 
 [Queue-local physical clobbers and lazy restoration](mesh-state-restoration.md): 12 bytes per queue, selective shader/SSBO invalidation, restart suppression for consecutive mesh draws, no new barriers or CPU waits. Two targeted host executables passed, full integration and hardware not certified.
+
+## Native Mesh Synchronization Optimization
+
+[Maxwell dependency edges and retired arena acquisition](mesh-synchronization.md). Default barriers retained; experimental entry downgrade requires all earlier leases retired and independently ordered guest hazards. Same-queue fence queries stop at the first available page. Host policy/arena test passed; hardware not certified.

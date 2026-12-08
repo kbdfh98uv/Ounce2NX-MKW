@@ -34,7 +34,7 @@ No game data is distributed. The project requires a user's own legally obtained 
 | Memory management | Lazy heap guard and physical telemetry added | [Partial integration](docs/mkw/research/ounce2nx/memory-implementation.md); terrain residency unresolved |
 | Shader extraction | BAHS reader, SARC traversal, stage census | [Synthetic host tests](docs/mkw/research/shaders/BAHS-implementation.md); [Local census](docs/mkw/research/local-inventory-180.md): 11,565 all-stage unique keys; [NDSR reader integrated](docs/mkw/research/shaders/NDSR-implementation.md), real pack pending |
 | Ampere → Maxwell | Existing offline translator retained | [Research](docs/mkw/research/shaders/README.md); MKW compilation pending |
-| Mesh / task shaders | Synthetic task-to-pixel pipeline, bounded fenced arena, revisioned resource banks and lazy conventional state restoration; NVN2 replay/service integration at source level, actual mesh drawing disabled | [Meshlet Native Compatibility](docs/mkw/research/shaders/Meshlet-Native-Compatibility.md) |
+| Mesh / task shaders | Synthetic task-to-pixel pipeline, bounded fenced arena, revisioned resource banks, lazy conventional state restoration and Maxwell synchronization policy; NVN2 replay/service integration at source level, actual mesh drawing disabled | [Meshlet Native Compatibility](docs/mkw/research/shaders/Meshlet-Native-Compatibility.md) |
 | MKW 1.8.0 profile | Not active | [Local identity matches reference](docs/mkw/research/local-inventory-180.md); profile pending |
 | Boot, gameplay and performance | Not verified | No Switch 1 measurement |
 
