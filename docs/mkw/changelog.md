@@ -2,8 +2,9 @@
 
 Unreleased development changes, relative to upstream Ounce2NX v0.1.3. This is not a release announcement. The upstream [CHANGELOG](../../CHANGELOG.md) is retained unchanged for its release tooling.
 
-| Change | Source | Verification scope |\n| Consolidated remaining-work checklist | [remaining-work.md](remaining-work.md) | Documentation-only; records current CI evidence, subsystem gaps, and hardware/gameplay acceptance criteria. |
+| Change | Source | Verification scope |
 | --- | --- | --- |
+| Consolidated remaining-work checklist | [remaining-work.md](remaining-work.md) | Documentation-only; records current CI evidence, subsystem gaps, and hardware/gameplay acceptance criteria. |
 | Native Mesh Hardware Certification | [7a59fb5](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/7a59fb5a00a42cb592ddcec27ec64ba1850e6482) · [instructions](research/shaders/mesh-hardware-certification.md) | Standalone synthetic NRO source, host verifier and sanitizer checks passed; actual build/console execution pending. |
 | Native Mesh Indirect Execution | [c56e6de](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/c56e6def5296361f774b174b102c1d6add0cda61) · [notes](research/shaders/mesh-indirect-execution.md) | Reference-only v2 helper; C oracle and software GL sanitizer passed; full encoder and hardware pending. |
 | Native Mesh Synchronization Optimization | [e957955](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/e957955359a1ef9689e02497b4c4ea21fe668905) · [notes](research/shaders/mesh-synchronization.md) | Early-exit fence polling, opt-in qualified entry barrier, targeted host test and ASan/UBSan passed; full encoder/hardware pending. |
