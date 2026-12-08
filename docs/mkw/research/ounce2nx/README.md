@@ -22,3 +22,5 @@ The three upstream games are explicitly work in progress. Profile comments ident
 - [P01/P02: RomFS alternatives, host benchmark and preferred raw image design](romfs-alternatives.md)
 
 - [Packed RomFS implementation and host test evidence](romfs-implementation.md)
+
+- [MKW physical memory strategy, alternatives and accounting probe](memory-strategy.md)
