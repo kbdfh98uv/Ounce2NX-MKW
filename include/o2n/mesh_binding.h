@@ -21,6 +21,11 @@ typedef struct {
  * On failure output is untouched. stage argument must equal the manifest stage. */
 bool o2n_mb_resolve(const uint8_t *plan,size_t len,unsigned stage,const O2nMbStage *state,
                     const O2nMbPrivate *priv,O2nMbBinds *out);
+/* Replay capture. Invalid nonempty buffer spans poison the slot, not stale data.
+ * Handle kinds: combined texture, image, separate texture, separate sampler.
+ * Like existing NVN replay, handles retain their low 32 bits. */
+bool o2n_mb_record_buffer(O2nMbStage *s,bool storage,unsigned slot,uint64_t addr,uint64_t size);
+bool o2n_mb_record_handle(O2nMbStage *s,unsigned kind,unsigned slot,uint64_t handle);
 /* Driver constant banks: construct only when required; no allocation. */
 bool o2n_mb_c0(unsigned stage,const O2nMbStage *state,uint32_t base_instance,uint32_t out[O2N_MB_C0_BYTES/4]);
 void o2n_mb_c2(const O2nMbStage *state,uint32_t out[O2N_MB_C2_BYTES/4]);

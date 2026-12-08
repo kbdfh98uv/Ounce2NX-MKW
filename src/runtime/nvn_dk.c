@@ -11458,6 +11458,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             t[r->stage][r->slot][0] = r->addr;
             t[r->stage][r->slot][1] = r->size;
             rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
+        } else if (r->stage >= O2N_MB_TASK && r->stage <= O2N_MB_MESH) {
+            (void)o2n_mb_record_buffer(&rs->mesh_resources[r->stage - O2N_MB_TASK],
+                                       op == OP_SSBO, r->slot, r->addr, r->size);
         }
         break;
     }
@@ -11473,6 +11476,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
                 c2_touch(rs, r->stage, O2N_PACK_C2_IMG + 8 * r->slot);
             }
             rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
+        } else if (r->stage >= O2N_MB_TASK && r->stage <= O2N_MB_MESH) {
+            (void)o2n_mb_record_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
+                                       op == OP_IMAGE, r->slot, r->handle);
         }
         break;
     }
@@ -11488,6 +11494,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
                 c2_touch(rs, r->stage, O2N_PACK_C2_SEPSAMP + 8 * r->slot);
             }
             rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
+        } else if (r->stage >= O2N_MB_TASK && r->stage <= O2N_MB_MESH) {
+            (void)o2n_mb_record_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
+                                       op == OP_SEP_SAMPLER ? 3 : 2, r->slot, r->handle);
         }
         break;
     }

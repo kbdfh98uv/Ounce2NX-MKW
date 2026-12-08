@@ -52,6 +52,8 @@ class Binding(unittest.TestCase):
         subprocess.run(['cc','-std=c99','-Wall','-Wextra','-Werror','-O2','-shared','-fPIC','-Iinclude','src/common/mesh_binding.c','-o',str(lib)],cwd=ROOT,check=True)
         cls.lib=C.CDLL(str(lib));cls.lib.o2n_mb_resolve.argtypes=[C.c_char_p,C.c_size_t,U,C.POINTER(State),C.POINTER(Private),C.POINTER(Binds)];cls.lib.o2n_mb_resolve.restype=C.c_bool
         cls.lib.o2n_mb_c0.argtypes=[U,C.POINTER(State),U,C.POINTER(U)];cls.lib.o2n_mb_c0.restype=C.c_bool
+        cls.lib.o2n_mb_record_buffer.argtypes=[C.POINTER(State),C.c_bool,U,C.c_uint64,C.c_uint64];cls.lib.o2n_mb_record_buffer.restype=C.c_bool
+        cls.lib.o2n_mb_record_handle.argtypes=[C.POINTER(State),U,U,C.c_uint64];cls.lib.o2n_mb_record_handle.restype=C.c_bool
         cls.lib.o2n_mb_c2.argtypes=[C.POINTER(State),C.POINTER(U)]
         cls.lib.o2n_mb_diff.argtypes=[C.POINTER(Binds),C.POINTER(Binds),C.POINTER(U)]
     @classmethod
@@ -93,6 +95,18 @@ class Binding(unittest.TestCase):
         q=copy.deepcopy(r);q['textures'][0]['array']=4096
         with self.assertRaises(ValueError):m.compile_bindings(q,c,src)
         with self.assertRaises(ValueError):m.compile_bindings(r,c,src.replace('binding=2) uniform sampler2D sep','binding=3) uniform sampler2D sep'))
+    def test_replay_capture(self):
+        a,b=State(),State();rb=self.lib.o2n_mb_record_buffer;rh=self.lib.o2n_mb_record_handle
+        self.assertTrue(rb(C.byref(a),True,1,0x1000,123));self.assertTrue(rb(C.byref(b),True,1,0x2000,456))
+        self.assertEqual((a.ssbo[1].addr,b.ssbo[1].addr),(0x1000,0x2000))
+        self.assertFalse(rb(C.byref(a),True,1,0x1000,1<<32));self.assertEqual((a.ssbo[1].addr,a.ssbo[1].reserved),(0,1))
+        out=(U*512)();self.assertFalse(self.lib.o2n_mb_c0(6,C.byref(a),0,out))
+        self.assertTrue(rb(C.byref(a),True,1,0x1000,0));self.assertTrue(self.lib.o2n_mb_c0(6,C.byref(a),0,out))
+        for kind,n,name in [(0,32,'tex'),(1,8,'img'),(2,128,'septex'),(3,128,'sepsamp')]:
+            self.assertTrue(rh(C.byref(a),kind,n-1,0x1000000ab));self.assertEqual(getattr(a,name)[n-1],0xab)
+            before=bytes(a);self.assertFalse(rh(C.byref(a),kind,n,1));self.assertEqual(bytes(a),before)
+        self.assertFalse(rb(C.byref(a),False,16,1,1));self.assertFalse(rh(C.byref(a),4,0,1))
+
     def test_prepare_integration(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=pathlib.Path(tmp);src=root/'body';gl=root/'gl';dst=root/'wrap';src.mkdir();gl.mkdir()

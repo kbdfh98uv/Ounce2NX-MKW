@@ -18,6 +18,7 @@
 #include <stdint.h>
 
 #include "o2n/gfx.h"
+#include "o2n/mesh_binding.h"
 #include "o2n/nvn_abi.h"
 #include "o2n/nvn_cmd.h" /* IWYU pragma: export */
 #include "o2n/pgate.h"
@@ -650,6 +651,9 @@ typedef struct {
     /* Set at each submit (nvn_dk.c submit): whether the present gate is on
        (it never changes after the setup; read once a submit, not a record). */
     uint8_t pgate;
+    /* Logical NVN2 resource stages, separate from the six ordinary stages.
+       Recorded now; no mesh program is dispatched until pack/queue integration. */
+    O2nMbStage mesh_resources[2];
 } NvnReplayState;
 
 typedef struct {

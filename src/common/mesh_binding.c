@@ -57,8 +57,25 @@ bool o2n_mb_resolve(const uint8_t *p,size_t len,unsigned stage,const O2nMbStage 
     }
     *out=x;return true;
 }
+bool o2n_mb_record_buffer(O2nMbStage *s,bool storage,unsigned slot,uint64_t addr,uint64_t size) {
+    if(!s||slot>=16) return false;
+    O2nMbExtent *e=(storage?s->ssbo:s->ubo)+slot;
+    if(!size) { *e=(O2nMbExtent){0}; return true; }
+    if(!addr||size>UINT32_MAX||addr>UINT64_MAX-size) {
+        *e=(O2nMbExtent){0,0,1}; return false;
+    }
+    *e=(O2nMbExtent){addr,(uint32_t)size,0}; return true;
+}
+bool o2n_mb_record_handle(O2nMbStage *s,unsigned kind,unsigned slot,uint64_t handle) {
+    if(!s||kind>3) return false;
+    uint32_t *a[]={s->tex,s->img,s->septex,s->sepsamp};
+    static const unsigned n[]={32,8,128,128};
+    if(slot>=n[kind]) return false;
+    a[kind][slot]=(uint32_t)handle; return true;
+}
 bool o2n_mb_c0(unsigned stage,const O2nMbStage *s,uint32_t bi,uint32_t out[O2N_MB_C0_BYTES/4]) {
     unsigned off=base(stage); if(!off||!s||!out) return false;
+    for(unsigned i=0;i<slots(stage);i++) if(s->ssbo[i].reserved) return false;
     memset(out,0,O2N_MB_C0_BYTES);out[0x610/4]=0x44ffe000u;out[0x644/4]=bi;
     for(unsigned i=0;i<slots(stage);i++) {
         O2nMbExtent e=s->ssbo[i];uint32_t *r=out+off/4+4*i;
