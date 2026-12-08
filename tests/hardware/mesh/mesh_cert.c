@@ -39,7 +39,7 @@ static void debug(void *unused,const char *ctx,DkResult result,const char *messa
     (void)unused;errors++;if(logfile){fprintf(logfile,"driver %d %s %s\n",result,ctx?ctx:"?",message?message:"?");fflush(logfile);}
 }
 static DkMemBlock block(uint32_t bytes,uint32_t flags){DkMemBlockMaker m;dkMemBlockMakerDefaults(&m,dev,bytes);m.flags=flags;return dkMemBlockCreate(&m);}
-static uint32_t u32(const uint8_t *p){return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;}
+static uint32_t read_le32(const uint8_t *p){return (uint32_t)p[0]|(uint32_t)p[1]<<8|(uint32_t)p[2]<<16|(uint32_t)p[3]<<24;}
 static bool load_pixel(void){
     FILE *f=fopen(DIR "pixel.bin","rb");if(!f)return false;
     uint8_t *p=malloc(1u<<20);if(!p){fclose(f);return false;}
@@ -47,9 +47,9 @@ static bool load_pixel(void){
     bool ok=false;O2nMpProgram prog[2];
     if(!eof||n<8+512||p[0]!=DkStage_Fragment||!o2n_mp_find(&pack.pack,0,2,3,&prog[0])||!o2n_mp_find(&pack.pack,1,2,3,&prog[1]))goto out;
     if(!o2n_mp_pixel_matches(&prog[0],p,n)||!o2n_mp_pixel_matches(&prog[1],p,n))goto out;
-    const uint8_t *h=p+8;uint32_t ctl=u32(h+8),code=u32(h+12),at=u32(h+16),off;
-    if(u32(h)!=0x48534b44u||u32(h+4)!=24||u32(h+20)!=1||ctl<256||ctl>n-8||code!=n-8-ctl||!code||(code&255)||(ctl&255)||at<24||at>ctl-64||(at&3))goto out;
-    uint32_t scratch=u32(h+at+20);DkMemBlock mem;
+    const uint8_t *h=p+8;uint32_t ctl=read_le32(h+8),code=read_le32(h+12),at=read_le32(h+16),off;
+    if(read_le32(h)!=0x48534b44u||read_le32(h+4)!=24||read_le32(h+20)!=1||ctl<256||ctl>n-8||code!=n-8-ctl||!code||(code&255)||(ctl&255)||at<24||at>ctl-64||(at&3))goto out;
+    uint32_t scratch=read_le32(h+at+20);DkMemBlock mem;
     if(scratch>SCRATCH||!o2n_ma_code(&session.arena,code,&mem,&off))goto out;
     memcpy((uint8_t*)dkMemBlockGetCpuAddr(mem)+off,h+ctl,code);
     DkShaderMaker sm;dkShaderMakerDefaults(&sm,mem,off);sm.control=h;dkShaderInitialize(&pixel,&sm);
