@@ -69,3 +69,8 @@ crash_*.txt
 *.core
 core
 !core/
+
+# Offline RomFS images and staging directories (private generated game data)
+.o2n-packed/
+.romfs-build-*/
+romfs-packed-staging/

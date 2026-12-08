@@ -254,3 +254,7 @@ python3 -I scripts/sdftp.py pull-logs --game <profile>
 
 Each game keeps its logs in `games/<folder>/logs/` on the SD card.
 `last.log` is the latest start, `prev.log` the one before.
+
+## Optional offline packed RomFS (experimental fork feature)
+
+For large trees, see [packed RomFS implementation](mkw/research/ounce2nx/romfs-implementation.md). The host builds a raw image in numbered FAT32-safe parts instead of uploading loose assets. Keep the original dump locally for shader extraction. Use a fresh title built from this fork. Packed mode is not hardware-verified yet; romfs_hide and movies.pack are currently rejected in this mode.
