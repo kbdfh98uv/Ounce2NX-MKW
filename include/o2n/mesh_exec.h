@@ -1,0 +1,69 @@
+#pragma once
+#include <deko3d.h>
+#include "o2n/mesh_pack.h"
+#include "o2n/mesh_binding_dk.h"
+
+/* Experimental service-thread API. No NVN hook yet. Caller owns the GPU
+ * code arena, immutable constant uploads, queue scratch, and all fences.
+ * No eviction until all references retire. Cache is scoped to one open pack. */
+typedef bool (*O2nMeCodeAlloc)(void *ctx,uint32_t bytes,DkMemBlock *block,uint32_t *offset);
+typedef bool (*O2nMeUpload)(void *ctx,const void *data,uint32_t bytes,O2nMbExtent *out);
+typedef struct {
+    DkShader shader;
+    O2nMbExtent c1;
+    uint8_t plan[508];
+    uint32_t plan_bytes;
+    bool ready;
+} O2nMeResident;
+typedef struct {
+    const O2nMpPack *pack;
+    O2nMeResident *slots;
+    uint32_t count;
+    void *staging;
+    size_t staging_bytes;
+    O2nMeCodeAlloc alloc_code;
+    O2nMeUpload upload;
+    void *ctx;
+} O2nMeModules;
+/* Slots must be zero initialized, exclusive to this pack and stable until
+ * GPU retirement. Upload must copy data immediately into immutable aligned
+ * GPU storage; allocation failures may consume provider capacity. Code blocks
+ * must be Code|CpuUncached (or otherwise CPU/GPU coherent) with a writable
+ * CPU mapping and no overlapping allocations. Neither provider may emit
+ * commands or wait for GPU work in this API. */
+const O2nMeResident *o2n_me_module(O2nMeModules *m,uint32_t id);
+
+typedef struct {
+    const DkShader *shader;
+    uint64_t key;
+    uint32_t scratch;
+    uint8_t digest[32];
+} O2nMePixel;
+/* Caller certifies shader was loaded from this exact unmodified entry. The
+ * entry is hashed once, not on each batch. No shader swaps/depth patches. */
+bool o2n_me_pixel(O2nMePixel *out,const O2nMpProgram *p,const DkShader *shader,
+                  uint32_t scratch,const void *entry,size_t bytes);
+typedef struct {
+    DkCmdBuf cb;
+    O2nMbCache bindings;
+    const DkShader *compute;
+} O2nMeStream;
+/* Reset after any outside command emission, list/queue reset or failure. */
+void o2n_me_invalidate(O2nMeStream *s);
+typedef struct {
+    uint64_t task_key,mesh_key,pixel_key;
+    uint32_t first_task,tasks,queue_scratch;
+    O2nMbExtent arena;
+    const O2nMbStage *task_state,*mesh_state;
+    const O2nMbPrivate *task_private,*mesh_private;
+    const O2nMePixel *pixel;
+} O2nMeDraw;
+/* Record ONE maximal safe batch, never silently drop remaining tasks. Caller
+ * checks consumed and decides whether splitting preserves guest semantics.
+ * Caller must set original fragment resources and fixed graphics state,
+ * ensure guest buffers don't alias scratch, supply certified c0/c2/push
+ * snapshots, and restore conventional graphics/compute state after return.
+ * All GPU storage remains alive until fence. Same arena may be reused only
+ * in the same ordered stream (entry Full barrier) or after retirement.
+ * No CPU wait or GPU readback. Void driver APIs do not report errors here. */
+bool o2n_me_batch(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed);
