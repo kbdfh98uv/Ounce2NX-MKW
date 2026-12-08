@@ -16,3 +16,7 @@ Sources: nxnative `dm/games/0400C3F00006E000/game.tsv` and its README section 1.
 | sdk | 7a68b13d88183767fb9c7babffe89f3d |
 
 Do not commit an active profile until local identification succeeds. Preserve generated installable title ID (distinct from original game program ID). Do not commit local paths or binaries.
+
+## Local evidence (2026-12-08)
+
+The [local inventory report](local-inventory-180.md) records all four matching prefixes, full Build IDs including rtld, locally verified segment hashes, Product.180 marker and matching 206202 files. This is evidence from the supplied report, not an independent inspection of the original dump. Profile generation and numeric version validation remain pending.

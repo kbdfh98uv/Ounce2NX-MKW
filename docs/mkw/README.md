@@ -2,9 +2,9 @@
 
 ## Current status (2026-12-08)
 
-Upstream baseline: Ounce2NX v0.1.3, commit 77a4656. Fork implementations now include packed RomFS, mandatory lazy mode and kernel telemetry, BAHS extraction/census, and native CASP lowering. Host checks are documented in the linked research notes; full Switch cross-build and actual game execution remain unverified. No active MKW profile or verified local module/shader inventory yet.
+Upstream baseline: Ounce2NX v0.1.3, commit 77a4656. Fork implementations now include packed RomFS, mandatory lazy mode and kernel telemetry, BAHS extraction/census, and native CASP lowering. Host checks are documented in the linked research notes; full Switch cross-build and actual game execution remain unverified. No active MKW profile yet. The local report matches all four reference NSO prefixes and the RomFS version marker; see [local inventory](research/local-inventory-180.md).
 
-Current blocker: obtain actual 1.8.0 identity and extraction results, then address demonstrated compatibility failures. First milestone: a complete playable race on stock Switch V1. 30 FPS is a target only. Keep a single rolling blocker rather than a numbered roadmap.
+Current blocker: investigate 58 PACGA matches in the SDK and reconcile the NDSR extraction gap, using the current classifier and actual 1.8.0 report. First milestone: a complete playable race on stock Switch V1. 30 FPS is a target only. Keep a single rolling blocker rather than a numbered roadmap.
 
 ## Where work belongs
 
@@ -27,7 +27,7 @@ Do not move upstream folders or add empty runtime modules. Only create profile s
 
 ## Reference study
 
-Read the [reference research and integration map](research/README.md) before implementation. The supplied snapshots establish reference IDs for 1.8.0, not local dump verification. The study also identifies shader, sparse memory, timing and SDK 21 risks.
+Read the [reference research and integration map](research/README.md) before implementation. The supplied snapshots establish reference IDs; the later local report matches those IDs. The study also identifies shader, sparse memory, timing and SDK 21 risks.
 
 ## Reference sources
 
@@ -63,11 +63,12 @@ Switch V1, 4 GB physical memory, stock clocks first; record actual available app
 
 | Item | Status |
 | --- | --- |
-| Exact version and module build IDs | Pending local dump |
+| Exact version and module build IDs | Local report matches 1.8.0 reference; profile not active |
 | Packed RomFS | Implemented, portable tests reported; console validation pending |
 | Mandatory lazy heap and telemetry | Implemented, host parser tests reported; game-specific memory work incomplete |
-| BAHS and all-stage census | Implemented, synthetic host tests reported; actual game inventory pending |
+| BAHS and all-stage census | Implemented, nine local tests passed; 11,565 unique keys inventoried; NDSR pending |
 | CASP | Implemented, host model tests reported; real A57 concurrency pending |
+| SDK PACGA | 58 matches in local pre-CASP Python scan; exact current C scan and solution pending |
 | Full runtime and shader tools build | Not verified in this fork |
 | Actual MKW shader compilation | Not tested |
 | Boot/menu/race on Switch V1 | Not tested |

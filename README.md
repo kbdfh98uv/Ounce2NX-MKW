@@ -29,15 +29,16 @@ No game data is distributed. The project requires a user's own legally obtained 
 | Component | Implementation | Evidence |
 | --- | --- | --- |
 | ARM64 CASP family | Implemented: all eight forms | [Host model tests](docs/mkw/research/casp.md); hardware pending |
+| ARM64 PACGA | Not implemented | [58 SDK matches in local pre-CASP scan](docs/mkw/research/local-inventory-180.md); complete rescan pending |
 | Large RomFS | Optional packed image backend | [Portable tests](docs/mkw/research/ounce2nx/romfs-implementation.md); console pending |
 | Memory management | Lazy heap guard and physical telemetry added | [Partial integration](docs/mkw/research/ounce2nx/memory-implementation.md); terrain residency unresolved |
-| Shader extraction | BAHS reader, SARC traversal, stage census | [Synthetic host tests](docs/mkw/research/shaders/BAHS-implementation.md); actual game inventory pending |
+| Shader extraction | BAHS reader, SARC traversal, stage census | [Synthetic host tests](docs/mkw/research/shaders/BAHS-implementation.md); [Local census](docs/mkw/research/local-inventory-180.md): 11,565 all-stage unique keys; NDSR gap |
 | Ampere → Maxwell | Existing offline translator retained | [Research](docs/mkw/research/shaders/README.md); MKW compilation pending |
 | Mesh / task shaders | Not implemented | [Fallback research](docs/mkw/research/shaders/compute-mesh.md) |
-| MKW 1.8.0 profile | Not active | [Identity verification pending](docs/mkw/research/identity.md) |
+| MKW 1.8.0 profile | Not active | [Local identity matches reference](docs/mkw/research/local-inventory-180.md); profile pending |
 | Boot, gameplay and performance | Not verified | No Switch 1 measurement |
 
-**Current focus:** obtain the verified 1.8.0 module and shader inventory, then resolve concrete compatibility failures. Full Switch runtime cross-build and physical console tests are still required.
+**Current focus:** resolve the local inventory's concrete gaps: PACGA CPU compatibility and the missing NDSR reader. The [local inventory report](docs/mkw/research/local-inventory-180.md) records the evidence. Full Switch runtime cross-build and physical console tests are still required.
 
 See the [development guide](docs/mkw/README.md) and [fork change history](docs/mkw/changelog.md) for the evidence behind these entries.
 

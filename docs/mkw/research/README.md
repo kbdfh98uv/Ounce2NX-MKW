@@ -31,3 +31,7 @@ The upstream snapshots report results on PC/Mac; none establishes gameplay, memo
 ## CPU boot blocker
 
 [CASP research](casp.md): reproduced the reported opcode rejection, investigated native 128-bit atomic lowering and alternatives. Implementation published; host model tests pass; hardware and actual dump validation pending.
+
+## Actual local 1.8.0 inventory
+
+[Local analysis evidence](local-inventory-180.md): module identity, RomFS, all-stage shader census, NDSR gap and SDK PACGA findings; limitations of raw magic scan and old Python classifier. Use this before deciding new patches.
