@@ -2,9 +2,13 @@
 
 ## Current status (2026-12-08)
 
-Upstream baseline: Ounce2NX v0.1.3, commit 77a4656. Fork implementations include packed RomFS, mandatory lazy mode and kernel telemetry, BAHS/NDSR extraction work, native CASP lowering, and PACGA compatibility lowering. The actual five local NSOs passed the current C classifier and host apply with zero recognized unsupported instructions; see [PACGA evidence](research/pacga.md). **CI update:** commit `2ae0a5a` built the patched UAM and complete Switch game runtime (`o2n-game.nso`/`.npdm`), but its standalone Mesh certification build exposed a helper-name collision with libnx's `u32` typedef. The helper is now renamed to `read_le32` in commit [`4b57363`](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/4b57363c133316d8f3ef35105305d8774cd2ca6e). The follow-up workflow is [running](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933); NRO build success is not yet confirmed. This remains a cross-build check, not a console boot. No active MKW profile yet. The local report matches all four reference NSO prefixes and the RomFS version marker; see [local inventory](research/local-inventory-180.md).
+Upstream baseline: Ounce2NX v0.1.3, commit 77a4656. Fork implementations include packed RomFS, mandatory lazy mode and kernel telemetry, BAHS/NDSR extraction work, native CASP lowering and PACGA compatibility lowering. The actual five local NSOs are reported to pass the current C classifier and host apply with zero recognized unsupported instructions; see [PACGA evidence](research/pacga.md).
 
-The `u32` helper-name collision is fixed in commit `4b57363`; the follow-up CI run must still confirm the standalone NRO build. The rolling game blocker remains validating the integrated NDSR reader against the actual package and preparing the verified profile. The PACGA CPU scan blocker has been removed; execution and context-switch validation remain pending. First gameplay milestone: a complete playable race on stock Switch V1. 30 FPS is a target only. See the [consolidated remaining-work checklist](remaining-work.md) for subsystem tasks and evidence-based acceptance criteria. Keep a single rolling game blocker rather than treating the checklist as a sequence of artificial phases.
+**Profile identity:** a versioned profile now exists in games/mario-kart-world/. The shared profile.ini has a generated Ounce2NX title ID; versions/917504/version.ini pins all five full 32-byte NSO Build IDs for Mario Kart World 1.8.0. The IDs were transcribed from the [sanitized local inventory](research/local-inventory-180.md), which is a report from the owner's local analysis rather than a new scan performed here. The dump's source directory was named base, so the profile records 917504 explicitly rather than inferring the version from the directory name.
+
+**Automated checks:** [MKW profile identity CI](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48183542745) passed public-tree validation and six synthetic host tests. The [Mesh certification workflow](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933) also passed and published its standalone synthetic Switch NRO artifact. Neither result is a test of the original MKW dump or a physical-console run.
+
+The immediate profile gate is to run scripts/verify_mkw_identity.py against the owner's actual matching ExeFS and sibling RomFS. The next broader game blocker remains validating the integrated NDSR reader against the actual package. No MKW shader pack, game boot, menu, race, memory-fit or FPS result on Switch V1 has been demonstrated. The first gameplay milestone remains one complete offline race on stock Switch V1; 30 FPS is a target, not a measured result. See the [consolidated remaining-work checklist](remaining-work.md) for evidence-based acceptance criteria.
 
 ## Where work belongs
 
@@ -43,15 +47,23 @@ Check each reference's current license and exact revision before importing anyth
 
 Use Linux or WSL2, with tools described in [building](../building.md). If the NUP is the starting point, inspect it using `python3 -I tools/host/o2n_nup.py info <game>.nup`, then select the confirmed update using the documented extract command in [usage](../usage.md). For an existing ExeFS/RomFS pair, avoid duplicate extraction.
 
-Use the exact version directory emitted by the tool; do not substitute the human-readable version for the numeric update identifier. Locally generate a candidate profile:
+The repository already contains a versioned profile identity. Do not run pack-game.py new again: it would create a different Ounce2NX title ID, and an existing title ID must remain stable once installed.
 
-```bash
-python3 -I scripts/pack-game.py new <dump>/updates/<numeric-version>/exefs "Mario Kart World" mario-kart-world
-```
+Copy the local template and set the ExeFS path. This file is ignored and must not be committed:
 
-Verified against scripts/pack-game.py: the generator accepts an existing directory as long as profile.ini does not exist. It creates patches/ and local.ini, generates a fresh application title ID, and derives the numeric version from the /updates/<number>/exefs path (otherwise it uses 0). It does not write module_id entries. Add the verified module IDs manually before committing or applying patches. Never regenerate an existing verified profile; retain the title ID to preserve saves.
+~~~bash
+cp games/local.ini.template games/mario-kart-world/local.ini
+~~~
 
-Record sanitized module names and NSO build IDs, exact version and tool revision; verify matching ExeFS and RomFS. Keep local.ini ignored. Compare with the reference projects using function signatures and original instruction checks, not guessed addresses. OpenCode can produce this inventory locally; review any generated analysis before use.
+Then run the identity verifier with the exact ExeFS path; its sibling romfs/ directory is checked too:
+
+~~~bash
+python3 -I scripts/verify_mkw_identity.py /absolute/path/to/exefs
+~~~
+
+The verifier checks profile version 917504, the five full NSO Build IDs, the main.npdm program ID and the Product.180 RomFS marker. It deliberately ignores the directory's human-readable name, including base. The six CI tests use synthetic fixtures; only a run against the original local dump can close this gate.
+
+Keep local.ini ignored. Do not add game-specific patches until their module ID, offset, original instruction, replacement, provenance and test evidence are reviewed. No proprietary assets, dump files, raw executable code or private paths belong in the public tree.
 
 Next, use the existing build, shader extraction/build and transfer workflow in [usage](../usage.md) once a valid profile is available. A missing shader pack can mean no graphics even when the executable starts. Start the offline shader investigation early; prioritize compilation failures and essential render paths. Collect the first boot failure and iterate from that evidence. Do not assume all NVN2 operations are supported.
 
@@ -63,14 +75,14 @@ Switch V1, 4 GB physical memory, stock clocks first; record actual available app
 
 | Item | Status |
 | --- | --- |
-| Exact version and module build IDs | Local report matches 1.8.0 reference; profile not active |
+| Exact version and module build IDs | Versioned 1.8.0 profile and five full IDs committed; synthetic verifier CI passes; actual dump check pending |
 | Packed RomFS | Implemented, portable tests reported; console validation pending |
 | Mandatory lazy heap and telemetry | Implemented, host parser tests reported; game-specific memory work incomplete |
 | BAHS and all-stage census | Implemented, nine local tests passed; 11,565 unique keys inventoried; NDSR reader implemented, real package validation pending |
 | CASP | Implemented, host model tests reported; real A57 concurrency pending |
 | SDK PACGA | 58 sites translated; actual five NSOs passed current C scan/apply on host; hardware and context semantics pending |
 | Full runtime Switch cross-build | Passed in CI on `2ae0a5a`; console execution pending |
-| Standalone Mesh certification NRO | Helper collision fixed in `4b57363`; follow-up CI build pending |\n| Actual MKW shader compilation | Not tested |
+| Standalone Mesh certification NRO | Follow-up CI built and uploaded the synthetic NRO; physical Switch test pending |\n| Actual MKW shader compilation | Not tested |
 | Boot/menu/race on Switch V1 | Not tested |
 | Memory and FPS | Not measured |
 
