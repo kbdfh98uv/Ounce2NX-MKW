@@ -45,6 +45,9 @@ bool o2n_mng_resources(O2nMnGpu *s,unsigned stage,uint32_t module,const O2nMbSta
     return o2n_mb_banks(&s->banks[stage-O2N_MB_TASK],stage,r->bank_mask,state,rev,bi,
                         push,push_rev,o2n_ma_upload,&s->arena,out);
 }
+bool o2n_mng_sync_candidate(O2nMnGpu *s,bool enable) {
+    return s&&s->state==O2N_MNG_IDLE&&o2n_ma_sync_candidate(&s->arena,enable);
+}
 bool o2n_mng_batch(O2nMnGpu *s,const O2nMeDraw *d,uint32_t *n) {
     if(n)*n=0;
     if(!s||s->state!=O2N_MNG_RECORD||!d||!n)return false;

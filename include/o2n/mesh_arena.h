@@ -34,6 +34,7 @@ typedef struct {
     int active;
     DkCmdBuf cb;
     bool fault;
+    bool entry_candidate, geometry_idle; /* opt-in; one attempt per retired lease */
 } O2nMaArena;
 /* cfg.total includes all owned GPU blocks (not external staging/index/queue scratch).
  * Use the original guarded o2n_nvn_memblock as make on the service thread.
@@ -44,6 +45,9 @@ bool o2n_ma_init(O2nMaArena *a,DkDevice dev,O2nMaMake make,const O2nMaConfig *cf
  * require completed fences. A single recording lease can contain many batches. */
 bool o2n_ma_begin(O2nMaArena *a,DkQueue queue,DkCmdBuf cb);
 bool o2n_ma_poll(O2nMaArena *a);
+/* Developer A/B only: enable before first lease. This does not certify the
+ * guest hazards or hardware; the default remains conservative. */
+bool o2n_ma_sync_candidate(O2nMaArena *a,bool enable);
 /* Seal before FinishList; call submitted ONLY after successful queue submission.
  * On uncertain submission leave sealed, never recycle. Discard only after
  * caller proves the entire recorded segment cannot be submitted/executed. */

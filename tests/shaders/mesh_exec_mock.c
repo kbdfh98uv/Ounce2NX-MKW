@@ -157,6 +157,34 @@ static void session_tests(const char *path,const uint8_t build[32],O2nMeDraw*d,u
     retire(&s.arena,0);assert(o2n_mng_poll(&s)&&o2n_mng_fini(&s)&&destroyed==made);
     resident=resident_store;o2n_mn_close(&f);
 }
+static void sync_tests(O2nMeModules*m,O2nMeStream*s,O2nMeDraw*d) {
+    O2nMaArena a={0};O2nMaConfig cfg=config();
+    DkDevice dev=(DkDevice)(uintptr_t)1;DkQueue q=(DkQueue)(uintptr_t)2,q2=(DkQueue)(uintptr_t)3;
+    assert(o2n_ma_init(&a,dev,mock_make,&cfg)&&o2n_ma_sync_candidate(&a,true));
+    o2n_ma_attach(&a,m);assert(o2n_ma_begin(&a,q,cb)&&a.geometry_idle);
+    assert(!o2n_ma_sync_candidate(&a,false));
+    d->tasks=3;task=true;arena=a.geom;
+    assert(o2n_mp_find(&pack,d->task_key,d->mesh_key,d->pixel_key,&program));
+    assert(o2n_mesh_plan(&program.limits,d->tasks,arena.size,&batch));
+    uint32_t n=0;param=(O2nMbExtent){dkMemBlockGetGpuAddr(a.ring),512,0};event_count=0;
+    assert(o2n_ma_batch(&a,m,s,d,&n)&&n==3&&!strcmp(events,"PTPCFMPXPSFD"));
+    assert(s->sync.full==2&&s->sync.primitives==4&&s->sync.relaxed_entries==1&&s->sync.l2==6);
+    expect_arena(&a,m,s,d);assert(s->sync.relaxed_entries==1);
+    assert(o2n_ma_seal(&a)&&o2n_ma_submitted(&a));
+    assert(o2n_ma_begin(&a,q,cb)&&!a.geometry_idle);
+    expect_arena(&a,m,s,d);
+    assert(o2n_ma_seal(&a)&&o2n_ma_submitted(&a));
+    retire(&a,0);retire(&a,1);
+    uint32_t polls=a.polls;
+    assert(o2n_ma_begin(&a,q,cb)&&a.polls==polls+1&&!a.geometry_idle);
+    assert(o2n_ma_discard(&a));assert(o2n_ma_poll(&a));
+    assert(o2n_ma_begin(&a,q2,cb)&&a.geometry_idle);
+    d->tasks=0;assert(o2n_ma_batch(&a,m,s,d,&n)&&!n&&a.geometry_idle);
+    d->tasks=3;param=(O2nMbExtent){dkMemBlockGetGpuAddr(a.ring)+(uint32_t)a.active*a.cfg.page_bytes,512,0};event_count=0;
+    assert(o2n_ma_batch(&a,m,s,d,&n)&&n==3&&!strcmp(events,"PTPCFMPXPSFD"));
+    assert(s->sync.relaxed_entries==2);
+    assert(o2n_ma_discard(&a));memset(resident,0,sizeof resident_store);o2n_me_invalidate(s);assert(o2n_ma_fini(&a));
+}
 int main(int argc,char**argv){
     assert(argc==9);file=read_file(argv[1],&file_bytes);uint32_t epn,edn;uint8_t*ep=read_file(argv[2],&epn),*ed=read_file(argv[3],&edn);
     uint32_t evn;uint8_t*ev=read_file(argv[4],&evn);
@@ -169,7 +197,8 @@ int main(int argc,char**argv){
     assert(o2n_mp_find(&pack,0,dk,12,&program));assert(o2n_me_pixel(&direct,&program,&pixel,0,ed,edn));
     O2nMbStage state={0};O2nMbPrivate priv={0};O2nMeDraw draw={tk,mk,11,100,256,512,arena,&state,&state,&priv,&priv,&p};
     unsigned before=reads;uint32_t n=99;
-    if(mode>=6){session_tests(argv[1],build,&draw,mode);}
+    if(mode==8){sync_tests(&modules,&stream,&draw);}
+    else if(mode>=6){session_tests(argv[1],build,&draw,mode);}
     else if(mode>=4){arena_tests(&modules,&stream,&draw,mode);}
     else if(mode==0){
         expect(&modules,&stream,&draw);assert(batch.tasks<draw.tasks);assert(reads-before==6&&allocs==6&&shader_inits==6&&uploads==2);

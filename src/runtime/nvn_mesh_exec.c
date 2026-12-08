@@ -77,10 +77,13 @@ static bool compute(O2nMeStream *s,const O2nMeResident *r,const O2nMbBinds *b) {
     if(s->compute!=&r->shader){const DkShader *sh=&r->shader;dkCmdBufBindShaders(s->cb,DkStageFlag_Compute,&sh,1);s->compute=sh;}
     return true;
 }
-static void barrier(O2nMeStream *s,DkBarrier type) {
-    dkCmdBufBarrier(s->cb,type,DkInvalidateFlags_Shader|DkInvalidateFlags_L2Cache);
+static void barrier(O2nMeStream *s,unsigned edge,bool relaxed_entry) {
+    O2nMsBarrier b=o2n_ms_barrier(edge,relaxed_entry);
+    dkCmdBufBarrier(s->cb,b.mode,b.flags);
+    o2n_ms_count(&s->sync,b,edge);
 }
-bool o2n_me_batch(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed) {
+bool o2n_me_batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
+                          uint32_t *consumed,bool relaxed_entry) {
     if(!consumed)return false;
     *consumed=0;
     if(!m||!m->pack||!m->upload||!s||!s->cb||!d)return false;
@@ -125,31 +128,31 @@ bool o2n_me_batch(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *co
     /* Entry Full orders reuse of the scratch and earlier graphics consumers.
      * The caller still owns all other NVN resource hazards. */
     if(s->observe&&!s->observe(s->observe_ctx,s->cb,O2N_ME_TOUCH_COMPUTE,false))return false;
-    barrier(s,DkBarrier_Full);
+    barrier(s,O2N_MS_ENTRY,relaxed_entry);
     O2nMbBinds helper={0};
     if(task){
         if(!compute(s,ts,&tbind))goto fail;
         dkCmdBufDispatchCompute(s->cb,b.tasks,1,1);
-        barrier(s,DkBarrier_Primitives);
+        barrier(s,O2N_MS_TASK_COMPACT,false);
         ubo(&helper,0,aux[0]);ssbo(&helper,0,aux[2]);ssbo(&helper,1,aux[3]);ssbo(&helper,2,aux[4]);
         if(!compute(s,compact,&helper))goto fail;
         dkCmdBufDispatchCompute(s->cb,1,1,1);
-        barrier(s,DkBarrier_Full); /* new indirect dispatch arguments */
+        barrier(s,O2N_MS_COMPACT_MESH,false); /* freshly produced indirect args */
     }
     if(!compute(s,ms,&mbind))goto fail;
     if(task)dkCmdBufDispatchComputeIndirect(s->cb,aux[4].addr);
     else dkCmdBufDispatchCompute(s->cb,b.tasks,1,1);
-    barrier(s,DkBarrier_Primitives);
+    barrier(s,O2N_MS_MESH_PREFIX,false);
     memset(&helper,0,sizeof helper);
     ubo(&helper,0,region(par,256,32));ssbo(&helper,0,aux[8]);ssbo(&helper,1,offsets);ssbo(&helper,4,aux[4]);
     if(!compute(s,prefix,&helper))goto fail;
     dkCmdBufDispatchCompute(s->cb,1,1,1);
-    barrier(s,DkBarrier_Primitives); /* scatter grid unchanged since compact */
+    barrier(s,O2N_MS_PREFIX_SCATTER,false); /* dispatch grid unchanged since compact */
     ssbo(&helper,2,aux[7]);ssbo(&helper,3,indices);
     if(!compute(s,scatter,&helper))goto fail;
     if(task)dkCmdBufDispatchComputeIndirect(s->cb,aux[4].addr);
     else dkCmdBufDispatchCompute(s->cb,b.tasks,1,1);
-    barrier(s,DkBarrier_Full); /* new indirect draw args and vertex/index data */
+    barrier(s,O2N_MS_SCATTER_DRAW,false); /* indirect draw args and geometry */
     if(s->observe&&!s->observe(s->observe_ctx,s->cb,O2N_ME_TOUCH_GRAPHICS,p.primitive_mode!=0))goto fail;
     const DkShader *graphics[]={&vs->shader,d->pixel->shader};
     dkCmdBufBindShaders(s->cb,DkStageFlag_GraphicsMask,graphics,2);
@@ -160,4 +163,8 @@ bool o2n_me_batch(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *co
     *consumed=b.tasks;return true;
 fail:
     o2n_me_invalidate(s);return false;
+}
+
+bool o2n_me_batch(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed) {
+    return o2n_me_batch_ordered(m,s,d,consumed,false);
 }

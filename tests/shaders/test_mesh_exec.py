@@ -33,6 +33,7 @@ class Execution(unittest.TestCase):
     def test_arena_budget_exhaustion_and_fault(self):subprocess.run(self.args+['5'],check=True)
     def test_service_session_file_to_fence(self):subprocess.run(self.args+['6'],check=True)
     def test_uncertain_submit_quarantine(self):subprocess.run(self.args+['7'],check=True)
+    def test_qualified_sync_and_retirement(self):subprocess.run(self.args+['8'],check=True)
     def test_corruption_driver_and_upload_failure(self):subprocess.run(self.args+['2'],check=True)
 
 if __name__=='__main__':unittest.main(verbosity=2)

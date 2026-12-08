@@ -21,6 +21,8 @@ bool o2n_mng_prepare(O2nMnGpu *s,const O2nMnPack *p,DkDevice dev,O2nMaMake make,
 /* One recording lease per ordered list, not per draw. */
 bool o2n_mng_begin(O2nMnGpu *s,DkQueue q,DkCmdBuf cb);
 bool o2n_mng_batch(O2nMnGpu *s,const O2nMeDraw *d,uint32_t *consumed);
+/* Explicit developer A/B policy, before first lease; not exposed to games. */
+bool o2n_mng_sync_candidate(O2nMnGpu *s,bool enable);
 /* Prepare only reflected banks for a selected resident guest stage. Caller
  * certifies push group mapping, support buffer, GPU address lifetime and
  * base-instance semantics. No implicit activation or driver command emission.

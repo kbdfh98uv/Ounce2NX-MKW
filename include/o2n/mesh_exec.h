@@ -2,6 +2,7 @@
 #include <deko3d.h>
 #include "o2n/mesh_pack.h"
 #include "o2n/mesh_binding_dk.h"
+#include "o2n/mesh_sync.h"
 
 /* Experimental service-thread API. No NVN hook yet. Caller owns the GPU
  * code arena, immutable constant uploads, queue scratch, and all fences.
@@ -56,6 +57,7 @@ typedef struct {
     const DkShader *compute;
     O2nMeObserve observe;
     void *observe_ctx;
+    O2nMsStats sync; /* barrier commands recorded, not hardware timing */
 } O2nMeStream;
 /* Reset after any outside command emission, list/queue reset or failure. */
 void o2n_me_invalidate(O2nMeStream *s);
@@ -78,3 +80,8 @@ typedef struct {
  * in the same ordered stream (entry Full barrier) or after retirement.
  * No CPU wait or GPU readback. Void driver APIs do not report errors here. */
 bool o2n_me_batch(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed);
+/* Internal arena path. relaxed_entry is permitted only for an explicitly
+ * qualified experimental profile with a fully retired private arena and
+ * guest hazards independently ordered. Default/raw entry remains Full. */
+bool o2n_me_batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
+                          uint32_t *consumed,bool relaxed_entry);

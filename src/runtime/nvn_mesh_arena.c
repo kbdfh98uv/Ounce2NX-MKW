@@ -26,13 +26,33 @@ bool o2n_ma_init(O2nMaArena *a,DkDevice dev,O2nMaMake make,const O2nMaConfig *c)
        (uint64_t)c->geometry+(uint64_t)c->page_bytes*c->pages+c->persistent+c->code>c->total)return false;
     O2nMaConfig cfg=*c;memset(a,0,sizeof *a);a->cfg=cfg;a->dev=dev;a->make=make;a->active=-1;return true;
 }
+static bool poll_page(O2nMaArena *a,unsigned i) {
+    O2nMaPage *p=a->pages+i;
+    if(p->phase!=FLIGHT)return true;
+    a->polls++;
+    DkResult r=dkFenceWait(&p->fence,0);
+    if(r==DkResult_Success){p->phase=FREE;p->used=0;p->queue=NULL;}
+    else if(r!=DkResult_Timeout){a->fault=true;return false;}
+    return true;
+}
 bool o2n_ma_poll(O2nMaArena *a) {
     if(!live(a))return false;
-    for(unsigned i=0;i<a->cfg.pages;i++)if(a->pages[i].phase==FLIGHT){
-        O2nMaPage *p=a->pages+i;a->polls++;
-        DkResult r=dkFenceWait(&p->fence,0);
-        if(r==DkResult_Success){p->phase=FREE;p->used=0;p->queue=NULL;}
-        else if(r!=DkResult_Timeout){a->fault=true;return false;}
+    for(unsigned i=0;i<a->cfg.pages;i++)if(!poll_page(a,i))return false;
+    return true;
+}
+bool o2n_ma_sync_candidate(O2nMaArena *a,bool enable) {
+    if(!live(a)||a->active>=0||a->geometry||a->ring)return false;
+    a->entry_candidate=enable;return true;
+}
+/* On same-queue pressure only one free constant page is required.
+ * Never skip a foreign queue's live fence: geometry is shared. */
+static bool poll_begin(O2nMaArena *a,DkQueue q) {
+    for(unsigned i=0;i<a->cfg.pages;i++)
+        if(a->pages[i].phase==FLIGHT&&a->pages[i].queue!=q)
+            return o2n_ma_poll(a);
+    for(unsigned i=0;i<a->cfg.pages;i++){
+        if(!poll_page(a,i))return false;
+        if(a->pages[i].phase==FREE)return true;
     }
     return true;
 }
@@ -48,11 +68,13 @@ static int free_page(const O2nMaArena *a,DkQueue q) {
 bool o2n_ma_begin(O2nMaArena *a,DkQueue q,DkCmdBuf cb) {
     if(!live(a)||!q||!cb||a->active>=0)return false;
     int slot=free_page(a,q);
-    if(slot<0){if(!o2n_ma_poll(a))return false;slot=free_page(a,q);}
+    if(slot<0){if(!poll_begin(a,q))return false;slot=free_page(a,q);}
     if(slot<0){a->blocked++;return false;}
     if(!a->geometry){a->geometry=make_block(a,a->cfg.geometry,false,false);if(!a->geometry)return false;
         a->geom=(O2nMbExtent){dkMemBlockGetGpuAddr(a->geometry),a->cfg.geometry,0};}
     if(!a->ring){a->ring=make_block(a,a->cfg.page_bytes*a->cfg.pages,false,true);if(!a->ring)return false;}
+    a->geometry_idle=true;
+    for(unsigned i=0;i<a->cfg.pages;i++)if(a->pages[i].phase!=FREE){a->geometry_idle=false;break;}
     O2nMaPage *p=a->pages+slot;p->phase=RECORD;p->queue=q;p->used=0;a->active=slot;a->cb=cb;return true;
 }
 bool o2n_ma_seal(O2nMaArena *a) {
@@ -112,7 +134,12 @@ bool o2n_ma_batch(O2nMaArena *a,O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *
     if(consumed)*consumed=0;
     if(!recording(a)||!m||m->ctx!=a||m->alloc_code!=o2n_ma_code||m->upload!=o2n_ma_upload||
        m->upload_static!=o2n_ma_upload_static||!s||s->cb!=a->cb||!d||!consumed)return false;
-    O2nMeDraw x=*d;x.arena=a->geom;return o2n_me_batch(m,s,&x,consumed);
+    O2nMeDraw x=*d;x.arena=a->geom;
+    bool relaxed=a->entry_candidate&&a->geometry_idle;
+    /* Consume the proof before recording, even on failure. A zero-work
+       call is the only exception; it cannot touch the geometry. */
+    if(d->tasks)a->geometry_idle=false;
+    return o2n_me_batch_ordered(m,s,&x,consumed,relaxed);
 }
 bool o2n_ma_fini(O2nMaArena *a) {
     if(!live(a)||a->active>=0||!o2n_ma_poll(a))return false;
