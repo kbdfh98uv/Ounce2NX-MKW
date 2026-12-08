@@ -4,6 +4,7 @@ Unreleased development changes, relative to upstream Ounce2NX v0.1.3. This is no
 
 | Change | Source | Verification scope |
 | --- | --- | --- |
+| Documentation status synchronization | [remaining-work.md](remaining-work.md) · [README.md](README.md) | Removed stale `u32` blocker wording and updated the work order to reflect the helper fix; CI and hardware acceptance remain open. |
 | Mesh certification helper name collision fix | [4b57363](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/4b57363c133316d8f3ef35105305d8774cd2ca6e) | Renamed the little-endian reader from `u32` to `read_le32` and updated all call sites; follow-up Switch NRO CI pending. |
 | Consolidated remaining-work checklist | [remaining-work.md](remaining-work.md) | Documentation-only; records current CI evidence, subsystem gaps, and hardware/gameplay acceptance criteria. |
 | Native Mesh Hardware Certification | [7a59fb5](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/7a59fb5a00a42cb592ddcec27ec64ba1850e6482) · [instructions](research/shaders/mesh-hardware-certification.md) | Standalone synthetic NRO source, host verifier and sanitizer checks passed; actual build/console execution pending. |
