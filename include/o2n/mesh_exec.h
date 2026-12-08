@@ -13,6 +13,7 @@ typedef struct {
     O2nMbExtent c1;
     uint8_t plan[508];
     uint32_t plan_bytes;
+    unsigned bank_mask; /* verified manifest; computed once at residency */
     bool ready;
 } O2nMeResident;
 typedef struct {
