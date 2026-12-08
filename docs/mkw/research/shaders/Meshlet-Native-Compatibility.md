@@ -31,3 +31,7 @@ Use shader-venv Python for Zstandard when needed. Output must stay outside publi
 ## ISBE and Deko3D follow-up
 
 [ISBE layout and backend evidence](mesh-isbe-and-backend.md): validated stage memory layout, CPU output oracle, isolated body translation path, and indirect synchronization requirements from the supplied Deko3D/Drako3D archives. No executable mesh wrapper or draw path yet.
+
+## Compute wrappers follow-up
+
+[Task/mesh wrappers](mesh-compute-wrappers.md): actual synthetic task → compact → indirect mesh compute execution passed in host OpenGL; output contract and planner extended for per-meshlet counts. Finalization, real shader translation and NVN/Deko3D runtime still pending.
