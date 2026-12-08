@@ -39,3 +39,22 @@ E. Recompile all NSO or trap/emulate each instruction: unnecessary for known gap
 ## Acceptance before calling fixed
 
 Host baseline reproduction (done). Future implementation tests: all 8 size/order forms, success/fail both halves, same pair (reported word), pair 30/31, base overlap with first/second operand, SP, preserved scratch + flags, alignment and invalid encodings; scan/stub size/branch reach. Compare synthetic instruction effects against LSE-capable Unicorn/QEMU and independent oracle; injected exclusive failures/tearing model, then real A57 multi-core contention and release/acquire tests. Emulator alone cannot prove weak memory ordering. Extend existing src/runtime/selftest.c, which currently tests scalar CAS/LDADD/LDAPR, not CASP. Report all unsupported offsets in local dump using executable segment only, distinguish unknown version. Validate cross-build, run selftest, then actual boot; no guarantee later graphics/memory blockers resolved. No new runtime code or hardware tests in this research.
+
+
+## Implementation (approved)
+
+Implemented in [76a7f12](https://github.com/kbdfh98uv/Ounce2NX-MK/commit/76a7f124299ffeafc5c5f2c840ce5323b29c2e21). Valid CASP W/X and relaxed/acquire/release/acq_rel classified as LSE; odd pair starts still unsupported. New pair-exclusive encoding helpers and emitter preserve existing scalar LSE paths. EOR/CBNZ comparison leaves NZCV untouched; scratch excludes both members of both pairs and address. Original SP reconstructed after saving scratch. On mismatch, write back loaded pair with exclusive store and retry on failure; same-pair optimized to one validated load/store loop. Outputs only updated after successful store, W zero-extends, XZR discarded. Retains existing 24-word reservation; reported opcode emits 10 words. Uses existing stack-based scratch convention (normal aligned guest stack, writable space below SP), no JIT or helper calls.
+
+### Host verification actually run
+
+```sh
+python3 tests/cpu/test_casp.py
+```
+
+Linux host cc C11 -Wall -Wextra -Werror -O2: four unittest methods passed in 5.157 s. 65,536 valid encodings, 196,608 match/high mismatch/low mismatch scenarios with injected failed exclusive store; X pair model also injects a torn initial read. Additional no-retry cases, invalid odd pairs, insufficient stub capacity, out-of-range branch, scan and apply of reported word plus all eight forms, legacy scalar CAS/LDADD/LDAPR classification checks. Model checks decoded emitted instructions, expected memory/result registers, original SP, scratch preservation, width, acquire/release encodings, and absence of flag-changing instructions or other memory accesses inside exclusive sequence. Not an independent CPU emulator or actual weak-memory execution. Clang/LLVM A57 disassembly inspected for four representative stubs; reported word now classifies LSE, emits 10 words. Expanded console selftest blob (68 words) contains all eight CASP forms, scan found zero unsupported instructions; additional ten runtime assertions check results and memory, including zero-extension. Selftest was not executed here.
+
+Published tree hashes match tested local source: rewrite.c f8fa5de9f82fe8764a9c27e5c86de6658191e5c6, rewrite.h 97edd2dc92b15151bb86b7dbeb28d56b9342427b, selftest.c 80d000ad43e29725eb80f9929786a04b15191599, test_casp.py ec94cacdf1cfccf447ce788fd05717473ad0fae0.
+
+### Remaining validation
+
+No devkitPro cross-build or real Switch A57 execution, multicore contention, architectural alignment-fault equivalence or actual MKW 1.8.0 text scan performed. Host tests validate the implementation against a synthetic state model, not hardware ordering. Existing stack scratch convention retained; no new handling of faults in stubs. Do not assert all six words in upstream report are CASP until local inventory supplies them. Rebuild runtime and run selftest, then inspect actual unsupported instruction census and first boot. No game data committed.

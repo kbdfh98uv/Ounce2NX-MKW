@@ -30,4 +30,4 @@ The upstream snapshots report results on PC/Mac; none establishes gameplay, memo
 
 ## CPU boot blocker
 
-[CASP research](casp.md): reproduced the reported opcode rejection, investigated native 128-bit atomic lowering and alternatives. Implementation awaiting decision.
+[CASP research](casp.md): reproduced the reported opcode rejection, investigated native 128-bit atomic lowering and alternatives. Implementation published; host model tests pass; hardware and actual dump validation pending.
