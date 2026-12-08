@@ -40,6 +40,7 @@ sealed class Accessor : IGpuAccessor
     bool H(string name, bool dflt) => _host != null && _host[name] is JsonNode n ? (bool)n : dflt;
     // The GLSL goes to uam, whose nvc0 backend flushes denormal inputs of graphics-stage float comparisons.
     public bool Glsl;
+    public bool MeshBody; // explicit diagnostic mode only; not a shader pack
     public bool QueryHostFlushesGraphicsCompareDenormals() => H("QueryHostFlushesGraphicsCompareDenormals", Glsl);
     // uam's patched GLSL front end keeps !(a < b) unordered, and its != is unordered (TGSI FSNE).
     public bool QueryHostNegatedFloatCompareIsUnordered() => H("QueryHostNegatedFloatCompareIsUnordered", Glsl);
@@ -65,6 +66,8 @@ sealed class Accessor : IGpuAccessor
     }
     public int[] QueryAmpereComputeC0Layout() => _job["nvn2_cs"] is JsonArray l ? l.Select(v => (int)v).ToArray() : null;
     public int QueryAmpereStageBank() => _job["stage_bank"] is JsonNode b ? (int)b : -1;
+    public int[] QueryAmpereStageMemory() => MeshBody && _job["stage_memory"] is JsonArray m
+        ? m.Select(v => (int)v).ToArray() : null;
 
     public bool QueryHostSupportsBgraFormat() => H("QueryHostSupportsBgraFormat", true);
     public bool QueryHostSupportsFragmentShaderInterlock() => H("QueryHostSupportsFragmentShaderInterlock", true);
@@ -184,7 +187,8 @@ static class Program
             return HalfLaneTest.Run() | PredLutTest.Run();
         }
 
-        bool glsl = args[0] == "glsl";
+        bool meshBody = args[0] == "mesh-body";
+        bool glsl = args[0] == "glsl" || meshBody;
         var jobs = JsonNode.Parse(File.ReadAllText(args[1])).AsArray();
         JsonObject host = args.Length > 3 ? JsonNode.Parse(File.ReadAllText(args[3])).AsObject() : null;
         string outDir = args[2];
@@ -195,8 +199,23 @@ static class Program
             string key = (string)job["key"], stage = (string)job["stage"];
             try
             {
+                if (meshBody)
+                {
+                    string logical = (string)job["mesh_stage"];
+                    int shared = (int)job["shared"];
+                    int[] offsets = job["stage_memory"].AsArray().Select(v => (int)v).ToArray();
+                    int[] local = job["local"].AsArray().Select(v => (int)v).ToArray();
+                    if (stage != "cs" || (logical != "ts" && logical != "ms") ||
+                        shared <= 0 || shared > 48 * 1024 || (shared & 15) != 0 ||
+                        offsets.Length != 4 || offsets[0] != 0 || offsets[1] != 16 ||
+                        offsets[2] < 16 || offsets[3] < offsets[2] || offsets[3] > shared ||
+                        local.Length != 3 || local[0] < 1 || local[0] > 1024 || local[1] != 1 || local[2] != 1)
+                        throw new ArgumentException("invalid diagnostic mesh stage layout");
+                }
+                else if (job["mesh_stage"] != null || job["stage_memory"] != null)
+                    throw new ArgumentException("mesh stage jobs require mesh-body mode");
                 byte[] code = File.ReadAllBytes((string)job["code"]);
-                var acc = new Accessor(code, job, host) { Glsl = glsl };
+                var acc = new Accessor(code, job, host) { Glsl = glsl, MeshBody = meshBody };
                 var flags = TranslationFlags.Ampere | (stage == "cs" ? TranslationFlags.Compute : 0) |
                             (Environment.GetEnvironmentVariable("O2N_DEBUGMODE") == "1" ? TranslationFlags.DebugMode : 0);
                 var opts = new TranslationOptions(glsl ? TargetLanguage.Glsl : TargetLanguage.Spirv,
@@ -209,6 +228,12 @@ static class Program
                     ["key"] = key, ["stage"] = stage, ["program_stage"] = p.Info.Stage.ToString(),
                     ["notes"] = new JsonArray(acc.Notes.ConvertAll(n => (JsonNode)n).ToArray()),
                 };
+                if (meshBody)
+                {
+                    res["body_only"] = true;
+                    res["logical_stage"] = (string)job["mesh_stage"];
+                    res["original_key"] = (string)job["original_key"];
+                }
                 var cb = new JsonArray(); foreach (var b in p.Info.CBuffers) cb.Add((JsonNode)new JsonObject { ["binding"] = b.Binding, ["slot"] = b.Slot });
                 var sb = new JsonArray(); foreach (var b in p.Info.SBuffers) sb.Add((JsonNode)new JsonObject { ["binding"] = b.Binding, ["slot"] = b.Slot, ["cb_slot"] = b.SbCbSlot, ["cb_offset"] = b.SbCbOffset });
                 var tx = new JsonArray(); foreach (var t in p.Info.Textures) tx.Add((JsonNode)new JsonObject { ["binding"] = t.Binding, ["type"] = t.Type.ToString(), ["cbuf_slot"] = t.CbufSlot, ["handle"] = t.HandleIndex, ["array"] = t.ArrayLength });
