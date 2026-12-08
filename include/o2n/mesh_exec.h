@@ -83,5 +83,9 @@ bool o2n_me_batch(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *co
 /* Internal arena path. relaxed_entry is permitted only for an explicitly
  * qualified experimental profile with a fully retired private arena and
  * guest hazards independently ordered. Default/raw entry remains Full. */
+/* Accepted recording, not a report of GPU count or validity. Source must
+ * be a certified GPU-readable {count,first} extent, ordered and alive until
+ * retirement. Over-capacity/overflow becomes zero work, never a partial draw. */
+bool o2n_me_indirect(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,O2nMbExtent source);
 bool o2n_me_batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
                           uint32_t *consumed,bool relaxed_entry);

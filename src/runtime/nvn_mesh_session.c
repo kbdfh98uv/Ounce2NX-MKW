@@ -57,6 +57,10 @@ bool o2n_mng_batch(O2nMnGpu *s,const O2nMeDraw *d,uint32_t *n) {
        !o2n_mesh_plan(&p.limits,d->tasks,s->arena.geom.size,&b)||b.tasks!=d->tasks))return false;
     return o2n_ma_batch(&s->arena,&s->modules,&s->stream,d,n);
 }
+bool o2n_mng_indirect(O2nMnGpu *s,const O2nMeDraw *d,O2nMbExtent source) {
+    if(!s||s->state!=O2N_MNG_RECORD||!d)return false;
+    return o2n_ma_indirect(&s->arena,&s->modules,&s->stream,d,source);
+}
 bool o2n_mng_seal(O2nMnGpu *s,DkQueue q,DkCmdBuf cb) {
     if(!s||s->state!=O2N_MNG_RECORD)return false;
     if(s->queue!=q||s->stream.cb!=cb){quarantine(s);return false;}

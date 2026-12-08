@@ -1,0 +1,25 @@
+#version 430
+// Experimental reference ABI: GPU buffer {count, first}. Never directly
+// dispatch untrusted arguments. One lane, fixed bounded output, no readback.
+layout(local_size_x = 1) in;
+layout(std140, binding = 0) uniform TaskLimits {
+    uint max_tasks, unused_first, child_limit, capacity;
+} t;
+layout(std140, binding = 1) uniform FinalLimits {
+    uint final_capacity, unused_groups, vertices, primitives;
+    uint topology, has_task, primitive_mode, reserved;
+} f;
+layout(std430, binding = 0) readonly buffer Source { uint src[]; };
+layout(std430, binding = 1) writeonly buffer TaskParams { uint tp[]; };
+layout(std430, binding = 2) writeonly buffer FinalParams { uint fp[]; };
+layout(std430, binding = 3) writeonly buffer Dispatch { uint args[]; };
+void main() {
+    uint count=src[0], first=src[1];
+    uint error=count>t.max_tasks?1u:((count!=0u && first>0xffffffffu-(count-1u))?2u:0u);
+    uint n=error==0u?count:0u;
+    tp[0]=n; tp[1]=n==0u?0u:first; tp[2]=t.child_limit; tp[3]=t.capacity;
+    fp[0]=f.final_capacity; fp[1]=f.has_task==0u?n:0u;
+    fp[2]=f.vertices; fp[3]=f.primitives; fp[4]=f.topology;
+    fp[5]=f.has_task; fp[6]=f.primitive_mode; fp[7]=0u;
+    args[0]=max(n,1u); args[1]=1u; args[2]=1u; args[3]=error;
+}

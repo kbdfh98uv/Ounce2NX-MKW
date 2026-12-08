@@ -9,11 +9,13 @@ static uint32_t align256(uint32_t n) {return (n+255u)&~255u;}
 static bool nonzero(const uint8_t *p,size_t n) {while(n--) if(*p++) return true;return false;}
 static bool header(const uint8_t *h,uint32_t bytes,const uint8_t *build) {
     uint32_t m=u32(h+8),p=u32(h+12),i=u32(h+16);
-    return !memcmp(h,O2N_MP_MAGIC,8)&&build&&nonzero(build,32)&&!memcmp(h+48,build,32)&&
+    bool v2=!memcmp(h,O2N_MP_MAGIC_INDIRECT,8);
+    uint32_t helper=u32(h+44);
+    return (v2?(helper<m):(!memcmp(h,O2N_MP_MAGIC,8)&&!helper))&&build&&nonzero(build,32)&&!memcmp(h+48,build,32)&&
         m>=4&&m<=O2N_MP_MAX_MODULES&&p&&p<=O2N_MP_MAX_PROGRAMS&&
         i==O2N_MP_HEADER+m*O2N_MP_MODULE+p*O2N_MP_PROGRAM&&bytes==u32(h+20)&&
         bytes<=O2N_MP_MAX_FILE&&i<=bytes&&u32(h+24)<m&&u32(h+28)<m&&u32(h+32)<m&&
-        u32(h+36)<=0x100000u&&u32(h+40)<=0x20000u&&!u32(h+44);
+        u32(h+36)<=0x100000u&&u32(h+40)<=0x20000u;
 }
 bool o2n_mp_probe(O2nMpRead read,void *ctx,uint32_t bytes,const uint8_t build[32],uint32_t *index_bytes) {
     uint8_t h[O2N_MP_HEADER];
@@ -25,6 +27,10 @@ bool o2n_mp_module(const O2nMpPack *p,uint32_t id,O2nMpModule *out) {
     const uint8_t *q=p->index+O2N_MP_HEADER+id*O2N_MP_MODULE;
     O2nMpModule m={u32(q),u32(q+4),u32(q+8),u32(q+12),u32(q+16),u32(q+20),u32(q+24),u32(q+28),{0}};
     memcpy(m.digest,q+32,32);*out=m;return true;
+}
+uint32_t o2n_mp_indirect(const O2nMpPack *p) {
+    if(!p||!p->index||memcmp(p->index,O2N_MP_MAGIC_INDIRECT,8))return O2N_MP_NONE;
+    return u32(p->index+44);
 }
 static const uint8_t *row(const O2nMpPack *p,uint32_t id) {return p->index+O2N_MP_HEADER+p->modules*O2N_MP_MODULE+id*O2N_MP_PROGRAM;}
 static bool role(const O2nMpPack *p,uint32_t id,uint32_t expected) {O2nMpModule m;return o2n_mp_module(p,id,&m)&&m.role==expected;}
@@ -52,9 +58,9 @@ bool o2n_mp_open(O2nMpPack *out,O2nMpRead read,void *ctx,uint32_t bytes,const ui
     for(uint32_t i=0;i<p.modules;i++) {
         O2nMpModule m;o2n_mp_module(&p,i,&m);
         bool guest=m.role==O2N_MP_TASK||m.role==O2N_MP_MESH;
-        if(m.role<1||m.role>6||m.off!=end||m.off>bytes||m.dksh<512||m.dksh>O2N_MP_MAX_DKSH||(m.dksh&255)||
+        if(m.role<1||m.role>(o2n_mp_indirect(&p)==O2N_MP_NONE?6u:7u)||m.off!=end||m.off>bytes||m.dksh<512||m.dksh>O2N_MP_MAX_DKSH||(m.dksh&255)||
             m.bind>508||m.c1>65536||(!guest&&(m.bind||m.c1))||(guest&&(m.bind<12||(m.bind-12)%8))||!nonzero(m.digest,32)||
-            (m.role==O2N_MP_COMPACT&&m.local!=1)||((m.role==O2N_MP_PREFIX||m.role==O2N_MP_SCATTER)&&m.local!=32)||
+            ((m.role==O2N_MP_COMPACT||m.role==O2N_MP_INDIRECT)&&m.local!=1)||((m.role==O2N_MP_PREFIX||m.role==O2N_MP_SCATTER)&&m.local!=32)||
             m.shared>49152||m.scratch>(m.role==O2N_MP_VERTEX?0x20000u:0x100000u)||
             (m.role==O2N_MP_VERTEX?(m.local||m.shared):(!m.local||m.local>32))||
             m.dksh+m.bind+m.c1>bytes-m.off) return false;
@@ -63,6 +69,8 @@ bool o2n_mp_open(O2nMpPack *out,O2nMpRead read,void *ctx,uint32_t bytes,const ui
         if(i+1<p.modules)end=align256(end);
     }
     if(end!=bytes||cs!=p.cs_scratch||vs!=p.vs_scratch||!role(&p,p.compact,O2N_MP_COMPACT)||!role(&p,p.prefix,O2N_MP_PREFIX)||!role(&p,p.scatter,O2N_MP_SCATTER))return false;
+    uint32_t indirect=o2n_mp_indirect(&p);
+    if(indirect!=O2N_MP_NONE&&!role(&p,indirect,O2N_MP_INDIRECT))return false;
     for(uint32_t i=0;i<p.programs;i++) {
         const uint8_t *q=row(&p,i);O2nMpProgram f;program(q,&f);O2nMeshBatch batch;
         if(!f.mesh_key||!f.pixel_key||u32(q+68)||!nonzero(f.pixel_sha256,32)||!nonzero(f.pixel_entry_sha256,32)||f.primitive_mode>1||

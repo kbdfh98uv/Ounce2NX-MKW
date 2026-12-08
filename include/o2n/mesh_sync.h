@@ -7,7 +7,8 @@
  * not merely a stronger shader memory barrier. Unknown edges fail closed. */
 enum {
     O2N_MS_ENTRY, O2N_MS_TASK_COMPACT, O2N_MS_COMPACT_MESH,
-    O2N_MS_MESH_PREFIX, O2N_MS_PREFIX_SCATTER, O2N_MS_SCATTER_DRAW
+    O2N_MS_MESH_PREFIX, O2N_MS_PREFIX_SCATTER, O2N_MS_SCATTER_DRAW,
+    O2N_MS_INDIRECT_PREPARE
 };
 typedef struct { DkBarrier mode; uint32_t flags; } O2nMsBarrier;
 typedef struct { uint64_t full,primitives,l2,relaxed_entries; } O2nMsStats;

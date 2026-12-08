@@ -1,4 +1,5 @@
 #include "o2n/mesh_exec.h"
+#include "o2n/mesh_indirect.h"
 #include <string.h>
 
 static uint32_t rd32(const uint8_t *p) {
@@ -82,20 +83,24 @@ static void barrier(O2nMeStream *s,unsigned edge,bool relaxed_entry) {
     dkCmdBufBarrier(s->cb,b.mode,b.flags);
     o2n_ms_count(&s->sync,b,edge);
 }
-bool o2n_me_batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
-                          uint32_t *consumed,bool relaxed_entry) {
+static bool batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
+                          uint32_t *consumed,bool relaxed_entry,const O2nMbExtent *source) {
     if(!consumed)return false;
     *consumed=0;
     if(!m||!m->pack||!m->upload||!s||!s->cb||!d)return false;
-    if(!d->tasks)return true;
+    if(!source&&!d->tasks)return true;
     O2nMpProgram p;O2nMeshBatch b;
+    if(source&&(!o2n_mi_source(source->addr,source->size,source->reserved,d->arena.addr,d->arena.size)||
+        d->arena.size<=O2N_MI_PARAMS||d->tasks||d->first_task))return false;
     if(!d->pixel||!d->pixel->shader||!dkShaderIsValid(d->pixel->shader)||
-       dkShaderGetStage(d->pixel->shader)!=DkStage_Fragment||d->first_task>UINT32_MAX-(d->tasks-1)||
+       dkShaderGetStage(d->pixel->shader)!=DkStage_Fragment||(!source&&d->first_task>UINT32_MAX-(d->tasks-1))||
        !span(d->arena,1)||d->arena.size>O2N_MESH_MAX_ARENA||
        !o2n_mp_find(m->pack,d->task_key,d->mesh_key,d->pixel_key,&p)||
        d->pixel->key!=p.pixel_key||memcmp(d->pixel->digest,p.pixel_entry_sha256,32)||
-       d->pixel->scratch>d->queue_scratch||!o2n_mesh_plan(&p.limits,d->tasks,d->arena.size,&b))return false;
+       d->pixel->scratch>d->queue_scratch||!o2n_mesh_plan(&p.limits,source?O2N_MESH_MAX_BATCH_TASKS:d->tasks,d->arena.size-(source?O2N_MI_PARAMS:0),&b))return false;
     const bool task=p.task!=O2N_MP_NONE;
+    uint32_t indirect=source?o2n_mp_indirect(m->pack):O2N_MP_NONE;
+    if(source){O2nMpModule h;if(indirect==O2N_MP_NONE||!o2n_mp_module(m->pack,indirect,&h)||h.role!=O2N_MP_INDIRECT||h.scratch>d->queue_scratch)return false;}
     /* Check selected scratch requirements up front; do not reject unrelated
      * large modules or allocate a partial set for a known undersized queue. */
     const uint32_t ids[]={p.mesh,p.vertex,m->pack->prefix,m->pack->scatter,p.task,m->pack->compact};
@@ -107,7 +112,8 @@ bool o2n_me_batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
     const O2nMeResident *ms=o2n_me_module(m,p.mesh),*vs=o2n_me_module(m,p.vertex);
     const O2nMeResident *compact=task?o2n_me_module(m,m->pack->compact):NULL;
     const O2nMeResident *prefix=o2n_me_module(m,m->pack->prefix),*scatter=o2n_me_module(m,m->pack->scatter);
-    if(!ms||!vs||!prefix||!scatter||(task&&(!ts||!compact)))return false;
+    const O2nMeResident *prepare=source?o2n_me_module(m,indirect):NULL;
+    if(!ms||!vs||!prefix||!scatter||(task&&(!ts||!compact))||(source&&!prepare))return false;
     const O2nMeshLimits *l=&p.limits;
     uint32_t cap=b.mesh_capacity, corners=cap*l->primitives*l->topology;
     /* Two immutable uniform blocks. A single upload, no per-pass writeback. */
@@ -116,7 +122,9 @@ bool o2n_me_batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
     params[68]=l->topology;params[69]=task;params[70]=p.primitive_mode;
     O2nMbExtent par;
     if(!m->upload(m->ctx,params,sizeof params,&par)||!span(par,sizeof params)||overlap(par,d->arena))return false;
-    O2nMbExtent aux[9]={region(par,0,16),region(d->arena,b.payload,b.tasks*l->payload_bytes),
+    O2nMbExtent dynamic=source?region(d->arena,b.bytes,O2N_MI_PARAMS):par;
+    if(source&&overlap(par,*source))return false;
+    O2nMbExtent aux[9]={region(dynamic,0,16),region(d->arena,b.payload,b.tasks*l->payload_bytes),
         region(d->arena,b.counts,b.tasks*4),region(d->arena,b.map,cap*8),region(d->arena,b.args,64),
         region(d->arena,b.vertices,cap*l->vertices*l->vertex_stride),region(d->arena,b.primitives,cap*l->primitives*l->primitive_stride),
         region(d->arena,b.indices,corners*4),region(d->arena,b.mesh_counts,cap*4)};
@@ -128,11 +136,23 @@ bool o2n_me_batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
     /* Entry Full orders reuse of the scratch and earlier graphics consumers.
      * The caller still owns all other NVN resource hazards. */
     if(s->observe&&!s->observe(s->observe_ctx,s->cb,O2N_ME_TOUCH_COMPUTE,false))return false;
-    barrier(s,O2N_MS_ENTRY,relaxed_entry);
+    barrier(s,O2N_MS_ENTRY,source?false:relaxed_entry);
     O2nMbBinds helper={0};
+    if(source){
+        /* The original source is never sent to the command processor.
+         * Sanitize on GPU; dynamic params are aligned, separate from args. */
+        ubo(&helper,0,region(par,0,16));ubo(&helper,1,region(par,256,32));
+        ssbo(&helper,0,region(*source,0,8));ssbo(&helper,1,region(dynamic,0,16));
+        ssbo(&helper,2,region(dynamic,256,32));ssbo(&helper,3,region(d->arena,b.args+64,16));
+        if(!compute(s,prepare,&helper))goto fail;
+        dkCmdBufDispatchCompute(s->cb,1,1,1);
+        barrier(s,O2N_MS_INDIRECT_PREPARE,false);
+        memset(&helper,0,sizeof helper);
+    }
     if(task){
         if(!compute(s,ts,&tbind))goto fail;
-        dkCmdBufDispatchCompute(s->cb,b.tasks,1,1);
+        if(source)dkCmdBufDispatchComputeIndirect(s->cb,d->arena.addr+b.args+64);
+        else dkCmdBufDispatchCompute(s->cb,b.tasks,1,1);
         barrier(s,O2N_MS_TASK_COMPACT,false);
         ubo(&helper,0,aux[0]);ssbo(&helper,0,aux[2]);ssbo(&helper,1,aux[3]);ssbo(&helper,2,aux[4]);
         if(!compute(s,compact,&helper))goto fail;
@@ -141,16 +161,18 @@ bool o2n_me_batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
     }
     if(!compute(s,ms,&mbind))goto fail;
     if(task)dkCmdBufDispatchComputeIndirect(s->cb,aux[4].addr);
+    else if(source)dkCmdBufDispatchComputeIndirect(s->cb,d->arena.addr+b.args+64);
     else dkCmdBufDispatchCompute(s->cb,b.tasks,1,1);
     barrier(s,O2N_MS_MESH_PREFIX,false);
     memset(&helper,0,sizeof helper);
-    ubo(&helper,0,region(par,256,32));ssbo(&helper,0,aux[8]);ssbo(&helper,1,offsets);ssbo(&helper,4,aux[4]);
+    ubo(&helper,0,region(dynamic,256,32));ssbo(&helper,0,aux[8]);ssbo(&helper,1,offsets);ssbo(&helper,4,aux[4]);
     if(!compute(s,prefix,&helper))goto fail;
     dkCmdBufDispatchCompute(s->cb,1,1,1);
     barrier(s,O2N_MS_PREFIX_SCATTER,false); /* dispatch grid unchanged since compact */
     ssbo(&helper,2,aux[7]);ssbo(&helper,3,indices);
     if(!compute(s,scatter,&helper))goto fail;
     if(task)dkCmdBufDispatchComputeIndirect(s->cb,aux[4].addr);
+    else if(source)dkCmdBufDispatchComputeIndirect(s->cb,d->arena.addr+b.args+64);
     else dkCmdBufDispatchCompute(s->cb,b.tasks,1,1);
     barrier(s,O2N_MS_SCATTER_DRAW,false); /* indirect draw args and geometry */
     if(s->observe&&!s->observe(s->observe_ctx,s->cb,O2N_ME_TOUCH_GRAPHICS,p.primitive_mode!=0))goto fail;
@@ -160,11 +182,18 @@ bool o2n_me_batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
     dkCmdBufBindStorageBuffers(s->cb,DkStage_Vertex,0,vertex,p.primitive_mode?3:1);
     dkCmdBufBindIdxBuffer(s->cb,DkIdxFormat_Uint32,indices.addr);
     dkCmdBufDrawIndexedIndirect(s->cb,l->topology==2?DkPrimitive_Lines:DkPrimitive_Triangles,aux[4].addr+32);
-    *consumed=b.tasks;return true;
+    *consumed=source?0:b.tasks;return true;
 fail:
     o2n_me_invalidate(s);return false;
 }
 
+bool o2n_me_indirect(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,O2nMbExtent source) {
+    uint32_t unused;
+    return batch_ordered(m,s,d,&unused,false,&source);
+}
+bool o2n_me_batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed,bool relaxed_entry) {
+    return batch_ordered(m,s,d,consumed,relaxed_entry,NULL);
+}
 bool o2n_me_batch(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed) {
     return o2n_me_batch_ordered(m,s,d,consumed,false);
 }

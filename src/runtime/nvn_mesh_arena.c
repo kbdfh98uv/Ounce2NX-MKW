@@ -141,6 +141,12 @@ bool o2n_ma_batch(O2nMaArena *a,O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *
     if(d->tasks)a->geometry_idle=false;
     return o2n_me_batch_ordered(m,s,&x,consumed,relaxed);
 }
+bool o2n_ma_indirect(O2nMaArena *a,O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,O2nMbExtent source) {
+    if(!recording(a)||!m||m->ctx!=a||m->alloc_code!=o2n_ma_code||m->upload!=o2n_ma_upload||
+       m->upload_static!=o2n_ma_upload_static||!s||s->cb!=a->cb||!d)return false;
+    O2nMeDraw x=*d;x.arena=a->geom;a->geometry_idle=false;
+    return o2n_me_indirect(m,s,&x,source);
+}
 bool o2n_ma_fini(O2nMaArena *a) {
     if(!live(a)||a->active>=0||!o2n_ma_poll(a))return false;
     for(unsigned i=0;i<a->cfg.pages;i++)if(a->pages[i].phase!=FREE)return false;

@@ -29,7 +29,8 @@ HEADER, MODULE, PROGRAM = 112, 64, 136
 MAX_MODULES, MAX_PROGRAMS, MAX_FILE, MAX_DKSH = 256,512,256<<20,8<<20
 NONE=0xffffffff
 TASK,MESH,VERTEX,COMPACT,PREFIX,SCATTER=range(1,7)
-PIXEL=7 # external conventional module only
+INDIRECT=7
+PIXEL=8 # external conventional module only
 STEM=re.compile(r'(ts|ms)-([0-9a-f]{16})-([0-9a-f]{64})')
 
 def sha(data): return hashlib.sha256(data).digest()
@@ -144,7 +145,7 @@ def pixel_entry(path,key):
                     return sha(entry)
     raise ValueError('pixel key absent from conventional pack')
 
-def write_pack(out,build,modules,programs,helpers):
+def write_pack(out,build,modules,programs,helpers,indirect=None):
     n=HEADER+MODULE*len(modules)+PROGRAM*len(programs);at=align(n);records=[]
     for i,m in enumerate(modules):
         records.append(struct.pack('<8I32s',m['role'],at,m['dksh'],m['bind'],m['c1'],m['scratch'],m['shared'],m['local'],m['digest']))
@@ -152,7 +153,7 @@ def write_pack(out,build,modules,programs,helpers):
         if i+1<len(modules):at=align(at)
     if at>MAX_FILE:raise ValueError('pack exceeds 256 MiB cap')
     cs=max(m['scratch'] for m in modules if m['role']!=VERTEX);vs=max(m['scratch'] for m in modules if m['role']==VERTEX)
-    hdr=struct.pack('<8s10I32s',MAGIC,len(modules),len(programs),n,at,*helpers,cs,vs,0,build)
+    hdr=struct.pack('<8s10I32s',MAGIC if indirect is None else b'O2NMSPK2',len(modules),len(programs),n,at,*helpers,cs,vs,0 if indirect is None else indirect,build)
     with out.open('xb') as f:
         index=b''.join(records)+b''.join(programs)
         f.write(hdr);f.write(sha(hdr+index));f.write(index)
@@ -195,6 +196,11 @@ def build(manifest,capture,glsl,wrapped,uam,dest):
         tmp=pathlib.Path(tmp);stage=tmp/'result';stage.mkdir();b=Builder(uam,tmp)
         helpers=tuple(b.add(role,(ROOT/'src/runtime/shaders'/name).read_bytes(),local=threads)
                       for role,name,threads in ((COMPACT,'mesh_compact.comp',1),(PREFIX,'mesh_finalize_prefix.comp',32),(SCATTER,'mesh_finalize_scatter.comp',32)))
+        # v2 is explicit: reference ABI {count, first}, not certified SDK ABI.
+        indirect=None
+        if spec.get('indirect_abi') is not None:
+            if spec['indirect_abi']!='count-first-u32-reference':raise ValueError('unknown indirect ABI')
+            indirect=b.add(INDIRECT,(ROOT/'src/runtime/shaders/mesh_indirect.comp').read_bytes(),local=1)
         cache={};programs={};evidence=[];pixel_entries={}
         def guest(stem,st,role):
             m=STEM.fullmatch(stem)
@@ -222,8 +228,8 @@ def build(manifest,capture,glsl,wrapped,uam,dest):
             fields=[limits[k] for k in ('children','payload_bytes','vertices','primitives','topology','vertex_stride','primitive_stride')]
             programs[key]=struct.pack('<3Q12I32s32s',*key,ti,mi,vi,*fields,vc['primitive_mode'],0,psha,phash)
             evidence.append(dict(task=p['task'],mesh=p['mesh'],pixel_key=p['pixel_key'],pixel_sha256=psha.hex(),pixel_entry_sha256=phash.hex(),evidence=p['evidence'],modules=[ti,mi,vi]))
-        out=stage/'shaders.mesh.pack';n,size,cs,vs=write_pack(out,buildid,b.modules,[programs[k] for k in sorted(programs)],helpers)
-        receipt=dict(schema=1,runtime_ready=False,main_build_id=buildid.hex(),pack_sha256=file_sha(out),file_bytes=size,index_bytes=n,
+        out=stage/'shaders.mesh.pack';n,size,cs,vs=write_pack(out,buildid,b.modules,[programs[k] for k in sorted(programs)],helpers,indirect)
+        receipt=dict(schema=1,indirect_abi=spec.get('indirect_abi'),runtime_ready=False,main_build_id=buildid.hex(),pack_sha256=file_sha(out),file_bytes=size,index_bytes=n,
                      compiler_sha256=b.compiler_sha,compiled_sources=len(b.compiled),unique_modules=len(b.modules),program_count=len(programs),cs_scratch=cs,vs_scratch=vs,
                      programs=evidence,modules=[{k:(v.hex() if isinstance(v,bytes) else v) for k,v in m.items() if k!='blob'} for m in b.modules],
                      gates=['actual original program/link evidence must be reviewed','UAM physical bindings and GLSL-to-external-pixel compilation correspondence not verified','runtime loader/arena/queue and hardware certification pending'])
