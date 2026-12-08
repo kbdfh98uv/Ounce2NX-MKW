@@ -39,3 +39,5 @@ The upstream snapshots report results on PC/Mac; none establishes gameplay, memo
 ## PACGA implementation and actual NSO scan
 
 [PACGA evidence](pacga.md): native compatibility mix, actual SDK context-use observations, full current C scan and successful host apply on all five local 1.8.0 NSOs. Physical validation remains pending.
+
+- [Key local research index (2026-12-08)](local-research-2026-12-08.md): private archive fingerprint, shader census and incomplete CPU research, with explicit limitations.

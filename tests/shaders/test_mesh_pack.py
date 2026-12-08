@@ -126,6 +126,20 @@ class MeshPack(unittest.TestCase):
             b=C.create_string_buffer(n);self.assertTrue(self.lib.o2n_mp_load(C.byref(p),i,b,n));self.assertEqual(mp.sha(b.raw),bytes(m.digest));self.assertEqual(reads[-1],(m.off,n));self.assertFalse(self.lib.o2n_mp_load(C.byref(p),i,b,n-1))
             if m.role==mp.TASK:self.assertEqual(m.c1,256)
         self.assertEqual(mp.pixel_entry(self.fx.p/'shaders.pack',11),mp.sha((self.fx.p/'shaders.fix.pack').read_bytes()[32:]))
+    def test_optional_indirect_v2(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Fixture(pathlib.Path(tmp));f.spec['indirect_abi']='count-first-u32-reference';f.save()
+            receipt=f.build();data=(f.p/'out/shaders.mesh.pack').read_bytes()
+            self.assertEqual(data[:8],b'O2NMSPK2')
+            self.assertEqual(receipt['indirect_abi'],'count-first-u32-reference')
+            ok,p,buf,read,_=self.reader(data);self.assertTrue(ok)
+            helper=struct.unpack_from('<I',data,44)[0];m=Module()
+            self.assertTrue(self.lib.o2n_mp_module(C.byref(p),helper,C.byref(m)))
+            self.assertEqual(m.role,mp.INDIRECT);self.assertEqual(m.local,1)
+            for magic,ident in ((b'O2NMSPK1',helper),(b'O2NMSPK2',0xffffffff),(b'O2NMSPK2',p.compact)):
+                b=bytearray(data);b[:8]=magic;struct.pack_into('<I',b,44,ident)
+                b[80:112]=mp.sha(b[:80]+b[112:struct.unpack_from('<I',b,16)[0]])
+                self.assertFalse(self.reader(b)[0])
     def test_reject_index_and_lazy_payload(self):
         d=self.data;self.assertFalse(self.reader(d,bytes(32))[0]);self.assertFalse(self.reader(d,cap=1)[0]);self.assertFalse(self.reader(d[:-1])[0])
         for off in (0,8,12,16,20,24,28,32,36,40,44,48,80,84,88,92,96,100,104,108,*range(mp.HEADER,mp.HEADER+32,4)):

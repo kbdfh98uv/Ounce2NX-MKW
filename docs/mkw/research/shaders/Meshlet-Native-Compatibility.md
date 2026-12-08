@@ -77,3 +77,7 @@ Use shader-venv Python for Zstandard when needed. Output must stay outside publi
 ## Native Mesh Synchronization Optimization
 
 [Maxwell dependency edges and retired arena acquisition](mesh-synchronization.md). Default barriers retained; experimental entry downgrade requires all earlier leases retired and independently ordered guest hazards. Same-queue fence queries stop at the first available page. Host policy/arena test passed; hardware not certified.
+
+## Native Mesh Indirect Execution
+
+[Bounded GPU indirect preparation](mesh-indirect-execution.md): optional v2 private pack, count/first validation, dynamic parameter blocks and protected indirect dispatch. Real NVN replay remains diagnostic-only. [Key private research index](../local-research-2026-12-08.md).

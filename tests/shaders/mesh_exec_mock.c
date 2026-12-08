@@ -1,5 +1,6 @@
 /* Real Deko3D declarations, mocked implementation. No GPU execution. */
 #include "o2n/mesh_session.h"
+#include "o2n/mesh_indirect.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,7 +34,8 @@ static char events[32];static unsigned event_count;
 static O2nMeResident resident_store[O2N_MP_MAX_MODULES],*resident=resident_store;
 static O2nMpPack pack;static O2nMpProgram program;static O2nMeshBatch batch;
 static O2nMbExtent arena={0x10000000u,1u<<20,0};
-static bool task;
+static bool task,indirect_test;
+static O2nMbExtent dynamic_param,input={0x90000000u,8,0};
 static unsigned first_task;
 static void event(char c){assert(event_count<sizeof events-1);events[event_count++]=c;events[event_count]=0;}
 static bool read_at(void *ctx,uint32_t off,void *out,size_t n){(void)ctx;reads++;if(off>file_bytes||n>file_bytes-off)return false;memcpy(out,file+off,n);return true;}
@@ -57,20 +59,25 @@ static void check_guest(unsigned id){
     uint32_t off[]={0,batch.payload,batch.counts,batch.map,batch.args,batch.vertices,batch.primitives,batch.indices,batch.mesh_counts};
     uint32_t len[]={16,batch.tasks*l->payload_bytes,batch.tasks*4,cap*8,64,cap*l->vertices*l->vertex_stride,cap*l->primitives*l->primitive_stride,cap*l->primitives*l->topology*4,cap*4};
     const O2nMeResident *r=resident+id;
-    for(unsigned i=12;i<r->plan_bytes;i+=8){const uint8_t*p=r->plan+i;unsigned a=p[4]|(unsigned)p[5]<<8;if(p[2]==7)check(p[0]?ssbo[p[1]]:ubo[p[1]],a?arena.addr+off[a]:param.addr,len[a]);else if(p[2]==2)check(ubo[p[1]],r->c1.addr,r->c1.size);}
+    for(unsigned i=12;i<r->plan_bytes;i+=8){const uint8_t*p=r->plan+i;unsigned a=p[4]|(unsigned)p[5]<<8;if(p[2]==7)check(p[0]?ssbo[p[1]]:ubo[p[1]],a?arena.addr+off[a]:(indirect_test?dynamic_param.addr:param.addr),len[a]);else if(p[2]==2)check(ubo[p[1]],r->c1.addr,r->c1.size);}
 }
 static char dispatch(bool indirect,uint32_t n){
     const O2nMeshLimits*l=&program.limits;uint32_t cap=batch.mesh_capacity;
     assert(current);
-    if(task&&current==&resident[program.task].shader){assert(!indirect&&n==batch.tasks);check_guest(program.task);return 'T';}
-    if(current==&resident[pack.compact].shader){assert(task&&!indirect&&n==1);check(ubo[0],param.addr,16);check(ssbo[0],arena.addr+batch.counts,batch.tasks*4);check(ssbo[1],arena.addr+batch.map,cap*8);check(ssbo[2],arena.addr+batch.args,64);return 'C';}
-    if(current==&resident[program.mesh].shader){assert(indirect==task&&(indirect||n==batch.tasks));check_guest(program.mesh);return 'M';}
-    check(ubo[0],param.addr+256,32);check(ssbo[0],arena.addr+batch.mesh_counts,cap*4);check(ssbo[1],arena.addr+batch.prefix,cap*4);check(ssbo[4],arena.addr+batch.args,64);
+    if(indirect_test&&current==&resident[o2n_mp_indirect(&pack)].shader){
+        assert(!indirect&&n==1);check(ubo[0],param.addr,16);check(ubo[1],param.addr+256,32);
+        check(ssbo[0],input.addr,8);check(ssbo[1],dynamic_param.addr,16);
+        check(ssbo[2],dynamic_param.addr+256,32);check(ssbo[3],arena.addr+batch.args+64,16);return 'I';
+    }
+    if(task&&current==&resident[program.task].shader){assert(indirect_test?indirect:(!indirect&&n==batch.tasks));check_guest(program.task);return 'T';}
+    if(current==&resident[pack.compact].shader){assert(task&&!indirect&&n==1);check(ubo[0],indirect_test?dynamic_param.addr:param.addr,16);check(ssbo[0],arena.addr+batch.counts,batch.tasks*4);check(ssbo[1],arena.addr+batch.map,cap*8);check(ssbo[2],arena.addr+batch.args,64);return 'C';}
+    if(current==&resident[program.mesh].shader){assert(indirect==(task||indirect_test)&&(indirect||n==batch.tasks));check_guest(program.mesh);return 'M';}
+    check(ubo[0],(indirect_test?dynamic_param.addr:param.addr)+256,32);check(ssbo[0],arena.addr+batch.mesh_counts,cap*4);check(ssbo[1],arena.addr+batch.prefix,cap*4);check(ssbo[4],arena.addr+batch.args,64);
     if(current==&resident[pack.prefix].shader){assert(!indirect&&n==1);return 'X';}
-    assert(current==&resident[pack.scatter].shader&&indirect==task&&(indirect||n==batch.tasks));check(ssbo[2],arena.addr+batch.indices,cap*l->primitives*l->topology*4);check(ssbo[3],arena.addr+batch.draw_indices,cap*l->primitives*l->topology*4);return 'S';
+    assert(current==&resident[pack.scatter].shader&&indirect==(task||indirect_test)&&(indirect||n==batch.tasks));check(ssbo[2],arena.addr+batch.indices,cap*l->primitives*l->topology*4);check(ssbo[3],arena.addr+batch.draw_indices,cap*l->primitives*l->topology*4);return 'S';
 }
 void dkCmdBufDispatchCompute(DkCmdBuf c,uint32_t x,uint32_t y,uint32_t z){assert(c==cb&&y==1&&z==1&&x);event(dispatch(false,x));}
-void dkCmdBufDispatchComputeIndirect(DkCmdBuf c,DkGpuAddr a){assert(c==cb&&a==arena.addr+batch.args);event(dispatch(true,0));}
+void dkCmdBufDispatchComputeIndirect(DkCmdBuf c,DkGpuAddr a){assert(c==cb);bool initial=indirect_test&&(!task||current==&resident[program.task].shader);assert(a==arena.addr+batch.args+(initial?64u:0u));event(dispatch(true,0));}
 void dkCmdBufBindIdxBuffer(DkCmdBuf c,DkIdxFormat f,DkGpuAddr a){assert(c==cb&&f==DkIdxFormat_Uint32);index_addr=a;}
 void dkCmdBufDrawIndexedIndirect(DkCmdBuf c,DkPrimitive p,DkGpuAddr a){assert(c==cb&&p==DkPrimitive_Triangles&&a==arena.addr+batch.args+32&&index_addr==arena.addr+batch.draw_indices);assert(graphics[0]==&resident[program.vertex].shader&&graphics[1]);check(vbuf[0],arena.addr+batch.vertices,batch.mesh_capacity*program.limits.vertices*program.limits.vertex_stride);if(program.primitive_mode){check(vbuf[1],arena.addr+batch.indices,batch.mesh_capacity*program.limits.primitives*program.limits.topology*4);check(vbuf[2],arena.addr+batch.primitives,batch.mesh_capacity*program.limits.primitives*program.limits.primitive_stride);}event('D');}
 static uint8_t *read_file(const char *path,uint32_t *n){FILE*f=fopen(path,"rb");assert(f);assert(!fseek(f,0,SEEK_END));long len=ftell(f);assert(len>0&&len<INT32_MAX);rewind(f);uint8_t*b=malloc((size_t)len);assert(b&&fread(b,1,(size_t)len,f)==(size_t)len);fclose(f);*n=(uint32_t)len;return b;}
@@ -197,7 +204,21 @@ int main(int argc,char**argv){
     assert(o2n_mp_find(&pack,0,dk,12,&program));assert(o2n_me_pixel(&direct,&program,&pixel,0,ed,edn));
     O2nMbStage state={0};O2nMbPrivate priv={0};O2nMeDraw draw={tk,mk,11,100,256,512,arena,&state,&state,&priv,&priv,&p};
     unsigned before=reads;uint32_t n=99;
-    if(mode==8){sync_tests(&modules,&stream,&draw);}
+    if(mode==9){
+        indirect_test=true;draw.tasks=draw.first_task=0;
+        assert(!o2n_me_indirect(&modules,&stream,&draw,(O2nMbExtent){arena.addr,8,0})&&!event_count);
+        if(o2n_mp_indirect(&pack)==O2N_MP_NONE){assert(!o2n_me_indirect(&modules,&stream,&draw,input)&&!event_count);}
+        else for(unsigned i=0;i<2;i++){
+            task=i==0;
+            if(!task){draw.task_key=0;draw.mesh_key=dk;draw.pixel_key=12;draw.pixel=&direct;}
+            assert(o2n_mp_find(&pack,draw.task_key,draw.mesh_key,draw.pixel_key,&program));
+            assert(o2n_mesh_plan(&program.limits,O2N_MESH_MAX_BATCH_TASKS,arena.size-O2N_MI_PARAMS,&batch));
+            dynamic_param=(O2nMbExtent){arena.addr+batch.bytes,O2N_MI_PARAMS,0};
+            event_count=0;assert(o2n_me_indirect(&modules,&stream,&draw,input));
+            assert(!strcmp(events,task?"FIFTPCFMPXPSFD":"FIFMPXPSFD"));
+        }
+    }
+    else if(mode==8){sync_tests(&modules,&stream,&draw);}
     else if(mode>=6){session_tests(argv[1],build,&draw,mode);}
     else if(mode>=4){arena_tests(&modules,&stream,&draw,mode);}
     else if(mode==0){

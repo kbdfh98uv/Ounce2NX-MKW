@@ -23,6 +23,8 @@ class Execution(unittest.TestCase):
                         'tests/shaders/mesh_exec_mock.c','src/runtime/nvn_mesh_exec.c','src/runtime/nvn_mesh_bind.c','src/runtime/nvn_mesh_arena.c','src/runtime/nvn_mesh_session.c','src/common/mesh_nvn.c',
                         'src/common/mesh_binding.c','src/common/mesh_pack.c','src/common/mesh_plan.c','src/common/codec.c','src/common/util.c',
                         '-o',str(cls.exe)],cwd=ROOT,check=True)
+        f.spec['indirect_abi']='count-first-u32-reference';f.save();f.build('indirect')
+        cls.indirect_pack=str(p/'indirect/shaders.mesh.pack')
         cls.args=[str(cls.exe),str(p/'out/shaders.mesh.pack'),str(p/'pixel-task'),str(p/'pixel-direct'),str(p/'pixel-vertex-only')]+[f.stems[k].split('-')[1] for k in ('ts','ms','direct')]
     @classmethod
     def tearDownClass(cls):cls.tmp.cleanup()
@@ -34,6 +36,9 @@ class Execution(unittest.TestCase):
     def test_service_session_file_to_fence(self):subprocess.run(self.args+['6'],check=True)
     def test_uncertain_submit_quarantine(self):subprocess.run(self.args+['7'],check=True)
     def test_qualified_sync_and_retirement(self):subprocess.run(self.args+['8'],check=True)
+    def test_indirect_v1_rejected_and_v2_recorded(self):
+        subprocess.run(self.args+['9'],check=True)
+        args=self.args.copy();args[1]=self.indirect_pack;subprocess.run(args+['9'],check=True)
     def test_corruption_driver_and_upload_failure(self):subprocess.run(self.args+['2'],check=True)
 
 if __name__=='__main__':unittest.main(verbosity=2)
