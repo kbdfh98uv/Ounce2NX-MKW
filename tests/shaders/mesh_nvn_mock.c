@@ -1,4 +1,5 @@
 #include "o2n/mesh_nvn.h"
+#include "o2n/mesh_binding.h"
 #include "o2n/mesh_restore.h"
 #include "o2n/nvn_cmd.h"
 #include <assert.h>
@@ -75,6 +76,15 @@ static void file_test(const char*path,const char*pixel,uint64_t ts,uint64_t ms,u
     static const uint8_t build[32]={0xd0,0x0e,0x4f,0x39,0x9e,0x41,0x1d,0x06,0x13,0xaa,0x8d,0x26,0xb1,0xc0,0x2f,0xef};
     O2nMnPack f={0};uint8_t bad[32]={1};assert(!o2n_mn_open(&f,path,bad)&&f.tried&&!f.file&&!f.index);assert(!o2n_mn_open(&f,path,build));o2n_mn_close(&f);
     assert(o2n_mn_open(&f,path,build)&&f.file&&f.index&&f.pack.programs==3&&f.index_bytes==112+64*f.pack.modules+136*3);
+    uint8_t receipt[O2N_MN_ACT_BYTES]={0};memcpy(receipt,"O2NMACT1",8);memcpy(receipt+8,(uint8_t*)f.index+48,32);memcpy(receipt+40,(uint8_t*)f.index+80,32);
+    uint64_t keys0[]={ts,ms,11};for(unsigned k=0;k<3;k++)for(unsigned i=0;i<8;i++)receipt[72+k*8+i]=(uint8_t)(keys0[k]>>(8*i));
+    O2nMnActivation act={0};O2nMnSelection approved={.key={ts,ms,11}};
+    assert(!o2n_mn_allowed(&act,&approved)&&!o2n_mn_authorize(&act,&f,receipt,sizeof receipt-1));
+    assert(o2n_mn_authorize(&act,&f,receipt,sizeof receipt)&&o2n_mn_allowed(&act,&approved));
+    approved.invalid=1;assert(!o2n_mn_allowed(&act,&approved));approved.invalid=0;approved.key[2]++;assert(!o2n_mn_allowed(&act,&approved));
+    for(unsigned i=0;i<72;i++){receipt[i]^=1;assert(!o2n_mn_authorize(&act,&f,receipt,sizeof receipt)&&!act.enabled);receipt[i]^=1;}
+    receipt[88]^=0x80;assert(!o2n_mn_authorize(&act,&f,receipt,sizeof receipt));receipt[88]^=0x80;
+    assert(o2n_mn_authorize(&act,&f,receipt,sizeof receipt));
     void *ix=f.index;assert(o2n_mn_open(&f,path,build)&&f.index==ix&&!o2n_mn_open(&f,path,bad));
     O2nMnSelection s={0};o2n_mn_set(&s,0,ts,true);o2n_mn_set(&s,1,ms,true);o2n_mn_set(&s,2,11,true);
     const O2nMpProgram *p=o2n_mn_select(&s,&f.pack);assert(p&&p->task_key==ts&&p->mesh_key==ms&&p->pixel_key==11);
@@ -91,4 +101,14 @@ static void file_test(const char*path,const char*pixel,uint64_t ts,uint64_t ms,u
     assert(trace.used==O2N_MN_TRACE_MAX);tuple[2]=1000;assert(!o2n_mn_trace_once(&trace,tuple,0xc2,1)&&trace.full);
     o2n_mn_close(&f);assert(!f.file&&!f.index&&!f.tried);assert(o2n_mn_open(&f,path,build));o2n_mn_close(&f);
 }
-int main(int argc,char **argv){assert(argc==7);uint64_t ts=strtoull(argv[3],NULL,16),ms=strtoull(argv[4],NULL,16),direct=strtoull(argv[5],NULL,16);switch(atoi(argv[6])){case 0:file_test(argv[1],argv[2],ts,ms,direct);break;case 1:record_test();break;case 2:bind_test(ts,ms,direct);break;default:assert(0);}return 0;}
+static bool mapped(void *ctx,uint64_t a,uint32_t n){(void)ctx;return a>=0x1000&&a<=0x2000&&n<=0x2000-a;}
+static void ranges_test(void){
+    uint8_t p[]={'O','2','N','M','R','B','0','1',7,3,0,0, 0,0,1,0,0,0,0,0, 0,1,5,0,1,0,0,0, 1,0,6,0,2,0,0,0};
+    O2nMbStage s={0};s.ubo[1]=(O2nMbExtent){0x1000,257,0};s.ssbo[2]=(O2nMbExtent){0x1800,1024,0};
+    assert(o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));
+    s.ssbo[7]=(O2nMbExtent){0x1fff,2,0};assert(!o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));s.ssbo[7]=(O2nMbExtent){0};
+    s.ubo[1].addr=0x1f00;assert(!o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));s.ubo[1].addr=0x1000;
+    p[14]=4;assert(!o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));p[14]=3;assert(!o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));p[14]=1;
+    p[28]=2;p[30]=8;assert(!o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));
+}
+int main(int argc,char **argv){assert(argc==7);uint64_t ts=strtoull(argv[3],NULL,16),ms=strtoull(argv[4],NULL,16),direct=strtoull(argv[5],NULL,16);switch(atoi(argv[6])){case 0:file_test(argv[1],argv[2],ts,ms,direct);break;case 1:record_test();break;case 2:bind_test(ts,ms,direct);break;case 3:ranges_test();break;default:assert(0);}return 0;}

@@ -46,3 +46,11 @@ bool o2n_mn_pixel_file(const O2nMpProgram *p,FILE *f,uint32_t offset,uint32_t by
 typedef struct { uint64_t key[3]; uint32_t mask, tag; } O2nMnTraceEntry;
 typedef struct { O2nMnTraceEntry entries[O2N_MN_TRACE_MAX]; uint32_t used; bool full; } O2nMnTrace;
 bool o2n_mn_trace_once(O2nMnTrace *t,const uint64_t keys[3],uint32_t mask,unsigned tag);
+
+/* Local opt-in, exact validated pack index and ONE program tuple. This is
+ * developer authorization, not evidence of guest ABI correctness. */
+#define O2N_MN_ACT_NAME "mesh-runtime.enable"
+#define O2N_MN_ACT_BYTES 96u
+typedef struct { uint64_t key[3]; bool enabled; } O2nMnActivation;
+bool o2n_mn_authorize(O2nMnActivation *out,const O2nMnPack *p,const void *receipt,size_t bytes);
+bool o2n_mn_allowed(const O2nMnActivation *a,const O2nMnSelection *s);

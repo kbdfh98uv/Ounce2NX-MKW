@@ -238,3 +238,34 @@ bool o2n_mb_banks(O2nMbBankCache *c,unsigned stage,unsigned mask,const O2nMbStag
     x.push=(mask&O2N_MB_BANK_PUSH)?c->push_extent:(O2nMbExtent){0};
     *out=x;return true;
 }
+
+static bool activation_extent(O2nMbExtent e,bool uniform,O2nMbMappedFn fn,void *ctx) {
+    if(!extent(e,uniform?0:1))return false;
+    uint32_t n=uniform?(e.size+255u)&~255u:e.size;
+    return fn(ctx,e.addr,n);
+}
+bool o2n_mb_activation_ranges(const uint8_t *p,size_t len,unsigned st,const O2nMbStage *s,
+                              O2nMbMappedFn mapped,void *ctx) {
+    unsigned banks;
+    if(!s||!mapped||!o2n_mb_bank_mask(p,len,st,&banks)||(banks&(O2N_MB_BANK_C2|O2N_MB_BANK_PUSH)))return false;
+    uint32_t u=0,b=0;
+    for(unsigned i=12;i<len;i+=8){
+        const uint8_t *r=p+i;unsigned src=r[2],a=rd16(r+4);
+        if(r[0]>1)return false;
+        switch(src){
+        case SUPPORT:case C0:case C1:case SCRATCH:break;
+        case UBO:if(r[0]||a>=16)return false;u|=1u<<a;break;
+        case SSBO:if(r[0]!=1||a>=slots(st))return false;b|=1u<<a;break;
+        default:return false;
+        }
+    }
+    /* C0 contains addresses of all logical SSBO slots, not just the
+       statically reflected subset. Validate every nonempty row. */
+    if(banks&O2N_MB_BANK_C0)for(unsigned i=0;i<slots(st);i++){
+        if(s->ssbo[i].reserved)return false;
+        if(s->ssbo[i].addr||s->ssbo[i].size)b|=1u<<i;
+    }
+    while(u){unsigned i=(unsigned)__builtin_ctz(u);u&=u-1;if(!activation_extent(s->ubo[i],true,mapped,ctx))return false;}
+    while(b){unsigned i=(unsigned)__builtin_ctz(b);b&=b-1;if(!activation_extent(s->ssbo[i],false,mapped,ctx))return false;}
+    return true;
+}

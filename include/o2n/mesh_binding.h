@@ -76,3 +76,11 @@ typedef struct {
 bool o2n_mb_banks(O2nMbBankCache *cache,unsigned stage,unsigned mask,const O2nMbStage *state,
                   const O2nMbRevision *rev,uint32_t base_instance,const O2nMbPush *push,
                   uint64_t push_rev,O2nMbUploadFn upload,void *ctx,O2nMbPrivate *out);
+
+/* First runtime activation: permit only support/C0/C1, explicitly bound
+ * live buffer spans and private scratch. Descriptor banks/handles and raw
+ * push require independent ABI/lifetime validation. Caller supplies a
+ * conservative physical mapping predicate; uniform size is rounded for HW. */
+typedef bool (*O2nMbMappedFn)(void *ctx,uint64_t addr,uint32_t bytes);
+bool o2n_mb_activation_ranges(const uint8_t *plan,size_t len,unsigned stage,
+                              const O2nMbStage *state,O2nMbMappedFn mapped,void *ctx);

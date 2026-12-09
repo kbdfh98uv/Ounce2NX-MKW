@@ -95,3 +95,20 @@ bool o2n_mn_trace_once(O2nMnTrace *t,const uint64_t keys[3],uint32_t mask,unsign
     }
     t->full=true;return false;
 }
+
+static uint64_t act_key(const uint8_t *p) {
+    uint64_t v=0;for(unsigned i=0;i<8;i++)v|=(uint64_t)p[i]<<(8*i);return v;
+}
+bool o2n_mn_authorize(O2nMnActivation *out,const O2nMnPack *p,const void *receipt,size_t bytes) {
+    if(!out)return false;
+    memset(out,0,sizeof *out);
+    if(!p||!p->file||!p->pack.index||p->index_bytes<O2N_MP_HEADER||!receipt||bytes!=O2N_MN_ACT_BYTES)return false;
+    const uint8_t *r=receipt,*h=p->pack.index;
+    if(memcmp(r,"O2NMACT1",8)||memcmp(r+8,h+48,32)||memcmp(r+40,h+80,32))return false;
+    O2nMpProgram program;uint64_t t=act_key(r+72),m=act_key(r+80),f=act_key(r+88);
+    if(!o2n_mp_find(&p->pack,t,m,f,&program))return false;
+    *out=(O2nMnActivation){{t,m,f},true};return true;
+}
+bool o2n_mn_allowed(const O2nMnActivation *a,const O2nMnSelection *s) {
+    return a&&a->enabled&&s&&!s->invalid&&!memcmp(a->key,s->key,sizeof a->key);
+}
