@@ -78,3 +78,6 @@ romfs-packed-staging/
 # Private mesh pack and receipt (game-derived data)
 shaders.mesh.pack
 mesh-pack.json
+
+# Local per-tuple experimental mesh authorization; never publish.
+mesh-runtime.enable

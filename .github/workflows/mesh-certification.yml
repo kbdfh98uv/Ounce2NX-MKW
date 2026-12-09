@@ -15,6 +15,7 @@ on:
       - 'src/common/mesh_*'
       - 'include/o2n/mesh_*'
       - 'tools/host/o2n_mesh_pack.py'
+      - 'tools/host/o2n_mesh_activate.py'
       - '.github/workflows/mesh-certification.yml'
 
 permissions:

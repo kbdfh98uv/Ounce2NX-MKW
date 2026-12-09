@@ -229,3 +229,7 @@ The next concrete actions, based on current evidence, are:
 5. Capture the first actual MKW boot, then work from the earliest reproducible blocker.
 
 Update this document when evidence changes. A checkbox is closed only when its acceptance evidence exists in the repository or in a referenced sanitized hardware report.
+
+## Latest mesh hardware evidence and activation
+
+Physical Switch V1, handheld/title override, no overclock: synthetic 256/256 PASS. See [runtime activation](research/shaders/mesh-runtime-activation.md) for sanitized metrics and narrow opt-in replay wiring; actual MKW ABI, shader pack and mixed replay remain open. No gameplay claim.

@@ -1,6 +1,6 @@
 # Native Mesh Hardware Certification
 
-**Status: test harness source implemented; Switch hardware not certified.** The real NVN mesh replay stays disabled.
+**Status: synthetic pipeline passed on physical Switch V1; real MKW ABI and replay not certified.** See [experimental runtime activation](mesh-runtime-activation.md).
 
 ## Standalone diagnostic
 
@@ -21,12 +21,12 @@ Copy `build/mesh-cert/switch/mesh-cert` to the SD card's `/switch/mesh-cert`. Op
 
 ## Evidence
 
-Local host: portable result verifier compiled with C11, -O2, -Wall -Wextra -Werror; 1,032 positive synthetic snapshots and 24 deliberate corruptions rejected. ASan and UBSan passed. NRO source passed syntax-only compilation using the uploaded actual deko3d declarations with local libnx/runtime declaration stubs (not a cross-build). Python pack generator syntax checked. No devkitA64/UAM installed locally; GitHub clone DNS failed. Actual NRO build, real shader compilation and console run remain pending. No FPS or frame-time improvement claimed.
+Local host: portable result verifier compiled with C11, -O2, -Wall -Wextra -Werror; 1,032 positive synthetic snapshots and 24 deliberate corruptions rejected. ASan and UBSan passed. NRO source passed syntax-only compilation using the uploaded actual deko3d declarations with local libnx/runtime declaration stubs (not a cross-build). Python pack generator syntax checked. No devkitA64/UAM installed locally; GitHub clone DNS failed. Follow-up CI [48181454933](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933) passed 66 host tests, real UAM and cross-build. Owner's physical handheld title-override run without overclock passed 256/256 synthetic cases. See the activation note for sanitized statistics. Real game shader compilation and mixed replay are still pending. No game FPS claim.
 
 ## Remaining gates
 
-1. Build NRO and complete runtime using actual devkitA64 and patched UAM; run full host mesh suites and public-tree check.
-2. Run conservative and candidate synthetic policies on Switch V1, record actual logs and GPU timestamps; exercise cross-queue retirement, long stress, and restoration with conventional compute/graphics in a separate test.
+1. Completed for the synthetic harness: actual devkitA64 and patched UAM, full 66-test mesh suite and public-tree check.
+2. Both synthetic policies passed on physical Switch V1. Exercise cross-queue retirement, long stress, and restoration with conventional compute/graphics in a separate test.
 3. Use the private research index to verify original NVN2 count/first layout, mapped resource lifetimes, task/mesh/pixel tuple and shader translation; compile the real private pack locally. No proprietary input in public CI.
 4. Enable an explicit real-replay opt-in only after the above and compare real geometry and memory, stock clocks and frame times. Real gameplay certification requires a race on the target console.
 
