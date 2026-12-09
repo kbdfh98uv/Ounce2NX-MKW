@@ -1,6 +1,8 @@
 """Exact one-tuple opt-in receipt against actual pack fixtures."""
 import importlib.util
 import pathlib
+import os
+import subprocess
 import tempfile
 import unittest
 from test_mesh_pack import Fixture, ROOT
@@ -34,6 +36,20 @@ class Activation(unittest.TestCase):
             pack.write_bytes(raw[:-1])
             with self.assertRaises(ValueError):
                 mod.make_receipt(pack,raw[48:80],keys)
+
+    @unittest.skipUnless(os.environ.get("O2N_DEKO_INCLUDE"), "Deko3D header path not supplied")
+    def test_actual_runtime_activation_route(self):
+        src = (ROOT / "src/runtime/nvn_dk.c").read_text()
+        start = src.index("static const char *mesh_activate_draw(")
+        end = src.index("\n}",start)+2
+        with tempfile.TemporaryDirectory() as tmp:
+            p=pathlib.Path(tmp)
+            (p/"activation_hook.h").write_text(src[start:end]+"\n")
+            exe=p/"activate"
+            subprocess.run(["cc","-std=c11","-O2","-Wall","-Wextra","-Werror","-Iinclude","-I"+tmp,
+                            "-isystem",os.environ["O2N_DEKO_INCLUDE"],"tests/shaders/mesh_activation_mock.c",
+                            "src/common/mesh_plan.c","-o",str(exe)],cwd=ROOT,check=True)
+            subprocess.run([str(exe)],check=True)
 
 if __name__ == "__main__":
     unittest.main()

@@ -27,3 +27,7 @@ The tool checks index dimensions, digest, exact tuple, every module digest and f
 ## Remaining blocker
 
 Obtain actual translated mesh/task/pixel linkage and per-tuple manifest from the verified local dump, audit the exact SDK masks and resource layout, then build and authorize the first compatible direct tuple. If every real tuple needs currently rejected resources, qualify and implement those with targeted tests before broadening activation. Cross-build and run physical mixed NVN replay, check command ring, queue retirement and ordinary draw restoration; only then expand indirect and descriptor/push/sparse paths. No boot or gameplay claim.
+
+## Private inventory limitation
+
+The owner-supplied report's programs.tsv has conventional vs/hs/ds/gs/ps columns only, and shaders.tsv lists 11,539 conventional stage rows (3,543 vs, 7,298 ps, 698 cs). The separate census identifies 19 mesh and 7 task keys, but those rows do not provide verified mesh/task/pixel linkage or translated bodies. No genuine tuple is authorized from these counts alone.

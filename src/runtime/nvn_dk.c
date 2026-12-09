@@ -7010,7 +7010,7 @@ static const char *mesh_activate_draw(NvnQueueHost *q,const O2nMnDraw *r,const O
     if(g_mesh_gpu.state==O2N_MNG_IDLE){g_mesh_record_errors=g_dk_errors;g_mesh_record_failed=false;}
     if(!o2n_mng_begin(&g_mesh_gpu,q->q,q->cb))return "arena busy or fault";
     g_mesh_gpu.stream.observe=mesh_observe;g_mesh_gpu.stream.observe_ctx=q;
-    O2nMbPrivate priv[2]={{0}};
+    O2nMbPrivate priv[2]={0};
     for(unsigned i=task?0:1;i<2;i++){
         unsigned st=O2N_MB_TASK+i;uint32_t id=i?p->mesh:p->task;
         const O2nMeResident *m=o2n_me_module(&g_mesh_gpu.modules,id);

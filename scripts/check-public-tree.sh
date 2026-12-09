@@ -41,6 +41,8 @@ for f in "${files[@]}"; do
             fail "game/package file is tracked: $f" ;;
         prod.keys|title.keys|dev.keys|keys.dat|keys.txt|keys.ini|*.keys)
             fail "key file is tracked: $f" ;;
+        mesh-runtime.enable|*/mesh-runtime.enable)
+            fail "local mesh activation receipt is tracked: $f" ;;
         games/*/local.ini|games/*/copied.json)
             fail "a profile's local paths are tracked: $f" ;;
         games/*.jpg|games/*.jpeg|games/*.png|games/*.bmp|games/*.webp)
