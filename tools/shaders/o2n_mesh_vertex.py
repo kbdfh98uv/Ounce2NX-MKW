@@ -39,7 +39,8 @@ def pixel_read_components(source, location):
     """
     pixel_inputs(source)
     clean = re.sub(r'/\*.*?\*/|//[^\n]*', '', source, flags=re.S)
-    if re.search(r'^\s*#\s*(?!(?:version|extension)\b)', clean, re.M):
+    directive = re.compile(r'[ \t]*#[ \t]*(?:version[ \t]+[0-9]+(?:[ \t]+core)?|extension[ \t]+[A-Za-z0-9_]+[ \t]*:[ \t]*(?:enable|require|warn|disable)|pragma[ \t]+optionNV\(fastmath off\))[ \t]*')
+    if '\\' in clean or any(line.lstrip().startswith('#') and not directive.fullmatch(line) for line in clean.splitlines()):
         raise ValueError('preprocessor prevents sparse input proof')
     matches = [m for m in INPUT.finditer(clean) if int(m[1]) == location]
     if len(matches) != 1:
@@ -52,7 +53,7 @@ def pixel_read_components(source, location):
         if width == 1:
             lanes.add(0)
             continue
-        sw = re.match(r'\s*\.\s*([xyzwrgba stpq]+)\b'.replace(' ', ''), rest[use.end():])
+        sw = re.match(r'\s*\.\s*([xyzwrgbastpq]+)\b', rest[use.end():])
         if not sw or not 1 <= len(sw[1]) <= 4:
             raise ValueError('unproven sparse fragment input use')
         group = next((g for g in ('xyzw','rgba','stpq') if all(c in g for c in sw[1])), None)
