@@ -43,6 +43,22 @@ class MeshPlan(unittest.TestCase):
                 self.assertEqual([getattr(b,k) for k in 'payload counts map vertices primitives indices mesh_counts prefix draw_indices args'.split()],offsets)
                 self.assertLessEqual(size,budget); self.assertLessEqual(b.tasks,min(t,256))
                 if b.tasks<min(t,256): self.assertGreater(expected(l,b.tasks+1)[1],budget)
+    def test_exact_size_and_one_byte_short(self):
+        l=Limits(2,32,16,12,3,16,4)
+        fields='payload counts map vertices primitives indices mesh_counts prefix draw_indices args'.split()
+        for request in (1,4,255,256,257,0xffffffff):
+            max_tasks=min(request,256)
+            offsets,budget=expected(l,max_tasks)
+            with self.subTest(request=request):
+                b=Batch()
+                self.assertTrue(self.plan(C.byref(l),request,budget,C.byref(b)))
+                self.assertEqual((b.tasks,b.bytes),(max_tasks,budget))
+                self.assertEqual([getattr(b,k) for k in fields],offsets)
+                self.assertEqual(self.plan(C.byref(l),request,budget-1,C.byref(b)),max_tasks>1)
+                self.assertEqual(b.tasks,max_tasks-1)
+                if max_tasks==1:self.assertEqual(bytes(b),bytes(Batch()))
+                else:self.assertEqual(b.bytes,expected(l,max_tasks-1)[1])
+
     def test_stable_compaction(self):
         rng=random.Random(54321)
         for _ in range(10000):

@@ -41,6 +41,19 @@ bool o2n_mesh_plan(const O2nMeshLimits *l, uint32_t tasks, uint32_t budget, O2nM
         !l->vertex_stride || (l->vertex_stride & 3) || (l->primitive_stride & 3)) return false;
     if (!tasks) return true;
     uint32_t lo = 1, hi = tasks < O2N_MESH_MAX_BATCH_TASKS ? tasks : O2N_MESH_MAX_BATCH_TASKS;
+    /* Unaligned bytes provide a cheap upper bound on useful probes. Every
+     * actual layout still includes all padding and is validated below. */
+    if (budget < 64) return false;
+    uint64_t bytes_per_task = (uint64_t)l->payload_bytes + 4 +
+        (uint64_t)l->children * (sizeof(O2nMeshGroup) + 8u +
+            (uint64_t)l->vertices * l->vertex_stride +
+            (uint64_t)l->primitives * (l->primitive_stride + (uint64_t)l->topology * 8u));
+    uint64_t available = budget - 64u;
+    if (hi * bytes_per_task > available)
+        hi = (uint32_t)(available / bytes_per_task);
+    if (!hi) return false;
+    if (layout(l, hi, budget, out)) return true;
+    --hi; /* already rejected; retain the largest valid smaller layout */
     while (lo <= hi) {
         uint32_t mid = lo + (hi - lo) / 2;
         O2nMeshBatch candidate;
