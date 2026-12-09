@@ -243,3 +243,7 @@ The original Drive archive has now been inspected: 26/26 expected keys, 30 candi
 ## Real MKW pack offline build result
 
 Private production pipeline: 42/42 translations, 26/26 binding plans, 22/22 candidate tuples built into a 216,908-byte O2NMSPK1 pack (36 unique modules), all checked by the actual C reader; 36 corrupted module and 22 corrupted pixel checks rejected. Original-game shader binaries stay private. The 16-entry conventional pixel subset is not a complete game pack. The next gate is physical real-shader validation, exact full conventional pixel entry identity, resource/lifetime certification and bounded batching for oversized draws. No activation receipt or gameplay claim. See [real pack](research/shaders/mesh-real-pack.md).
+
+## Native Mesh — Real Geometry Certification
+
+Physical v0.1.1 zero-input smoke: 88/88 PASS, 36/36 digests, image equality, no nonempty geometry. The v0.1.2 diagnostic introduces 1/2/32 rectangle cases with an independent CPU oracle for an original direct mesh/fragment tuple; still awaiting hardware. Other direct and paired nonempty cases, original resource ABI and mixed replay remain open. See [real pack](research/shaders/mesh-real-pack.md).

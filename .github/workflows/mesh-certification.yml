@@ -85,6 +85,8 @@ jobs:
       - name: Build diagnostic without private inputs
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          cc -std=c11 -Wall -Wextra -Werror -O2 tests/hardware/mesh-real/test_geometry.c -o /tmp/mesh-geometry-test
+          /tmp/mesh-geometry-test
           unset O2N_REAL_PACK_DIR
           bash tests/hardware/mesh-real/build.sh
           test -f build/mesh-real-cert/switch/mesh-real-cert/mesh-real-cert.nro

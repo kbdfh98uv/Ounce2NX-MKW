@@ -22,6 +22,7 @@
 
 #define DIR "sdmc:/switch/mesh-real-cert/"
 #include "mesh_real_expect.h"
+#include "mesh_real_geometry.h"
 
 #define W 64u
 #define IMGSZ (W * W * 4u)
@@ -32,6 +33,10 @@
 #define T0_OFF 64u
 #define T1_OFF (T0_OFF + REPORT_BYTES)
 #define IDX_OFF (T1_OFF + REPORT_BYTES)
+#define GEO_V_OFF 100352u
+#define GEO_P_OFF (GEO_V_OFF + 128u*16u)
+#define GEO_I_OFF (GEO_P_OFF + 64u*4u)
+#define GEO_COUNT_OFF (GEO_I_OFF + 192u*4u)
 #define K_MAX (32u * 255u * 3u)
 #define ROUNDS 2u
 #define SCRATCH 8192u
@@ -53,7 +58,8 @@
 _Static_assert((T0_OFF % 16u) == 0 && (T1_OFF % 16u) == 0, "Deko3D report alignment");
 _Static_assert(T0_OFF >= 64u && T0_OFF + REPORT_BYTES <= T1_OFF &&
                T1_OFF + REPORT_BYTES <= IDX_OFF, "nonoverlapping counter reports");
-_Static_assert(IDX_OFF + K_MAX * 4 <= IMG_OFF, "readback layout");
+_Static_assert(IDX_OFF + K_MAX * 4 <= GEO_V_OFF && GEO_COUNT_OFF + 4 <= IMG_OFF, "readback layout");
+_Static_assert(W == GEO_W, "fixture raster extent");
 
 /* Exact main NSO build ID of Mario Kart World 1.8.0 (public: docs/mkw/
  * research/identity.md). The pack reader refuses any other identity. */
@@ -91,6 +97,7 @@ static O2nMpProgram prog[NPROG_MAX];
 static O2nMeshBatch batch_of[NPROG_MAX];
 static uint32_t kcopy_of[NPROG_MAX];
 static uint32_t nprog;
+static unsigned geom_quads, geom_index;
 static uint8_t *snap[2][ROUNDS];
 
 static void note(const char *s) {
@@ -560,6 +567,12 @@ static bool record_program(uint32_t i) {
     dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.args, rb, 64);
     dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.draw_indices, rb + IDX_OFF,
                        kcopy_of[i] * 4);
+    if (geom_quads) {
+        dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.vertices, rb + GEO_V_OFF, 128u*16u);
+        dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.primitives, rb + GEO_P_OFF, 64u*4u);
+        dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.indices, rb + GEO_I_OFF, 192u*4u);
+        dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.mesh_counts, rb + GEO_COUNT_OFF, 4);
+    }
     DkImageRect rect = {0, 0, 0, W, W, 1};
     DkCopyBuf dst = {rb + IMG_OFF, 0, 0};
     note("record image readback");
@@ -575,6 +588,10 @@ static bool record_round(void) {
     /* Re-zero every dummy game buffer: the wrappers may write through them,
      * and each round must start from identical inputs. */
     memset(gcpu + O_UBO, 0, UBO_BYTES + SSBO_BYTES);
+    if (geom_quads && !geo_input(geom_quads, (uint32_t *)(gcpu + O_UBO), UBO_BYTES/4,
+                                  (uint32_t *)(gcpu + O_SSBO), SSBO_BYTES/4)) {
+        note("FAIL geometry fixture input"); return false;
+    }
     dkCmdBufClear(cb);
     dkCmdBufAddMemory(cb, cmd, 0, CMD_BYTES);
     note("round begin: acquire lease");
@@ -590,7 +607,7 @@ static bool record_round(void) {
     dkCmdBufCopyBuffer(cb, zgpu, texgpu, texbytes);
     dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache);
     for (uint32_t i = 0; i < nprog; i++)
-        if (!record_program(i))
+        if ((!geom_quads || i == geom_index) && !record_program(i))
             return false;
     note("round recorded: seal lease");
     if (!o2n_mng_seal(&session, queue, cb)) {
@@ -735,11 +752,66 @@ static bool verify_round(uint32_t round) {
                  round, i, idx, live, ink, dt);
         note(msg);
     }
-    snprintf(msg, sizeof msg, "PASS round %u policy=%u ticks mean=%" PRIu64 " min=%" PRIu64
+    snprintf(msg, sizeof msg, "%s round %u policy=%u ticks mean=%" PRIu64 " min=%" PRIu64
                               " max=%" PRIu64,
-             round, g_policy, tick_sum / nprog, tick_min, tick_max);
+             ok ? "PASS" : "FAIL", round, g_policy, tick_sum / nprog, tick_min, tick_max);
     note(msg);
     return ok;
+}
+
+/* Use the exact reviewed direct tuple; never guess from a program index.
+ * Geometry is synthetic nonzero input, executed by the original pack. */
+static bool geometry_fixture(void) {
+    char msg[256];bool found=false;
+    for (unsigned i=0;i<nprog;i++) {
+        const O2nMpProgram *p=&prog[i];
+        if(p->mesh_key!=UINT64_C(0xb6d76b6fc9dc926f)||p->pixel_key!=UINT64_C(0xdcb0504c844f1ecc)||p->task_key)continue;
+        const O2nMeshLimits *l=&p->limits;
+        if(found||p->task!=O2N_MP_NONE||p->primitive_mode!=1||l->children!=1||l->payload_bytes||
+           l->vertices!=128||l->primitives!=64||l->topology!=3||l->vertex_stride!=16||l->primitive_stride!=4) {
+            note("FAIL geometry tuple contract");return false;
+        }
+        geom_index=i;found=true;
+    }
+    if(!found){note("FAIL geometry tuple missing");return false;}
+    const unsigned cases[]={1,2,32};
+    for(unsigned c=0;c<sizeof cases/sizeof cases[0];c++){
+        geom_quads=cases[c];
+        snprintf(msg,sizeof msg,"geometry begin policy=%u quads=%u",g_policy,geom_quads);note(msg);
+        if(!record_round())return false;
+        const uint8_t *base=cpu+(size_t)geom_index*SLOT;
+        uint64_t t0,t1;memcpy(&t0,base+T0_OFF+REPORT_TIMESTAMP_OFF,8);memcpy(&t1,base+T1_OFF+REPORT_TIMESTAMP_OFF,8);
+        uint32_t idx=0,live=0;
+        if(!verify_program(geom_index,t0,t1,&idx,&live)||idx!=6*geom_quads||
+           read_le32(base+GEO_COUNT_OFF)!=2*geom_quads){
+            snprintf(msg,sizeof msg,"FAIL geometry counts idx=%u expected=%u mesh_count=%u",idx,6*geom_quads,read_le32(base+GEO_COUNT_OFF));note(msg);return false;
+        }
+        for(unsigned i=0;i<4*geom_quads;i++){
+            uint32_t v[4];memcpy(v,base+GEO_V_OFF+16*i,16);
+            if(!geo_vertex(geom_quads,i,v)){
+                snprintf(msg,sizeof msg,"FAIL geometry vertex %u words=%08x,%08x,%08x,%08x",i,v[0],v[1],v[2],v[3]);note(msg);return false;
+            }
+        }
+        for(unsigned i=0;i<2*geom_quads;i++){
+            uint32_t v=read_le32(base+GEO_P_OFF+4*i);
+            if(!geo_primitive(geom_quads,i,v)){snprintf(msg,sizeof msg,"FAIL geometry primitive %u value=%08x",i,v);note(msg);return false;}
+        }
+        for(unsigned i=0;i<idx;i++){
+            uint32_t raw=read_le32(base+GEO_I_OFF+4*i),draw=read_le32(base+IDX_OFF+4*i);
+            if(!geo_index(geom_quads,i,raw,draw)){snprintf(msg,sizeof msg,"FAIL geometry index %u raw=%u draw=%u",i,raw,draw);note(msg);return false;}
+        }
+        unsigned red_pixels=0;
+        for(unsigned y=0;y<W;y++)for(unsigned x=0;x<W;x++){
+            unsigned red=base[IMG_OFF+4*(y*W+x)],expected=geo_red(geom_quads,x,y);
+            if(!geo_red_matches(expected,red)){snprintf(msg,sizeof msg,"FAIL geometry pixel x=%u y=%u R=%u expected=%u",x,y,red,expected);note(msg);return false;}
+            red_pixels+=red!=0;
+        }
+        if(!red_pixels){note("FAIL geometry empty image");return false;}
+        snprintf(msg,sizeof msg,"PASS geometry policy=%u quads=%u vertices=%u primitives=%u indices=%u red_pixels=%u ticks=%" PRIu64,
+                 g_policy,geom_quads,4*geom_quads,2*geom_quads,idx,red_pixels,t1-t0);note(msg);
+        if(!o2n_mng_poll(&session)){note("FAIL geometry retirement");return false;}
+    }
+    geom_quads=0;return true;
 }
 
 static bool run(bool policy) {
@@ -758,6 +830,7 @@ static bool run(bool policy) {
             return false;
         }
     }
+    if (!geometry_fixture()) return false;
     char msg[320];
     snprintf(msg, sizeof msg,
              "PASS policy=%u programs=%u rounds=%u arena_peak=%u cpu_metadata=%zu"
@@ -816,7 +889,7 @@ int main(void) {
     logfile = fopen(DIR "mesh-real-cert.log", "w");
     note("Real-shader certification: isolated MKW 1.8.0 subset on stock Maxwell;");
     note("zeroed inputs, structural and equality checks only, no gameplay claim.");
-    note("diagnostic v0.1.1: aligned 16-byte counter reports and recording checkpoints");
+    note("diagnostic v0.1.2: zero-input smoke plus nonempty direct geometry oracle");
     consoleUpdate(NULL);
     bool ok = run(false);
     if (ok)
@@ -828,7 +901,7 @@ int main(void) {
             free(snap[p][r]);
             snap[p][r] = NULL;
         }
-    note(ok ? "PASS both policies; preserve this log" : "FAIL; exit and preserve log");
+    note(ok ? "PASS both policies and six nonempty geometry cases; preserve this log" : "FAIL; exit and preserve log");
     if (logfile) {
         fclose(logfile);
         logfile = NULL;
