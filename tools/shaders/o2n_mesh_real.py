@@ -199,7 +199,8 @@ def translate(capture, dest, xlate, host=None):
                 artifacts[key]=dict(glsl=digest(src.read_bytes()),reflection=digest(meta.read_bytes()))
         results.append(dict(mode=mode,requested=len(rows),passed=passed,artifacts=artifacts,returncode=rc))
     wrapped=wrap.prepare(dest/"body",dest/"mesh-glsl",dest/"wrapped")
-    report=dict(schema=1,capture_sha256=digest((capture/"pairing.json").read_bytes()),
+    report=dict(schema=1,candidates=load(capture/"pairing.json")["candidates"],
+                capture_sha256=digest((capture/"pairing.json").read_bytes()),
                 xlate_sha256=digest(xlate.read_bytes()),host_sha256=digest(pathlib.Path(host).read_bytes()) if host else None,
                 layout_blocked=sum(bool(r["blockers"]) for r in layout),
                 translations=results,wrapped=sum(r.get("resource_binding")=="planned" for r in wrapped),
@@ -221,7 +222,7 @@ def main():
             r=translate(args.capture,args.out,args.xlate,args.host)
             print("translated mesh/pixel: %s; wrappers with bindings: %d; review required" %
                   (", ".join("%d/%d"%(len(x["passed"]),x["requested"]) for x in r["translations"]),r["wrapped"]))
-            if r["layout_blocked"] or any(x["returncode"] or len(x["passed"])!=x["requested"] for x in r["translations"]) or r["wrapped"]!=r["translations"][0]["requested"]:
+            if not r["candidates"] or r["layout_blocked"] or any(x["returncode"] or len(x["passed"])!=x["requested"] for x in r["translations"]) or r["wrapped"]!=r["translations"][0]["requested"]:
                 return 1
     except (ValueError,KeyError,OSError,subprocess.SubprocessError) as e:
         p.error(str(e))

@@ -233,3 +233,7 @@ Update this document when evidence changes. A checkbox is closed only when its a
 ## Latest mesh hardware evidence and activation
 
 Physical Switch V1, handheld/title override, no overclock: synthetic 256/256 PASS. See [runtime activation](research/shaders/mesh-runtime-activation.md) for sanitized metrics and narrow opt-in replay wiring; actual MKW ABI, shader pack and mixed replay remain open. No gameplay claim.
+
+## Real mesh shader pack next input
+
+The previous research ZIP identifies all 26 mesh/task keys in the DrivePassShaderDefault BAHS member of Shader/Drive.Nin_Ounce_NVN2.release.sarc.zs. The new [private real-pack workflow](research/shaders/mesh-real-pack.md) retains original group evidence, translates and compiles reviewed tuples, and checks exact pixel-entry provenance. Original archive and main NSO still required; no real tuple or pack built yet.

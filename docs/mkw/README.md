@@ -94,3 +94,7 @@ Mesh/task follow-up: [Meshlet Native Compatibility](research/shaders/Meshlet-Nat
 ## Mesh hardware certification handoff
 
 A standalone synthetic Maxwell diagnostic now links the production mesh encoder and arena. See [build/run and evidence](research/shaders/mesh-hardware-certification.md). It does not change the rolling game boot blocker, enable NVN mesh replay, or establish hardware compatibility. The [Switch cross-build](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933) passed and uploaded an artifact; physical Switch execution remains pending.
+
+## Real MKW mesh pack handoff
+
+[Targeted real-pack workflow](research/shaders/mesh-real-pack.md): retains original BAHS variation evidence and checks exact pixel compilation provenance. Owner's census points to one Drive shader archive; actual archive and original main NSO are still needed. No real game pack or activation claimed.

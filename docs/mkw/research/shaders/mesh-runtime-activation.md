@@ -31,3 +31,5 @@ Obtain actual translated mesh/task/pixel linkage and per-tuple manifest from the
 ## Private inventory limitation
 
 The owner-supplied report's programs.tsv has conventional vs/hs/ds/gs/ps columns only, and shaders.tsv lists 11,539 conventional stage rows (3,543 vs, 7,298 ps, 698 cs). The separate census identifies 19 mesh and 7 task keys, but those rows do not provide verified mesh/task/pixel linkage or translated bodies. No genuine tuple is authorized from these counts alone.
+
+The next private build workflow is [Real MKW Shader Pack](mesh-real-pack.md). It extracts candidate groups from the original BAHS rather than inferring associations from census keys. Activation remains separate.

@@ -30,3 +30,5 @@ include/o2n/mesh_pack.h and src/common/mesh_pack.c: caller-supplied read-at func
 ## Remaining gates
 
 Actual private Drive archive and all 26 shader bodies/reflectors, original program pairing and real pixel linkage; compile with patched UAM, verify physical binding assignment and original pixel provenance; resolve remaining push/deferred and dynamic binding ABI where demonstrated; create actual game pack; wire reader and code residency/cache into Deko3D mesh executor, bounded arena/fences and eight NVN commands; full devkitPro build and hardware validation. This closes the independent pack format and host-tested writer/reader implementation, not the real-game executable mesh pack. Do not advertise mesh capability or claim hardware-only validation remains.
+
+For the current targeted real-data capture and reviewed pixel compilation workflow, see [Real MKW Shader Pack](mesh-real-pack.md). The original builder remains available; no game shader data have been added.

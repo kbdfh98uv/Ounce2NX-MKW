@@ -35,3 +35,5 @@ Decision proposed: preserve offline Ryujinx/nxnative -> GLSL -> patched uam -> D
 [Implementation foundation](Meshlet-Native-Compatibility.md): bounded batching, stable compaction, targeted capture and remaining translation/runtime requirements.
 
 - [Synthetic hardware certification](mesh-hardware-certification.md) — standalone Switch V1 harness and evidence gates.
+
+- [Real MKW mesh shader pack](mesh-real-pack.md) — targeted BAHS capture, private translation, explicit review and exact pixel provenance.
