@@ -105,3 +105,22 @@ jobs:
           name: mesh-shader-tools-linux-x64
           path: /tmp/mesh-shader-tools-linux-x64.tar.gz
           if-no-files-found: error
+
+  source-bundle:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Package tracked shader tools and fixtures for offline validation
+        run: |
+          git archive --format=tar.gz --output=/tmp/mesh-source.tar.gz HEAD tools/shaders tools/host src/runtime/shaders src/common include tests/shaders scripts/check-public-tree.sh LICENSE
+          git rev-parse HEAD > /tmp/SOURCE_COMMIT
+          (cd /tmp && sha256sum mesh-source.tar.gz > SOURCE_SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mesh-source-offline
+          path: |
+            /tmp/mesh-source.tar.gz
+            /tmp/SOURCE_COMMIT
+            /tmp/SOURCE_SHA256SUMS
+          if-no-files-found: error
