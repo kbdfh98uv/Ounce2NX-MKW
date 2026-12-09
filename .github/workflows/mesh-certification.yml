@@ -72,13 +72,36 @@ jobs:
 
   translator:
     runs-on: ubuntu-22.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: "10.0.x"
-      - name: Build actual Ampere translator and run selftests
+      - name: Host compiler dependencies
         run: |
-          dotnet publish tools/shaders/xlate/o2n_xlate.csproj -c Release --nologo -o /tmp/o2n-xlate
-          dotnet /tmp/o2n-xlate/o2n_xlate.dll selftest
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends meson ninja-build python3-mako python3-venv bison flex
+      - name: Build actual portable shader tools
+        run: |
+          O2N_XLATE_SELF_CONTAINED=1 ./scripts/build-shader-tools.sh
+          external/xlate/o2n_xlate selftest
+          external/bin/o2n-uam --o2n-id
+      - name: Package only public-source compiler tools
+        run: |
+          mkdir -p /tmp/mesh-tools/external/bin /tmp/mesh-tools/licenses
+          cp -a external/xlate /tmp/mesh-tools/external/
+          cp external/bin/o2n-uam /tmp/mesh-tools/external/bin/
+          cp LICENSE /tmp/mesh-tools/licenses/Ounce2NX.txt
+          cp external/uam-src/LICENSE /tmp/mesh-tools/licenses/uam.txt
+          cp third_party/ryujinx-shader/LICENSE.txt /tmp/mesh-tools/licenses/Ryujinx.txt
+          cp third_party/ryujinx-shader/LICENSE-nxnative.txt /tmp/mesh-tools/licenses/nxnative.txt
+          cp third_party/ryujinx-shader/src/Spv.Generator/LICENSE /tmp/mesh-tools/licenses/Spv.Generator.txt
+          git rev-parse HEAD > /tmp/mesh-tools/COMMIT
+          (cd /tmp/mesh-tools && find external licenses -type f -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+          tar -C /tmp/mesh-tools -czf /tmp/mesh-shader-tools-linux-x64.tar.gz .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mesh-shader-tools-linux-x64
+          path: /tmp/mesh-shader-tools-linux-x64.tar.gz
+          if-no-files-found: error
