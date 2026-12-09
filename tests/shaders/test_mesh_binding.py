@@ -72,6 +72,24 @@ class Binding(unittest.TestCase):
             self.assertFalse(self.resolve(b,13-stage,s,p,o));a.append(o)
         dirty=(U*4)();self.lib.o2n_mb_diff(C.byref(a[0]),C.byref(a[1]),dirty);self.assertTrue(all(dirty))
         self.lib.o2n_mb_diff(C.byref(a[0]),C.byref(a[0]),dirty);self.assertEqual(list(dirty),[0]*4)
+    def test_orphan_c0_declaration(self):
+        i=isbe.layout(*fixture(kind=6));r=refl(i)
+        r.update(key='test-ts',original_key='0'*16,textures=[],images=[])
+        r['sbufs']=[dict(binding=0,slot=0,cb_slot=0,cb_offset=m.BASE['ts'][1]//4)]
+        r['cbufs']=[dict(binding=2,slot=3)]
+        declaration='layout (binding = 1, std140) uniform _cp_c0 { precise vec4 data[4096]; } cp_c0;'
+        decl='layout(binding=0,std140) uniform _support_buffer { uint s; };\n'+declaration+'\nlayout(binding=2,std140) uniform Guest { vec4 data[1]; };\nlayout(binding=0,std430) buffer Store { uint data[]; };\n'
+        src=body(i,'').replace('void main()',decl+'void main()')
+        def bind(s,ref):
+            text,c=w.wrap(s,i,ref);c.update(key=ref['key'],original_key=ref['original_key'])
+            return text,c,m.compile_bindings(ref,c,text)
+        text,c,plan=bind(src,r)
+        self.assertNotIn('_cp_c0',text);self.assertEqual(c['bindings']['params'],1)
+        self.assertFalse(any(plan[j+2]==m.C0 for j in range(12,len(plan),8)))
+        for bad in (src.replace('void main() {','void main() { float v=cp_c0.data[0].x;'),src.replace('#version 430','#version 430\n#define X cp_c0'),src.replace('data[4096]','data[4095]')):
+            with self.assertRaises(ValueError):bind(bad,r)
+        ref=copy.deepcopy(r);ref['cbufs'].append(dict(binding=1,slot=0))
+        text,c,plan=bind(src,ref);self.assertIn('_cp_c0',text);self.assertTrue(any(plan[j+2]==m.C0 for j in range(12,len(plan),8)))
     def test_banks(self):
         s,p=state(0x1000);s.ssbo[0]=Ext(0x123456789,1024,0)
         for st,base,slots in m.BASE.values():

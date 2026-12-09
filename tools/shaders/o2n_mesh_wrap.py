@@ -42,6 +42,29 @@ def bindings(source, reflection, names):
     return dict(params=free_u[0], **dict(zip(names, free_s)))
 
 
+def strip_unused_c0(source, reflection):
+    """Drop only the translator's exact orphan C0 declaration, never a read.
+
+    Global-to-SSBO lowering can remove the last C0 load after GLSL binding
+    allocation. The declaration remains although reflection no longer lists
+    bank zero. Removing it before wrapper allocation recovers a QMD slot.
+    """
+    if any(c.get('slot') == 0 for c in reflection['cbufs']):
+        return source
+    clean = re.sub(r'/\*.*?\*/|//[^\n]*', '', source, flags=re.S)
+    directive = re.compile(r'[ \t]*#[ \t]*(?:version[ \t]+[0-9]+(?:[ \t]+core)?|extension[ \t]+[A-Za-z0-9_]+[ \t]*:[ \t]*(?:enable|require|warn|disable)|pragma[ \t]+optionNV\(fastmath off\))[ \t]*')
+    if '\\' in clean or any(line.lstrip().startswith('#') and not directive.fullmatch(line) for line in clean.splitlines()):
+        return source
+    pattern = re.compile(r'layout\s*\(\s*binding\s*=\s*1\s*,\s*std140\s*\)\s*uniform\s+_cp_c0\s*\{\s*precise\s+vec4\s+data\[4096\]\s*;\s*\}\s*cp_c0\s*;')
+    matches = list(pattern.finditer(source))
+    if (len(matches) == 1 and len(list(pattern.finditer(clean))) == 1 and
+            len(re.findall(r'\bcp_c0\b', clean)) == 1 and len(re.findall(r'\b_cp_c0\b', clean)) == 1 and
+            not any(c.get('binding') == 1 for c in reflection['cbufs'])):
+        m = matches[0]
+        return source[:m.start()] + source[m.end():]
+    return source
+
+
 def body_source(source, info):
     # Only the known Ryujinx GLSL compute source shape is accepted.
     clean = re.sub(r'/\*.*?\*/|//[^\n]*', '', source, flags=re.S)
@@ -84,6 +107,7 @@ def wrap(source, info, reflection):
     stage = info['stage']; pay = info['payload_bytes']
     if pay % 4 or (stage == 'ts' and pay < 8) or (stage == 'ms' and info['has_task'] and pay < 8):
         raise ValueError('unsupported payload word layout')
+    source = strip_unused_c0(source, reflection)
     source, words, total_shared = body_source(source, info)
     if stage == 'ts':
         names = ['payload','counts']
