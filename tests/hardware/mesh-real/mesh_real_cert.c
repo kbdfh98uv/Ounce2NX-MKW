@@ -27,9 +27,11 @@
 #define IMGSZ (W * W * 4u)
 #define SLOT (128u * 1024u)
 #define IMG_OFF (SLOT - IMGSZ)
+#define REPORT_BYTES 16u
+#define REPORT_TIMESTAMP_OFF 8u
 #define T0_OFF 64u
-#define T1_OFF 72u
-#define IDX_OFF 80u
+#define T1_OFF (T0_OFF + REPORT_BYTES)
+#define IDX_OFF (T1_OFF + REPORT_BYTES)
 #define K_MAX (32u * 255u * 3u)
 #define ROUNDS 2u
 #define SCRATCH 8192u
@@ -48,6 +50,9 @@
 #define GBUF_BYTES (((O_SSBO + SSBO_BYTES) + 4095u) & ~4095u)
 #define WAIT_NS 10000000000LL
 
+_Static_assert((T0_OFF % 16u) == 0 && (T1_OFF % 16u) == 0, "Deko3D report alignment");
+_Static_assert(T0_OFF >= 64u && T0_OFF + REPORT_BYTES <= T1_OFF &&
+               T1_OFF + REPORT_BYTES <= IDX_OFF, "nonoverlapping counter reports");
 _Static_assert(IDX_OFF + K_MAX * 4 <= IMG_OFF, "readback layout");
 
 /* Exact main NSO build ID of Mario Kart World 1.8.0 (public: docs/mkw/
@@ -503,6 +508,8 @@ static void bind_fragment(void) {
 
 static bool record_program(uint32_t i) {
     char msg[256];
+    snprintf(msg, sizeof msg, "record program %u begin", i);
+    note(msg);
     const O2nMpProgram *p = &prog[i];
     O2nMeshBatch b;
     if (!o2n_mesh_plan(&p->limits, 1, session.arena.geom.size, &b) || b.tasks != 1) {
@@ -522,9 +529,11 @@ static bool record_program(uint32_t i) {
         return false;
     }
     DkGpuAddr rb = gpu + (uint64_t)i * SLOT;
+    note("record render state");
     render_state();
     dkCmdBufClearColorFloat(cb, 0, DkColorMask_RGBA, 0, 0, 0, 0);
     bind_fragment();
+    note("record timestamp start");
     dkCmdBufReportCounter(cb, DkCounter_Timestamp, rb + T0_OFF);
     O2nMeDraw d = {.task_key = p->task_key,
                    .mesh_key = p->mesh_key,
@@ -537,6 +546,7 @@ static bool record_program(uint32_t i) {
                    .task_private = &priv,
                    .mesh_private = &priv,
                    .pixel = &pixel_of_prog[i]};
+    note("record mesh batch");
     uint32_t consumed = 0;
     if (!o2n_mng_batch(&session, &d, &consumed) || consumed != b.tasks) {
         snprintf(msg, sizeof msg, "FAIL record program %u (consumed %u)", i, consumed);
@@ -545,12 +555,14 @@ static bool record_program(uint32_t i) {
     }
     dkCmdBufBarrier(cb, DkBarrier_Full,
                     DkInvalidateFlags_Image | DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache);
+    note("record timestamp end");
     dkCmdBufReportCounter(cb, DkCounter_Timestamp, rb + T1_OFF);
     dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.args, rb, 64);
     dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.draw_indices, rb + IDX_OFF,
                        kcopy_of[i] * 4);
     DkImageRect rect = {0, 0, 0, W, W, 1};
     DkCopyBuf dst = {rb + IMG_OFF, 0, 0};
+    note("record image readback");
     dkCmdBufCopyImageToBuffer(cb, &view_target, &rect, &dst, 0);
     /* Protect the diagnostic copies from the next program, not production. */
     dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_L2Cache);
@@ -558,18 +570,21 @@ static bool record_program(uint32_t i) {
 }
 
 static bool record_round(void) {
+    note("round begin: clear host buffers");
     memset(cpu, 0, (size_t)SLOT * nprog);
     /* Re-zero every dummy game buffer: the wrappers may write through them,
      * and each round must start from identical inputs. */
     memset(gcpu + O_UBO, 0, UBO_BYTES + SSBO_BYTES);
     dkCmdBufClear(cb);
     dkCmdBufAddMemory(cb, cmd, 0, CMD_BYTES);
+    note("round begin: acquire lease");
     if (!o2n_mng_begin(&session, queue, cb)) {
         note("FAIL lease");
         return false;
     }
     /* Zeroed inputs: the geometry arena (unread regions included, so later
      * programs and later rounds see identical bytes) and the sampled texture. */
+    note("round begin: zero geometry and sampled texture");
     for (uint32_t off = 0; off < GEOM_BYTES; off += 4u << 20)
         dkCmdBufCopyBuffer(cb, zgpu + off, session.arena.geom.addr + off, 4u << 20);
     dkCmdBufCopyBuffer(cb, zgpu, texgpu, texbytes);
@@ -577,6 +592,7 @@ static bool record_round(void) {
     for (uint32_t i = 0; i < nprog; i++)
         if (!record_program(i))
             return false;
+    note("round recorded: seal lease");
     if (!o2n_mng_seal(&session, queue, cb)) {
         note("FAIL seal");
         return false;
@@ -586,18 +602,22 @@ static bool record_round(void) {
         note("FAIL finish");
         return false;
     }
+    note("round submit");
     dkQueueSubmitCommands(queue, list);
     dkQueueFlush(queue);
+    note("round submitted");
     unsigned page = (unsigned)session.arena.active;
     if (!o2n_mng_submitted(&session, queue, !errors && !dkQueueIsInErrorState(queue))) {
         note("FAIL submit");
         return false;
     }
+    note("round fence wait");
     if (dkFenceWait(&session.arena.pages[page].fence, WAIT_NS) != DkResult_Success || errors ||
         dkQueueIsInErrorState(queue)) {
         note("FAIL fence; stop without destroying in-flight resources");
         return false;
     }
+    note("round fence retired");
     return true;
 }
 
@@ -695,8 +715,8 @@ static bool verify_round(uint32_t round) {
     for (uint32_t i = 0; i < nprog; i++) {
         const uint8_t *base = cpu + (size_t)i * SLOT;
         uint64_t t0, t1;
-        memcpy(&t0, base + T0_OFF, 8);
-        memcpy(&t1, base + T1_OFF, 8);
+        memcpy(&t0, base + T0_OFF + REPORT_TIMESTAMP_OFF, sizeof t0);
+        memcpy(&t1, base + T1_OFF + REPORT_TIMESTAMP_OFF, sizeof t1);
         uint32_t idx = 0, live = 0;
         if (!verify_program(i, t0, t1, &idx, &live))
             ok = false;
@@ -796,6 +816,8 @@ int main(void) {
     logfile = fopen(DIR "mesh-real-cert.log", "w");
     note("Real-shader certification: isolated MKW 1.8.0 subset on stock Maxwell;");
     note("zeroed inputs, structural and equality checks only, no gameplay claim.");
+    note("diagnostic v0.1.1: aligned 16-byte counter reports and recording checkpoints");
+    consoleUpdate(NULL);
     bool ok = run(false);
     if (ok)
         ok = run(true);

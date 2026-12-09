@@ -48,3 +48,7 @@ Launch `mesh-real-cert.nro` from the homebrew menu on a stock Switch V1,
 press Plus to exit, then retrieve `mesh-real-cert.log`. Expected output on
 success: `PASS policy=0 ...`, `PASS policy=1 ...`, `PASS image equality ...`
 and finally `PASS both policies; preserve this log`.
+
+## First physical run and readback fix
+
+Owner's first real-pack run on Switch V1 reached `module digests 36/36`, `fragment entries 16 for 22 programs` and `setup ok policy=0 programs=22`, then exited before any round result. The Deko3D counter ABI requires a 16-byte-aligned 16-byte report (counter followed by timestamp). The former offsets 64/72 overlap and the latter is misaligned; it also overlaps the old index window. The diagnostic now uses 64/80 and index offset 96, reads timestamps from report+8, statically checks alignment and non-overlap, and logs recording/submit/fence checkpoints. This is a confirmed diagnostic bug, not yet proof of the exact crash cause. Re-run on hardware with the same private packs. CI builds the standalone NRO without any proprietary data.

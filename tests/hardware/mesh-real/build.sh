@@ -33,7 +33,7 @@ rm -f "$SD/mesh-real-cert.nro" "$SD/shaders.mesh.pack" "$SD/shaders.pack"
   src/common/mesh_binding.c src/common/mesh_pack.c src/common/mesh_plan.c src/common/codec.c src/common/util.c \
   -L"$DEKO_LIB" -L"$DEVKITPRO/portlibs/switch/lib" -L"$DEVKITPRO/libnx/lib" -ldeko3d -lnx -lm \
   -o "$OUT/mesh-real-cert.elf"
-"$TOOLS/nacptool" --create "Mesh Real-Shader Certification" "Ounce2NX contributors" "0.1.0" "$OUT/mesh-real-cert.nacp"
+"$TOOLS/nacptool" --create "Mesh Real-Shader Certification" "Ounce2NX contributors" "0.1.1" "$OUT/mesh-real-cert.nacp"
 "$TOOLS/elf2nro" "$OUT/mesh-real-cert.elf" "$SD/mesh-real-cert.nro" --nacp="$OUT/mesh-real-cert.nacp"
 if [ -n "${O2N_REAL_PACK_DIR:-}" ]; then
   cp "$O2N_REAL_PACK_DIR/shaders.mesh.pack" "$O2N_REAL_PACK_DIR/shaders.pack" "$SD/"

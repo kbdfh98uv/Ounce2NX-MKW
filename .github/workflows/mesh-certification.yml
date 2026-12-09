@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'tests/hardware/mesh/**'
+      - 'tests/hardware/mesh-real/**'
       - 'tests/shaders/test_mesh*'
       - 'tests/shaders/mesh_*'
       - 'src/runtime/nvn_mesh*'
@@ -68,6 +69,34 @@ jobs:
         with:
           name: mesh-cert-switch-v1
           path: build/mesh-cert/switch/
+          if-no-files-found: error
+
+  real-nro:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    container: devkitpro/devkita64:latest
+    steps:
+      - name: Dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates
+          if ! dkp-pacman -Q deko3d >/dev/null 2>&1; then dkp-pacman -Sy --noconfirm deko3d; fi
+      - uses: actions/checkout@v7
+      - name: Build diagnostic without private inputs
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          unset O2N_REAL_PACK_DIR
+          bash tests/hardware/mesh-real/build.sh
+          test -f build/mesh-real-cert/switch/mesh-real-cert/mesh-real-cert.nro
+          test ! -e build/mesh-real-cert/switch/mesh-real-cert/shaders.pack
+          test ! -e build/mesh-real-cert/switch/mesh-real-cert/shaders.mesh.pack
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mesh-real-cert-switch-v1
+          path: |
+            build/mesh-real-cert/switch/mesh-real-cert/mesh-real-cert.nro
+            build/mesh-real-cert/switch/mesh-real-cert/SHA256SUMS
+            build/mesh-real-cert/switch/mesh-real-cert/COMMIT
           if-no-files-found: error
 
   translator:
