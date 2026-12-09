@@ -1,0 +1,229 @@
+"""Private targeted MKW mesh pipeline. No inferred activation or game data in Git.
+
+prepare: capture validated BAHS records and original variation candidates,
+         retaining ambiguous groups and exact raw identities.
+translate: run the existing Ampere translator on captured mesh/task and
+           candidate pixel stages, then generate wrappers and bindings.
+review/build is deliberately separate: see mesh-real-pack.md.
+"""
+import argparse
+import collections
+import hashlib
+import json
+import os
+import pathlib
+import re
+import struct
+import subprocess
+import sys
+import tempfile
+
+HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import o2n_shextract as parser
+import o2n_mesh_extract as extract
+import o2n_mesh_body as body
+import o2n_mesh_wrap as wrap
+
+MEMBER = "DrivePassShaderDefault.sharcb"
+STEM = re.compile(r"(ts|ms|ps)-([0-9a-f]{16})-([0-9a-f]{64})")
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+def dump(path, data):
+    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+def load(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+def stem_for(st, ctl, code):
+    return f"{st}-{parser.shader_key(ctl, code)}-{digest(ctl+code)}"
+
+def find_bahs(data, label, member=MEMBER, depth=0):
+    """Target only the requested archive member; accept an explicit BAHS file."""
+    if depth > 8:
+        raise ValueError("nested archive depth limit")
+    magic = data[:4]
+    if magic == parser.ZSTD_MAGIC:
+        d = parser.zstd_decompress(data)
+        if d is None:
+            raise ValueError("Zstandard unavailable; use the shader tools venv")
+        yield from find_bahs(d, label, member, depth+1)
+    elif magic == b"BAHS":
+        yield label, data
+    elif magic == b"SARC":
+        for name, payload in parser.o2n_agl.sarc_members(data):
+            # Inspect exact requested member; also traverse nested wrappers.
+            if name == member or pathlib.PurePosixPath(name).name == member:
+                yield from find_bahs(payload, label+"#"+name, member, depth+1)
+            elif payload[:4] == b"SARC":
+                yield from find_bahs(payload, label+"#"+name, member, depth+1)
+    elif depth == 0:
+        raise ValueError("expected BAHS, SARC or zstd archive")
+
+def capture_bahs(data, label, inv, pixels):
+    groups = []
+    entries, _, note = parser.o2n_agl.bahs(data, label, parser.nvn2_ctl, parser.nvn2_stage, groups=groups)
+    by_offset = {}
+    for off, ctl, code in entries:
+        st = parser.nvn2_stage(ctl, code)
+        if not parser.nvn2_ok(ctl, code):
+            raise ValueError("BAHS control/code length mismatch")
+        ident = stem_for(st, ctl, code)
+        if off in by_offset:
+            raise ValueError("duplicate descriptor offset")
+        by_offset[off] = (st, ident, ctl, code)
+        if st in ("ts", "ms"):
+            inv.add(st, parser.shader_key(ctl, code), bytes(ctl), bytes(code),
+                    f"{label}#BAHS@{off:#x}", note)
+    report = []
+    covered = set()
+    for group, lo, hi, records in groups:
+        if not any(a in by_offset and by_offset[a][0] in ("ts","ms") for a, _ in records):
+            continue
+        row = dict(source=label, variation=group, record_range=[lo,hi],
+                   records=[dict(offset=a,kind=k,shader=by_offset[a][1] if a in by_offset else None)
+                            for a,k in records], status="blocked")
+        covered.update(a for a,k in records if a in by_offset)
+        report.append(row)
+        if any(a not in by_offset for a,k in records):
+            row["reason"]="unresolved record";continue
+        stages = collections.defaultdict(list)
+        for a,_ in records:
+            st, ident, ctl, code = by_offset[a]
+            stages[st].append((ident,ctl,code))
+        if set(stages)-{"ts","ms","ps"} or len(stages["ms"])!=1 or len(stages["ps"])!=1 or len(stages["ts"])>1:
+            row["reason"]="ambiguous or incomplete variation";continue
+        ms, mc, mk=stages["ms"][0]
+        try:
+            mf=extract.facts("ms",mc,mk)
+            if mf["has_task"] != bool(stages["ts"]):
+                raise ValueError("mesh task flag disagrees with variation")
+            if stages["ts"]:
+                _,tc,tk=stages["ts"][0]
+                if extract.facts("ts",tc,tk)["payload_bytes"]!=mf["payload_bytes"]:
+                    raise ValueError("task/mesh payload mismatch")
+        except ValueError as e:
+            row["reason"]=str(e);continue
+        ps,pc,pk=stages["ps"][0]
+        # Raw pixel identity is preserved independently of the runtime key.
+        for ext,blob in ((".ctl",pc),(".code",pk)):
+            p=pixels/(ps+ext)
+            if not p.exists():p.write_bytes(blob)
+            elif p.read_bytes()!=blob:raise ValueError("pixel identity collision")
+        row.update(status="candidate",task=stages["ts"][0][0] if stages["ts"] else None,
+                   mesh=ms,pixel=ps,review_required=True)
+    for off,(st,ident,_,_) in by_offset.items():
+        if st in ("ts","ms") and off not in covered:
+            report.append(dict(source=label,offset=off,shader=ident,status="blocked",
+                               reason="no validated variation group"))
+    return report, note
+
+def prepare(archive, dest, member=MEMBER):
+    archive,dest=map(pathlib.Path,(archive,dest))
+    if dest.exists():raise FileExistsError(dest)
+    dest.parent.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".mesh-real-",dir=dest.parent) as tmp:
+        work=pathlib.Path(tmp)/"capture";work.mkdir()
+        inv=extract.Inventory(work/"mesh");pixels=work/"pixels";pixels.mkdir()
+        data=archive.read_bytes()
+        found=list(find_bahs(data,archive.name,member))
+        if len(found)!=1:
+            raise ValueError(f"expected exactly one target BAHS; found {len(found)}")
+        label,raw=found[0]
+        rows,note=capture_bahs(raw,label,inv,pixels)
+        inventory=inv.finish()
+        # Stable source binding for review; not proof of original ABI/linkage.
+        for i,r in enumerate(rows):r["id"]=i
+        report=dict(schema=1,archive_sha256=digest(data),member_sha256=digest(raw),
+                    source=label,parser_note=note,mesh_records=inventory["records"],
+                    unique_stage_keys=inventory["unique_stage_keys"],raw_variants=inventory["raw_variants"],
+                    candidates=sum(r["status"]=="candidate" for r in rows),groups=rows,
+                    runtime_ready=False)
+        dump(work/"pairing.json",report)
+        os.rename(work,dest)
+    return report
+
+def pixel_jobs(capture, out):
+    """Use identical NVN2 fragment body and stage-bank rules to shbuild."""
+    rows=load(capture/"pairing.json")["groups"]
+    ids=sorted({r["pixel"] for r in rows if r["status"]=="candidate"})
+    out.mkdir(parents=True,exist_ok=False)
+    jobs=[]
+    for ident in ids:
+        m=STEM.fullmatch(ident)
+        if not m or m[1]!="ps":raise ValueError("invalid pixel identity")
+        ctl=(capture/"pixels"/(ident+".ctl")).read_bytes()
+        code=(capture/"pixels"/(ident+".code")).read_bytes()
+        if not parser.nvn2_ok(ctl,code) or parser.nvn2_stage(ctl,code)!="ps" or stem_for("ps",ctl,code)!=ident:
+            raise ValueError("pixel capture identity mismatch")
+        ilen=struct.unpack_from("<I",ctl,0x38)[0]
+        start,end=struct.unpack_from("<II",ctl,0x40)
+        if not 0x80<=ilen<=start<=end==len(code) or ilen%16:
+            raise ValueError("invalid pixel instruction/constant bounds")
+        fn=out/(ident+".body");fn.write_bytes(code[:ilen])
+        job=dict(key=ident,stage="ps",stage_bank=29,code=str(fn.resolve()))
+        if start<end:
+            c1=out/(ident+".c1");c1.write_bytes(code[start:end]);job["c1"]=str(c1.resolve())
+        jobs.append(job)
+    dump(out/"jobs.json",jobs)
+    return jobs
+
+def translate(capture, dest, xlate, host=None):
+    """Keep failures and per-stage reports. Never promote body-only output."""
+    from o2n_shbuild import xlate_argv
+    capture,dest=map(pathlib.Path,(capture,dest))
+    dest.mkdir(parents=True,exist_ok=False)
+    xlate=pathlib.Path(xlate).resolve(strict=True)
+    jobs,layout=body.prepare(capture/"mesh",dest/"body")
+    pixels=pixel_jobs(capture,dest/"pixel-jobs")
+    results=[]
+    for mode,inputs,output,rows in (
+            ("mesh-body",dest/"body"/"jobs.json",dest/"mesh-glsl",jobs),
+            ("glsl",dest/"pixel-jobs"/"jobs.json",dest/"pixel-glsl",pixels)):
+        output.mkdir()
+        rc=0
+        if rows:
+            argv=xlate_argv(str(xlate))+[mode,str(inputs.resolve()),str(output.resolve())]
+            if host:argv.append(str(pathlib.Path(host).resolve(strict=True)))
+            with (dest/(mode+".log")).open("wb") as log:
+                rc=subprocess.run(argv,stdout=log,stderr=subprocess.STDOUT,timeout=3600).returncode
+        passed=[]
+        for j in rows:
+            key=j["key"];meta=output/(key+".json");src=output/(key+".glsl")
+            if not (meta.is_file() and src.is_file()):continue
+            r=load(meta)
+            if r.get("key")==key and r.get("stage")==j["stage"] and src.stat().st_size:
+                passed.append(key)
+        results.append(dict(mode=mode,requested=len(rows),passed=passed,returncode=rc))
+    wrapped=wrap.prepare(dest/"body",dest/"mesh-glsl",dest/"wrapped")
+    report=dict(schema=1,capture_sha256=digest((capture/"pairing.json").read_bytes()),
+                xlate_sha256=digest(xlate.read_bytes()),layout_blocked=sum(bool(r["blockers"]) for r in layout),
+                translations=results,wrapped=sum(r.get("resource_binding")=="planned" for r in wrapped),
+                runtime_ready=False)
+    dump(dest/"translation.json",report)
+    return report
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    sub=p.add_subparsers(dest="cmd",required=True)
+    a=sub.add_parser("prepare");a.add_argument("archive");a.add_argument("out");a.add_argument("--member",default=MEMBER)
+    a=sub.add_parser("translate");a.add_argument("capture");a.add_argument("out");a.add_argument("--xlate",required=True);a.add_argument("--host")
+    args=p.parse_args()
+    try:
+        if args.cmd=="prepare":
+            r=prepare(args.archive,args.out,args.member)
+            print("mesh/task keys=%d records=%d candidates=%d; review required" % (r["unique_stage_keys"],r["mesh_records"],r["candidates"]))
+        else:
+            r=translate(args.capture,args.out,args.xlate,args.host)
+            print("translated mesh/pixel: %s; wrappers with bindings: %d; review required" %
+                  (", ".join("%d/%d"%(len(x["passed"]),x["requested"]) for x in r["translations"]),r["wrapped"]))
+            if r["layout_blocked"] or any(x["returncode"] or len(x["passed"])!=x["requested"] for x in r["translations"]) or r["wrapped"]!=r["translations"][0]["requested"]:
+                return 1
+    except (ValueError,KeyError,OSError,subprocess.SubprocessError) as e:
+        p.error(str(e))
+    return 0
+
+if __name__=="__main__":
+    sys.exit(main())

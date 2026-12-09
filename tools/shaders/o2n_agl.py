@@ -34,7 +34,8 @@ def binary_records(d, region, offsets):
     return records, end
 
 
-def variations(d, region, records, at):
+def variation_groups(d, region, records, at):
+    """Original record ranges; no stage pairing inferred from array order."""
     if at + 8 > region:
         return []
     size, count = struct.unpack_from('<II', d, at)
@@ -53,16 +54,25 @@ def variations(d, region, records, at):
     if pos != end:
         return []
     bases.append(len(records))
+    return [(i, lo, hi, records[lo:hi]) for i, (lo, hi) in enumerate(zip(bases, bases[1:]))]
+
+
+def variations(d, region, records, at):
     pairs = []
-    for lo, hi in zip(bases, bases[1:]):
-        vs = [a for a, k in records[lo:hi] if k == 0]
-        ps = [a for a, k in records[lo:hi] if k == 1]
+    for _, _, _, group in variation_groups(d, region, records, at):
+        vs = [a for a, k in group if k == 0]
+        ps = [a for a, k in group if k == 1]
         pairs.extend(zip(vs, ps))
     return pairs
 
 
-def bahs(d, label, is_ctl, stage):
-    """Return descriptors, verified variation pairs and a diagnostic, if any."""
+def bahs(d, label, is_ctl, stage, *, groups=None):
+    """Return descriptors, conventional pairs and diagnostic; optionally retain raw variation groups.
+
+    Each group includes every original record (offset, raw kind), including
+    records with no validated descriptor. Consumers must not silently pair
+    around missing/unknown stages. The conventional return ABI is unchanged.
+    """
     if len(d) < 12 or d[:4] != b'BAHS':
         raise ValueError('truncated BAHS header')
     if label.lower().split('#')[-1].endswith('.sharcfb') and struct.unpack_from('<I', d, 8)[0] == len(d) and b'\x34\x12\x76\x98' not in d:
@@ -99,6 +109,8 @@ def bahs(d, label, is_ctl, stage):
     if array is None:
         return candidates, [], 'BAHS unverified binary array' if candidates else 'BAHS no NVN2 descriptors'
     records, end = array
+    if groups is not None:
+        groups.extend(variation_groups(d, region, records, end))
     offsets.intersection_update(a for a, _ in records)
     return [(a, ctl, code) for a, ctl, code in candidates if a in offsets], variations(d, region, records, end), None
 
