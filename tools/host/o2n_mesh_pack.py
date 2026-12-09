@@ -86,6 +86,14 @@ class Builder:
         self.modules.append(dict(role=role,blob=blob,dksh=len(dk),bind=len(plan),c1=len(c1),scratch=scratch,shared=sm,local=threads,digest=digest,source_sha256=key[1].hex()))
         return i
 
+def text_bytes(path):
+    """Wrapper source as text with LF endings, whatever the platform stored.
+
+    The wrapper is compared with freshly generated text; a Windows text-mode
+    write stores CRLF while the generator produces LF. Line endings are not
+    part of the wrapper contract (the recorded wrapper hash is over LF)."""
+    return path.read_bytes().replace(b'\r\n',b'\n')
+
 def checked_wrapper(stem,capture,glsl,wrapped,rows):
     m=STEM.fullmatch(stem)
     if not m or stem not in rows: raise ValueError('unknown capture variant')
@@ -101,7 +109,7 @@ def checked_wrapper(stem,capture,glsl,wrapped,rows):
     contract.update(key=stem,original_key=key,source_sha256=sha(src.encode()).hex(),wrapper_sha256=sha(generated.encode()).hex())
     plan=binding.compile_bindings(ref,contract,generated)
     contract['resource_binding_sha256']=sha(plan).hex()
-    if ((wrapped/(stem+'.comp')).read_bytes()!=generated.encode() or (wrapped/(stem+'.bind')).read_bytes()!=plan or
+    if (text_bytes(wrapped/(stem+'.comp'))!=generated.encode() or (wrapped/(stem+'.bind')).read_bytes()!=plan or
             json.loads((wrapped/(stem+'.json')).read_text())!=json.loads(json.dumps(contract))):
         raise ValueError('wrapper or binding artifact mismatch')
     # Guest c1 (original NVN2 data), distinct from UAM-generated DKSH constbuf1.

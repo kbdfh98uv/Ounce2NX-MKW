@@ -44,6 +44,8 @@ bool o2n_mp_module(const O2nMpPack *p,uint32_t id,O2nMpModule *out);
 uint32_t o2n_mp_indirect(const O2nMpPack *p);
 /* Pure resident-index binary search; no I/O, no allocations. task_key=0 for direct mesh. */
 bool o2n_mp_find(const O2nMpPack *p,uint64_t task,uint64_t mesh,uint64_t pixel,O2nMpProgram *out);
+/* Sequential program record access (0..programs-1), same record shape as find. */
+bool o2n_mp_program(const O2nMpPack *p,uint32_t id,O2nMpProgram *out);
 /* Load exactly one bundle (DKSH then binding bytes then original c1 bytes).
  * Revalidates SHA-256, DKSH and binding structure. A digest inside an untrusted
  * file is not code authentication; caller should verify the private receipt. */

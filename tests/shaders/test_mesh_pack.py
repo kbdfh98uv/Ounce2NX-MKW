@@ -89,6 +89,7 @@ class MeshPack(unittest.TestCase):
         cls.lib=C.CDLL(str(so));cls.lib.o2n_mp_probe.argtypes=[READ,C.c_void_p,U,C.c_char_p,C.POINTER(U)];cls.lib.o2n_mp_probe.restype=C.c_bool
         cls.lib.o2n_mp_open.argtypes=[C.POINTER(Pack),READ,C.c_void_p,U,C.c_char_p,C.c_void_p,C.c_size_t];cls.lib.o2n_mp_open.restype=C.c_bool
         cls.lib.o2n_mp_find.argtypes=[C.POINTER(Pack),Q,Q,Q,C.POINTER(Program)];cls.lib.o2n_mp_find.restype=C.c_bool
+        cls.lib.o2n_mp_program.argtypes=[C.POINTER(Pack),U,C.POINTER(Program)];cls.lib.o2n_mp_program.restype=C.c_bool
         cls.lib.o2n_mp_module.argtypes=[C.POINTER(Pack),U,C.POINTER(Module)];cls.lib.o2n_mp_module.restype=C.c_bool
         cls.lib.o2n_mp_pixel_matches.argtypes=[C.POINTER(Program),C.c_char_p,C.c_size_t];cls.lib.o2n_mp_pixel_matches.restype=C.c_bool
         cls.lib.o2n_mp_load.argtypes=[C.POINTER(Pack),U,C.c_void_p,C.c_size_t];cls.lib.o2n_mp_load.restype=C.c_bool
@@ -126,6 +127,22 @@ class MeshPack(unittest.TestCase):
             b=C.create_string_buffer(n);self.assertTrue(self.lib.o2n_mp_load(C.byref(p),i,b,n));self.assertEqual(mp.sha(b.raw),bytes(m.digest));self.assertEqual(reads[-1],(m.off,n));self.assertFalse(self.lib.o2n_mp_load(C.byref(p),i,b,n-1))
             if m.role==mp.TASK:self.assertEqual(m.c1,256)
         self.assertEqual(mp.pixel_entry(self.fx.p/'shaders.pack',11),mp.sha((self.fx.p/'shaders.fix.pack').read_bytes()[32:]))
+    def test_program_enumeration(self):
+        # Sequential access walks the resident index only: no file reads, keys
+        # sorted, every record reachable again by o2n_mp_find, bounds rejected.
+        ok,p,buf,read,reads=self.reader(self.data);self.assertTrue(ok);before=len(reads)
+        seen=[]
+        for i in range(p.programs):
+            out=Program();self.assertTrue(self.lib.o2n_mp_program(C.byref(p),i,C.byref(out)))
+            seen.append((out.task_key,out.mesh_key,out.pixel_key))
+            again=Program();self.assertTrue(self.lib.o2n_mp_find(C.byref(p),out.task_key,out.mesh_key,out.pixel_key,C.byref(again)))
+            self.assertEqual(bytes(again.pixel_sha256),bytes(out.pixel_sha256))
+            self.assertEqual(bytes(again.pixel_entry_sha256),bytes(out.pixel_entry_sha256))
+            self.assertEqual(again.limits.children,out.limits.children)
+        self.assertEqual(len(seen),3);self.assertEqual(seen,sorted(seen));self.assertEqual(len(set(seen)),3)
+        self.assertFalse(self.lib.o2n_mp_program(C.byref(p),p.programs,C.byref(Program())))
+        self.assertFalse(self.lib.o2n_mp_program(C.byref(p),0xffffffff,C.byref(Program())))
+        self.assertEqual(len(reads),before)
     def test_optional_indirect_v2(self):
         with tempfile.TemporaryDirectory() as tmp:
             f=Fixture(pathlib.Path(tmp));f.spec['indirect_abi']='count-first-u32-reference';f.save()

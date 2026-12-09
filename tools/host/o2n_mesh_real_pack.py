@@ -119,7 +119,7 @@ def selected(capture,translation,review):
 def compile_pixel(uam,work,key,glsl,meta):
     # Fresh output compiled directly from the exact reviewed source; ordinary
     # pack writer reused. Fail closed on unsupported/dropped bindings.
-    src=work/(key+".frag");src.write_bytes(glsl.read_bytes());out=work/(key+".dksh")
+    src=work/(key+".frag");src.write_bytes(glsl.read_bytes().replace(b"\r\n",b"\n"));out=work/(key+".dksh")
     subprocess.run([str(uam),"-s","frag","-o",str(out),str(src)],check=True,timeout=300)
     dk=out.read_bytes();mp.dksh_info(dk,mp.PIXEL)
     if any(t.get("array",1)>=shpack.POOL_ARRAY for t in meta.get("textures",[])):

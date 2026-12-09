@@ -222,7 +222,9 @@ def prepare(body_dir, glsl_dir, dst):
             text,contract=wrap(src,info,refl)
             contract.update(key=stem,original_key=key,source_sha256=hashlib.sha256(src.encode()).hexdigest())
             contract['wrapper_sha256']=hashlib.sha256(text.encode()).hexdigest()
-            (dst/(stem+'.comp')).write_text(text,encoding='utf-8')
+            # LF always: the wrapper's bytes are hashed and re-checked later,
+            # and Windows text mode would otherwise store CRLF artifacts.
+            (dst/(stem+'.comp')).write_text(text,encoding='utf-8',newline='\n')
             try:
                 plan=resource_binding.compile_bindings(refl,contract,text)
                 (dst/(stem+'.bind')).write_bytes(plan)

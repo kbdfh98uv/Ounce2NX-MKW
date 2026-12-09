@@ -90,6 +90,12 @@ bool o2n_mp_find(const O2nMpPack *p,uint64_t t,uint64_t m,uint64_t f,O2nMpProgra
         if(!c){program(q,out);return true;}if(c<0)lo=mid+1;else hi=mid;
     }return false;
 }
+bool o2n_mp_program(const O2nMpPack *p,uint32_t id,O2nMpProgram *out) {
+    /* Sequential access for enumeration (certification harnesses iterate every
+     * program; keys stay sorted, this walks resident index order). */
+    if(!p||!p->index||!out||id>=p->programs)return false;
+    program(row(p,id),out);return true;
+}
 static bool bindings(const uint8_t *p,uint32_t len,uint32_t role_id,uint32_t c1) {
     static const unsigned limits[]={6,16,32,8};
     if(len<12||memcmp(p,"O2NMRB01",8)||p[8]!=(role_id==O2N_MP_TASK?6:7)||p[10]||p[11]||len!=12u+8u*p[9])return false;
