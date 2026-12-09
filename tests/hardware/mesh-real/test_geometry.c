@@ -1,4 +1,5 @@
 #include "mesh_real_geometry.h"
+#include "mesh_real_squares.h"
 #include <assert.h>
 #include <stdio.h>
 int main(void) {
@@ -52,5 +53,35 @@ int main(void) {
         assert(geo_index(32,false,k,raw,k));
     }
     assert(!geo_index(32,false,192,128,192));
-    puts("PASS geometry fixture CPU oracle and primitive-mode index bound regression");
+    for(unsigned kind=GEO_DISK;kind<=GEO_WIRE;kind++){
+        for(unsigned c=0;c<3;c++){
+            unsigned n=cases[c],area=0;
+            uint32_t c3[68]={0},c4[68]={0},c5[68]={0},records[384]={0};
+            assert(geo_square_input(kind,n,c3,c4,c5,68,records,384));
+            assert(c5[kind==GEO_WIRE?4:kind-1]==n&&c3[0]==geo_bits(0.5f));
+            for(unsigned i=0;i<n;i++){
+                GeoRect r;assert(geo_square(n,i,&r));
+                for(unsigned k=0;k<4;k++){
+                    float x=geo_clip(k&2?r.x1:r.x0),y=geo_clip(k&1?r.y0:r.y1);
+                    uint32_t v[6]={geo_bits(x),geo_bits(y),0,geo_bits(1.0f),
+                        geo_bits(kind==GEO_TEXTURED?0.5f+x*0.0000625f:kind==GEO_WIRE?0.0f:(float)(k>>1)),
+                        geo_bits(kind==GEO_TEXTURED?0.5f-y*0.0000625f:(float)(k&1))};
+                    assert(geo_square_vertex(kind,n,4*i+k,v));v[3]=0;assert(!geo_square_vertex(kind,n,4*i+k,v));
+                }
+            }
+            for(unsigned k=0;k<n*6;k++){
+                unsigned raw=k/6*4+(unsigned[]){0,1,2,1,3,2}[k%6];
+                unsigned draw=(kind==GEO_DISK||kind==GEO_SPIRAL)?k:raw;
+                assert(geo_square_index(kind,n,k,raw,draw));assert(!geo_square_index(kind,n,k,raw,draw+1));
+            }
+            for(unsigned y=0;y<64;y++)for(unsigned x=0;x<64;x++){
+                unsigned p=geo_square_pixel(kind,n,x,y);area+=p!=0;
+                assert(p==geo_square_pixel(kind,n,x,63-y));
+                assert(geo_square_pixel_matches(kind,p,p));
+            }
+            assert(area>0&&area<=areas[c]); /* 32 squares occupy only 512 pixels */
+            assert(!geo_square_pixel_matches(kind,0,255)&&!geo_square_pixel_matches(kind,255,0));
+        }
+    }
+    puts("PASS geometry fixture CPU oracles for all six direct tuples and index bound regression");
 }

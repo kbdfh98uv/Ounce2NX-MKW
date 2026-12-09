@@ -251,3 +251,5 @@ Physical v0.1.1 zero-input smoke: 88/88 PASS, 36/36 digests, image equality, no 
 The second direct rectangle variant is also included, giving 12 nonempty checks over both policies. This is a narrow fixture milestone, not complete real-geometry certification.
 
 Physical first nonempty geometry milestone: original direct tuple passed 1 and 2 rectangles against CPU and raster oracle. Full-capacity case stopped at a diagnostic index-domain mismatch; v0.1.3 corrects the bound without changing production shaders, and adds a regression. Remaining nonempty cases still open.
+
+Physical v0.1.3 passed 100/100 including all 12 nonempty rectangle cases. v0.1.4 adds four remaining direct tuples (24 new nonempty cases) with distinct resources and geometry oracles; physical results pending. Paired nonempty fixtures and actual game resource ABI remain open.

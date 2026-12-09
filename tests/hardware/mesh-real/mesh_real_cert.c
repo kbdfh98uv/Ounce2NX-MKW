@@ -23,6 +23,7 @@
 #define DIR "sdmc:/switch/mesh-real-cert/"
 #include "mesh_real_expect.h"
 #include "mesh_real_geometry.h"
+#include "mesh_real_squares.h"
 
 #define W 64u
 #define IMGSZ (W * W * 4u)
@@ -34,7 +35,7 @@
 #define T1_OFF (T0_OFF + REPORT_BYTES)
 #define IDX_OFF (T1_OFF + REPORT_BYTES)
 #define GEO_V_OFF 100352u
-#define GEO_P_OFF (GEO_V_OFF + 128u*16u)
+#define GEO_P_OFF (GEO_V_OFF + 128u*24u)
 #define GEO_I_OFF (GEO_P_OFF + 64u*4u)
 #define GEO_COUNT_OFF (GEO_I_OFF + 192u*4u)
 #define K_MAX (32u * 255u * 3u)
@@ -51,7 +52,7 @@
 #define O_SDESC 32u
 #define O_SUP 256u
 #define O_UBO (O_SUP + SUPPORT_BYTES)
-#define O_SSBO (O_UBO + UBO_BYTES)
+#define O_SSBO (O_UBO + 3u*UBO_BYTES)
 #define GBUF_BYTES (((O_SSBO + SSBO_BYTES) + 4095u) & ~4095u)
 #define WAIT_NS 10000000000LL
 
@@ -99,6 +100,7 @@ static uint32_t kcopy_of[NPROG_MAX];
 static uint32_t nprog;
 static unsigned geom_quads, geom_index;
 static bool geom_mirror;
+static unsigned geom_kind;
 static uint8_t *snap[2][ROUNDS];
 
 static void note(const char *s) {
@@ -361,7 +363,7 @@ static bool fill_static(void) {
     dkSamplerDefaults(&smp);
     dkImageDescriptorInitialize(idesc, &view_tex, false, false);
     dkSamplerDescriptorInitialize(sdesc, &smp);
-    memset(gcpu + O_UBO, 0, UBO_BYTES + SSBO_BYTES);
+    memset(gcpu + O_UBO, 0, 3u*UBO_BYTES + SSBO_BYTES);
     memset(gcpu + O_SUP, 0, SUPPORT_BYTES);
     for (unsigned i = 0; i < 73; i++) {
         float one = 1.0f;
@@ -370,7 +372,7 @@ static bool fill_static(void) {
     float vp[8] = {2.0f / W, 2.0f / W, 1.0f, 0.0f, (float)W, (float)W, 1.0f, 0.0f};
     memcpy(gcpu + O_SUP + 0x90, vp, sizeof vp);
     for (unsigned i = 0; i < 16; i++) {
-        logical.ubo[i] = (O2nMbExtent){ggpu + O_UBO, UBO_BYTES, 0};
+        logical.ubo[i] = (O2nMbExtent){ggpu + O_UBO + (i<3?i:0)*UBO_BYTES, UBO_BYTES, 0};
         logical.ssbo[i] = (O2nMbExtent){ggpu + O_SSBO, SSBO_BYTES, 0};
     }
     priv.support = (O2nMbExtent){ggpu + O_SUP, SUPPORT_BYTES, 0};
@@ -569,8 +571,9 @@ static bool record_program(uint32_t i) {
     dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.draw_indices, rb + IDX_OFF,
                        kcopy_of[i] * 4);
     if (geom_quads) {
-        dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.vertices, rb + GEO_V_OFF, 128u*16u);
-        dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.primitives, rb + GEO_P_OFF, 64u*4u);
+        dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.vertices, rb + GEO_V_OFF, 128u*p->limits.vertex_stride);
+        if(p->limits.primitive_stride)
+            dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.primitives, rb + GEO_P_OFF, 64u*4u);
         dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.indices, rb + GEO_I_OFF, 192u*4u);
         dkCmdBufCopyBuffer(cb, session.arena.geom.addr + b.mesh_counts, rb + GEO_COUNT_OFF, 4);
     }
@@ -588,8 +591,14 @@ static bool record_round(void) {
     memset(cpu, 0, (size_t)SLOT * nprog);
     /* Re-zero every dummy game buffer: the wrappers may write through them,
      * and each round must start from identical inputs. */
-    memset(gcpu + O_UBO, 0, UBO_BYTES + SSBO_BYTES);
-    if (geom_quads && !geo_input(geom_quads, geom_mirror, (uint32_t *)(gcpu + O_UBO), UBO_BYTES/4,
+    memset(gcpu + O_UBO, 0, 3u*UBO_BYTES + SSBO_BYTES);
+    if (geom_quads && geom_kind && !geo_square_input(geom_kind,geom_quads,
+            (uint32_t *)(gcpu+O_UBO),(uint32_t *)(gcpu+O_UBO+UBO_BYTES),
+            (uint32_t *)(gcpu+O_UBO+2u*UBO_BYTES),UBO_BYTES/4,
+            (uint32_t *)(gcpu+O_SSBO),SSBO_BYTES/4)) {
+        note("FAIL square fixture input");return false;
+    }
+    if (geom_quads && !geom_kind && !geo_input(geom_quads, geom_mirror, (uint32_t *)(gcpu + O_UBO), UBO_BYTES/4,
                                   (uint32_t *)(gcpu + O_SSBO), SSBO_BYTES/4)) {
         note("FAIL geometry fixture input"); return false;
     }
@@ -606,7 +615,8 @@ static bool record_round(void) {
     for (uint32_t off = 0; off < GEOM_BYTES; off += 4u << 20)
         dkCmdBufCopyBuffer(cb, zgpu + off, session.arena.geom.addr + off, 4u << 20);
     dkCmdBufCopyBuffer(cb, zgpu, texgpu, texbytes);
-    dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache);
+    dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache |
+                    DkInvalidateFlags_Image | DkInvalidateFlags_Descriptors);
     for (uint32_t i = 0; i < nprog; i++)
         if ((!geom_quads || i == geom_index) && !record_program(i))
             return false;
@@ -821,6 +831,65 @@ static bool geometry_fixture(bool mirror) {
     geom_quads=0;return true;
 }
 
+static bool geometry_square_fixture(unsigned kind) {
+    static const uint64_t keys[][2]={
+        {0,0},{UINT64_C(0x0f972afb8a9dbd9a),UINT64_C(0x0d3f740b523e35b0)},
+        {UINT64_C(0x11ed01f0618a65a3),UINT64_C(0x3cafb02cdf0d87fb)},
+        {UINT64_C(0x996c06d62b780087),UINT64_C(0x1f9ce64197c4f9d8)},
+        {UINT64_C(0xfdcf5eb87d73759f),UINT64_C(0xd08d7ebf0fd29511)}};
+    bool primitive=kind==GEO_DISK||kind==GEO_SPIRAL,found=false;
+    char msg[256];
+    for(unsigned i=0;i<nprog;i++){
+        const O2nMpProgram *p=&prog[i];const O2nMeshLimits *l=&p->limits;
+        if(p->mesh_key!=keys[kind][0]||p->pixel_key!=keys[kind][1]||p->task_key)continue;
+        if(found||p->task!=O2N_MP_NONE||p->primitive_mode!=(unsigned)primitive||
+           l->children!=1||l->payload_bytes||l->vertices!=128||l->primitives!=64||
+           l->topology!=3||l->vertex_stride!=24||l->primitive_stride!=(primitive?4u:0u)){
+            note("FAIL square tuple contract");return false;
+        }
+        found=true;geom_index=i;
+    }
+    if(!found){note("FAIL square tuple missing");return false;}
+    geom_kind=kind;
+    const unsigned cases[]={1,2,32};
+    for(unsigned c=0;c<3;c++){
+        unsigned n=geom_quads=cases[c];
+        snprintf(msg,sizeof msg,"square begin policy=%u kind=%u quads=%u",g_policy,kind,n);note(msg);
+        if(!record_round())return false;
+        const uint8_t *base=cpu+(size_t)geom_index*SLOT;
+        uint64_t t0,t1;memcpy(&t0,base+T0_OFF+REPORT_TIMESTAMP_OFF,8);memcpy(&t1,base+T1_OFF+REPORT_TIMESTAMP_OFF,8);
+        uint32_t idx=0,live=0;
+        if(!verify_program(geom_index,t0,t1,&idx,&live))return false;
+        if(idx!=6*n||read_le32(base+GEO_COUNT_OFF)!=2*n){snprintf(msg,sizeof msg,"FAIL square counts idx=%u expected=%u mesh_count=%u",idx,6*n,read_le32(base+GEO_COUNT_OFF));note(msg);return false;}
+        for(unsigned i=0;i<4*n;i++){
+            uint32_t v[6];memcpy(v,base+GEO_V_OFF+24*i,24);
+            if(!geo_square_vertex(kind,n,i,v)){
+                snprintf(msg,sizeof msg,"FAIL square vertex %u words=%08x,%08x,%08x,%08x,%08x,%08x",i,v[0],v[1],v[2],v[3],v[4],v[5]);note(msg);return false;
+            }
+        }
+        if(primitive)for(unsigned i=0;i<2*n;i++){
+            if(read_le32(base+GEO_P_OFF+4*i)!=geo_bits(2.0f)){snprintf(msg,sizeof msg,"FAIL square primitive %u value=%08x",i,read_le32(base+GEO_P_OFF+4*i));note(msg);return false;}
+        }
+        for(unsigned i=0;i<idx;i++){
+            uint32_t raw=read_le32(base+GEO_I_OFF+4*i),draw=read_le32(base+IDX_OFF+4*i);
+            if(!geo_square_index(kind,n,i,raw,draw)){snprintf(msg,sizeof msg,"FAIL square index %u raw=%u draw=%u",i,raw,draw);note(msg);return false;}
+        }
+        unsigned channel=kind==GEO_WIRE?2:3,ink=0;
+        for(unsigned y=0;y<W;y++)for(unsigned x=0;x<W;x++){
+            unsigned got=base[IMG_OFF+4*(y*W+x)+channel],expected=geo_square_pixel(kind,n,x,y);
+            if(!geo_square_pixel_matches(kind,expected,got)){
+                snprintf(msg,sizeof msg,"FAIL square pixel kind=%u x=%u y=%u channel=%u got=%u expected=%u",kind,x,y,channel,got,expected);note(msg);return false;
+            }
+            ink+=got!=0;
+        }
+        if(!ink){note("FAIL square empty image");return false;}
+        snprintf(msg,sizeof msg,"PASS square policy=%u kind=%u quads=%u vertices=%u primitives=%u indices=%u pixels=%u ticks=%" PRIu64,
+                 g_policy,kind,n,4*n,2*n,idx,ink,t1-t0);note(msg);
+        if(!o2n_mng_poll(&session)){note("FAIL square retirement");return false;}
+    }
+    geom_quads=geom_kind=0;return true;
+}
+
 static bool run(bool policy) {
     g_policy = policy ? 1u : 0u;
     if (!setup(policy)) {
@@ -838,6 +907,7 @@ static bool run(bool policy) {
         }
     }
     if (!geometry_fixture(false) || !geometry_fixture(true)) return false;
+    for(unsigned k=GEO_DISK;k<=GEO_WIRE;k++)if(!geometry_square_fixture(k))return false;
     char msg[320];
     snprintf(msg, sizeof msg,
              "PASS policy=%u programs=%u rounds=%u arena_peak=%u cpu_metadata=%zu"
@@ -896,7 +966,7 @@ int main(void) {
     logfile = fopen(DIR "mesh-real-cert.log", "w");
     note("Real-shader certification: isolated MKW 1.8.0 subset on stock Maxwell;");
     note("zeroed inputs, structural and equality checks only, no gameplay claim.");
-    note("diagnostic v0.1.3: distinguish source-corner and source-vertex index bounds");
+    note("diagnostic v0.1.4: six direct tuples, geometry and selected-channel oracles");
     consoleUpdate(NULL);
     bool ok = run(false);
     if (ok)
@@ -908,7 +978,7 @@ int main(void) {
             free(snap[p][r]);
             snap[p][r] = NULL;
         }
-    note(ok ? "PASS both policies and twelve nonempty geometry cases; preserve this log" : "FAIL; exit and preserve log");
+    note(ok ? "PASS both policies and thirty-six nonempty direct cases; preserve this log" : "FAIL; exit and preserve log");
     if (logfile) {
         fclose(logfile);
         logfile = NULL;
