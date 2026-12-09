@@ -1,7 +1,7 @@
 """Experimental vertex-pulling adapter. Explicit mesh/pixel linkage, no runtime activation.
 
 Run: python3 -I tools/shaders/o2n_mesh_vertex.py MESH.json PIXEL.glsl LINK.json NEW_DIR
-LINK schema 1: inputs [{location, generic, type, interpolation}]. The original
+LINK schema 1: inputs [{location, generic, type, interpolation, components?}]. The original
 program pairing and generic mapping must be supplied from verified evidence.
 """
 import hashlib
@@ -10,7 +10,7 @@ import pathlib
 import re
 import sys
 
-INPUT = re.compile(r'^\s*layout\s*\(\s*location\s*=\s*(\d+)\s*\)\s*(?:(flat|smooth|noperspective)\s+)?in\s+(float|vec[234]|int|ivec[234]|uint|uvec[234])\s+\w+\s*;', re.M)
+INPUT = re.compile(r'^\s*layout\s*\(\s*location\s*=\s*(\d+)\s*\)\s*(?:(flat|smooth|noperspective)\s+)?in\s+(float|vec[234]|int|ivec[234]|uint|uvec[234])\s+(\w+)\s*;', re.M)
 
 
 def pixel_inputs(source):
@@ -28,6 +28,38 @@ def pixel_inputs(source):
     if len(result) != len(matches):
         raise ValueError('duplicate fragment input location')
     return result
+
+
+def pixel_read_components(source, location):
+    """Conservative proof for a padded vector: every use is a literal swizzle.
+
+    Reject whole-vector expressions, dynamic indexing, macros, and unfamiliar
+    declaration/use syntax. Never infer that an unobserved source component
+    can be zeroed unless the original IMAP also marks it inactive.
+    """
+    pixel_inputs(source)
+    clean = re.sub(r'/\*.*?\*/|//[^\n]*', '', source, flags=re.S)
+    if re.search(r'^\s*#\s*(?!(?:version|extension)\b)', clean, re.M):
+        raise ValueError('preprocessor prevents sparse input proof')
+    matches = [m for m in INPUT.finditer(clean) if int(m[1]) == location]
+    if len(matches) != 1:
+        raise ValueError('missing fragment input for sparse proof')
+    m = matches[0]; name = m[4]; ty = m[3]
+    width = int(ty[-1]) if ty[-1].isdigit() else 1
+    rest = INPUT.sub('', clean)
+    lanes = set()
+    for use in re.finditer(r'\b'+re.escape(name)+r'\b', rest):
+        if width == 1:
+            lanes.add(0)
+            continue
+        sw = re.match(r'\s*\.\s*([xyzwrgba stpq]+)\b'.replace(' ', ''), rest[use.end():])
+        if not sw or not 1 <= len(sw[1]) <= 4:
+            raise ValueError('unproven sparse fragment input use')
+        group = next((g for g in ('xyzw','rgba','stpq') if all(c in g for c in sw[1])), None)
+        if group is None or any(group.index(c) >= width for c in sw[1]):
+            raise ValueError('invalid fragment input swizzle')
+        lanes.update(group.index(c) for c in sw[1])
+    return lanes
 
 
 def generate(mesh, pixel, link):
@@ -61,8 +93,16 @@ def generate(mesh, pixel, link):
         integer = ty in ('int','uint') or ty.startswith(('ivec','uvec'))
         if integer and interp != 'flat':
             raise ValueError('integer varying must be flat')
+        active = r.get('components', list(range(width)))
+        if not isinstance(active,list) or not active or any(type(c) is not int or not 0 <= c < width for c in active) or active != sorted(set(active)):
+            raise ValueError('invalid sparse component mask')
+        if active != list(range(width)) and not pixel_read_components(pixel,loc) <= set(active):
+            raise ValueError('fragment reads inactive component')
         values = []; sources = set()
         for c in range(width):
+            if c not in active:
+                values.append(('0' if ty=='int' or ty.startswith('ivec') else '0u') if integer else '0.0')
+                continue
             f = ('generic',generic,c)
             if (f in vf) == (f in pf):
                 raise ValueError('missing or ambiguous mesh varying component')

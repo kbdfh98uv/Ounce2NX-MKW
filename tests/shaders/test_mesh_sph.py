@@ -40,6 +40,15 @@ class Sph(unittest.TestCase):
             p=pixel();p[a]=b;self.assertTrue(sph.audit(c,k,p)["blockers"])
         _,l=link(True);l["inputs"][0]["type"]="vec4"
         with self.assertRaisesRegex(ValueError,"lanes"):sph.check_link(sph.audit(c,k,pixel()),l)
+    def test_sparse_sph_proposal(self):
+        c,k=mesh_bytes();r=sph.audit(c,k,pixel())
+        p='#version 430\nlayout(location=0) in vec4 uv;\nlayout(location=1) flat in vec4 mat;\nvoid main(){float x=uv.x+uv.y+mat.x;}'
+        l=sph.propose_link(r,p)
+        self.assertEqual([x['components'] for x in l['inputs']],[[0,1],[0]])
+        sph.check_link(r,l,p)
+        with self.assertRaises(ValueError):sph.check_link(r,l)
+        with self.assertRaises(ValueError):sph.propose_link(r,p.replace('mat.x','mat.y'))
+        with self.assertRaises(ValueError):sph.propose_link(r,p.replace('mat.x','mat[0]'))
     def test_main_segments(self):
         build=bytes(range(32));d=nso_bytes(build)
         with tempfile.TemporaryDirectory() as tmp:

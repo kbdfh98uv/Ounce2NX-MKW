@@ -4,6 +4,7 @@ Pixel IMAP: four 2-bit modes per generic at 0x18 (Ryujinx ShaderHeader.cs).
 Mesh OMAP fields are decoded by the existing ISBE layout reader.
 """
 import o2n_mesh_isbe as isbe
+import o2n_mesh_vertex as vertex
 
 MODES={1:"flat",2:"smooth",3:"noperspective"}
 
@@ -39,12 +40,11 @@ def audit(mesh_ctl,mesh_code,pixel_code):
     return dict(schema=1,inputs=inputs,primitive_mode=any("primitive" in r["origins"] for r in inputs),
                 blockers=blockers,review_required=True)
 
-def check_link(report,link):
-    """The current adapter only accepts contiguous component vectors.
+def check_link(report,link,pixel=None):
+    """Verify the original IMAP lane mask and interpolation.
 
-    Refuse a narrower declaration, a reordered location, or an extra lane
-    not present in the original IMAP. If the translator emits a wider
-    vector, investigate its lane usage rather than silently zero-filling.
+    Wider translated vectors are permitted only with an explicit mask and
+    a conservative proof that all GLSL reads stay within the original lanes.
     """
     if report["blockers"]:raise ValueError("SPH linkage blocked: "+report["blockers"][0])
     rows=link["inputs"];by={r["generic"]:r for r in report["inputs"]}
@@ -55,5 +55,29 @@ def check_link(report,link):
         if x is None or r["location"]!=r["generic"]:
             raise ValueError("link remaps original SPH generic")
         width=int(r["type"][-1]) if r["type"][-1].isdigit() else 1
-        if x["components"]!=list(range(width)) or set(x["modes"])!={r["interpolation"]}:
+        active=r.get("components",list(range(width)))
+        if (not isinstance(active,list) or not active or
+            any(type(c) is not int or not 0<=c<width for c in active) or
+            active!=x["components"] or set(x["modes"])!={r["interpolation"]}):
             raise ValueError("link differs from original SPH lanes/interpolation")
+        if active!=list(range(width)):
+            if pixel is None or not vertex.pixel_read_components(pixel,r["location"])<=set(active):
+                raise ValueError("sparse SPH lanes lack GLSL read proof")
+
+
+def propose_link(report,pixel):
+    """Static proposal only; no tuple authorization or ABI certification."""
+    expected=vertex.pixel_inputs(pixel)
+    inputs=[]
+    for x in report["inputs"]:
+        loc=x["generic"]
+        if loc not in expected:raise ValueError("original SPH input missing from GLSL")
+        ty,interp,_=expected[loc]
+        row=dict(location=loc,generic=loc,type=ty,interpolation=interp,
+                 components=x["components"])
+        inputs.append(row)
+    if set(expected)!={r["location"] for r in inputs}:
+        raise ValueError("GLSL input not present in SPH")
+    link=dict(schema=1,inputs=inputs)
+    check_link(report,link,pixel)
+    return link

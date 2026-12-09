@@ -39,6 +39,11 @@ def template(capture,translation,out):
             continue
         row=dict(id=r["id"],occurrences=[r["id"]],reviewed=False,
                  child_limit=1 if r["task"] is None else None,link=None,evidence="",sph=r.get("sph"))
+        if row["sph"]:
+            try:
+                glsl,_=checked_translation(translation,translated,r["pixel"],"glsl","pixel-glsl")
+                row["link"]=sph.propose_link(row["sph"],glsl.read_text(encoding="utf-8"))
+            except (ValueError,KeyError,OSError) as e:row["link_blocker"]=str(e)
         rows.append(row);unique[key]=row
     review=dict(schema=1,pairing_sha256=translated["capture_sha256"],
                 translation_sha256=real.digest((translation/"translation.json").read_bytes()),
@@ -96,8 +101,8 @@ def selected(capture,translation,review):
         mctl=(capture/"mesh"/(mesh+".ctl")).read_bytes()
         mcode=(capture/"mesh"/(mesh+".code")).read_bytes()
         if real.stem_for("ms",mctl,mcode)!=mesh:raise ValueError("selected mesh capture changed")
-        sph.check_link(sph.audit(mctl,mcode,code),row["link"])
         glsl,meta=checked_translation(translation,tr,pixel,"glsl","pixel-glsl")
+        sph.check_link(sph.audit(mctl,mcode,code),row["link"],glsl.read_text(encoding="utf-8"))
         if meta.get("key")!=pixel or meta.get("stage")!="ps" or meta.get("program_stage")!="Fragment":
             raise ValueError("invalid pixel reflection")
         if key[2] in pixels and pixels[key[2]][0]!=pixel:

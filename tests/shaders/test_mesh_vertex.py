@@ -35,6 +35,24 @@ class Vertex(unittest.TestCase):
     def test_noperspective_and_signed(self):
         _,m=mesh();p,l=link();p=p.replace('in vec2','noperspective in vec2').replace('in uint','in int');l['inputs'][0]['interpolation']='noperspective';l['inputs'][1]['type']='int'
         s,_=v.generate(m,p,l);self.assertIn('noperspective out vec2',s);self.assertIn('flat out int',s);self.assertIn('int(o2n_p.d[',s)
+    def test_sparse_read_proof(self):
+        _,m=mesh()
+        p='#version 430\nlayout(location=0) in vec4 uv;\nlayout(location=1) flat in vec4 mat;\nvoid main(){float x=uv.x+uv.y+mat.x;}'
+        l=dict(schema=1,inputs=[dict(location=0,generic=0,type='vec4',interpolation='smooth',components=[0,1]),
+                               dict(location=1,generic=1,type='vec4',interpolation='flat',components=[0])])
+        text,c=v.generate(m,p,l)
+        self.assertEqual(c['primitive_mode'],1)
+        self.assertIn('0.0, 0.0',text)
+        self.assertEqual(v.pixel_read_components(p,0),{0,1})
+        for use in ('uv.z','uv','uv[0]','uv.xyzw','uv.xr'):
+            with self.assertRaises(ValueError):v.generate(m,p.replace('uv.x',use),l)
+        with self.assertRaises(ValueError):v.generate(m,p.replace('#version 430','#version 430\n#define EXTRA uv.z'),l)
+        # Noncontiguous original output: preserve lane y, not remapped to x.
+        m['vertex_fields']=[x for x in m['vertex_fields'] if tuple(x)!=('generic',0,0)]
+        m['vertex_stride']-=4
+        l['inputs'][0]['components']=[1]
+        text,c=v.generate(m,p.replace('uv.x+uv.y','uv.y'),l)
+        self.assertIn('vec4(0.0, uintBitsToFloat',text)
     def test_rejections(self):
         _,m=mesh();p,l=link()
         for bad in [p+'\nin vec4 other;',p+'\nlayout(location=2) centroid in vec2 a;',p+'\nvoid f(){int a=gl_PrimitiveID;}',p.replace('flat in uint','in uint'),p.replace('location=1','location=0')]:

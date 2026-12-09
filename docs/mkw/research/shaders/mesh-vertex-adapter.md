@@ -30,3 +30,7 @@ Run privately after actual pairing and real mesh/pixel translation:
 python3 -I tools/shaders/o2n_mesh_vertex.py MESH.json PIXEL.glsl LINK.json private/mesh-adapter
 ```
 Output adapter.vert and adapter.json are diagnostic only. Need real Drive shader/control package and actual translated pixel interface to determine whether any unsupported features block MKW, including primitive ID/layer/viewport, point size, component masks, clip/cull/depth and provoking vertex behavior. No actual MKW shader, UAM/DKSH compilation, or Switch hardware test in this work. Next implement logical task/mesh resource remapping and pack metadata, compile actual shaders, then bounded Deko3D execution/arena lifecycle. Do not advertise complete mesh support or enable the current eight NVN draw stubs.
+
+### Sparse fragment interface
+
+A schema-1 link row may include `components`, a sorted list of original IMAP lane indices. This supports the translator's wider vec4 interface without expanding the stored mesh attributes. A conservative source check rejects macro ambiguity, bare vector reads and dynamic indexing, and verifies each literal swizzle reads only those lanes. Inactive output lanes are zero-padded in the vertex adapter; original active lane indices and interpolation are unchanged. The real-pack builder independently compares the mask with the original SPH. No tuple authorization follows from this static proof.
