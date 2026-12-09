@@ -24,6 +24,7 @@ import o2n_shextract as parser
 import o2n_mesh_extract as extract
 import o2n_mesh_body as body
 import o2n_mesh_wrap as wrap
+import o2n_mesh_sph as sph
 
 MEMBER = "DrivePassShaderDefault.sharcb"
 STEM = re.compile(r"(ts|ms|ps)-([0-9a-f]{16})-([0-9a-f]{64})")
@@ -135,6 +136,8 @@ def capture_bahs(data, label, inv, pixels):
                 p=pixels/(ps+ext)
                 if not p.exists():p.write_bytes(blob)
                 elif p.read_bytes()!=blob:raise ValueError("pixel identity collision")
+            try:row["sph"]=sph.audit(mc,mk,pk)
+            except ValueError as e:row["sph"]=dict(blockers=[str(e)],review_required=True)
             row.update(status="candidate",task=stages["ts"][0] if "ts" in stages else None,
                        mesh=ms,pixel=ps,review_required=True)
     for off,(st,ident,_,_) in by_offset.items():

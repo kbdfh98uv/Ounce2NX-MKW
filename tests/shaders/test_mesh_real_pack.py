@@ -10,13 +10,16 @@ from test_mesh_vertex import link
 from test_agl import control
 import o2n_mesh_real_pack as realpack
 import o2n_mesh_real as real
+from test_mesh_sph import nso_bytes
 
 class RealPack(unittest.TestCase):
     def fixture(self,p):
         f=Fixture(p)
+        (p/'main').write_bytes(nso_bytes(BUILD))
         cap=p/"real";cap.mkdir();f.capture.rename(cap/"mesh")
         pixels=cap/"pixels";pixels.mkdir()
         ctl=control();code=bytearray(256);struct.pack_into("<I",code,0,0x1482)
+        code[0x18]=0x0a;code[0x19]=1
         ident=real.stem_for("ps",ctl,code);(pixels/(ident+".ctl")).write_bytes(ctl);(pixels/(ident+".code")).write_bytes(code)
         pixel=ident.split("-")[1]
         pairs=dict(schema=1,groups=[dict(id=0,status="candidate",variation=0,task=None,mesh=f.stems["direct"],pixel=ident),

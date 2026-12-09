@@ -21,6 +21,8 @@ import o2n_mesh_pack as mp
 import o2n_shpack as shpack
 import o2n_mesh_vertex as vertex
 import o2n_mesh_wrap as wrap
+import o2n_mesh_sph as sph
+from o2n_mesh_identity import verify_main
 
 def template(capture,translation,out):
     capture,translation,out=map(pathlib.Path,(capture,translation,out))
@@ -36,7 +38,7 @@ def template(capture,translation,out):
             unique[key]["occurrences"].append(r["id"])
             continue
         row=dict(id=r["id"],occurrences=[r["id"]],reviewed=False,
-                 child_limit=1 if r["task"] is None else None,link=None,evidence="")
+                 child_limit=1 if r["task"] is None else None,link=None,evidence="",sph=r.get("sph"))
         rows.append(row);unique[key]=row
     review=dict(schema=1,pairing_sha256=translated["capture_sha256"],
                 translation_sha256=real.digest((translation/"translation.json").read_bytes()),
@@ -91,6 +93,10 @@ def selected(capture,translation,review):
         ctl=(capture/"pixels"/(pixel+".ctl")).read_bytes();code=(capture/"pixels"/(pixel+".code")).read_bytes()
         if not real.parser.nvn2_ok(ctl,code) or real.parser.nvn2_stage(ctl,code)!="ps" or real.stem_for("ps",ctl,code)!=pixel:
             raise ValueError("selected pixel capture changed")
+        mctl=(capture/"mesh"/(mesh+".ctl")).read_bytes()
+        mcode=(capture/"mesh"/(mesh+".code")).read_bytes()
+        if real.stem_for("ms",mctl,mcode)!=mesh:raise ValueError("selected mesh capture changed")
+        sph.check_link(sph.audit(mctl,mcode,code),row["link"])
         glsl,meta=checked_translation(translation,tr,pixel,"glsl","pixel-glsl")
         if meta.get("key")!=pixel or meta.get("stage")!="ps" or meta.get("program_stage")!="Fragment":
             raise ValueError("invalid pixel reflection")
@@ -121,8 +127,7 @@ def build(capture,translation,review_path,main_nso,main_build_id,uam,dest,conven
     capture,translation,review_path,main_nso,uam,dest=map(pathlib.Path,(capture,translation,review_path,main_nso,uam,dest))
     if dest.exists():raise FileExistsError(dest)
     build_id=mp.hexid(main_build_id,64).to_bytes(32,"big")
-    with main_nso.open("rb") as f:head=f.read(0x60)
-    if head[:4]!=b"NSO0" or head[0x40:0x60]!=build_id:raise ValueError("independent main build ID mismatch")
+    main_identity=verify_main(main_nso,build_id)
     review=real.load(review_path);programs,pixels=selected(capture,translation,review)
     uam=uam.resolve(strict=True)
     dest.parent.mkdir(parents=True,exist_ok=True)
@@ -146,7 +151,7 @@ def build(capture,translation,review_path,main_nso,main_build_id,uam,dest,conven
         receipt=mp.build(mf,capture/"mesh",translation/"mesh-glsl",translation/"wrapped",uam,stage)
         if not conventional:os.replace(pack,stage/"shaders.pack")
         audit=dict(schema=1,runtime_ready=False,main_build_id=main_build_id,
-                   pairing_sha256=review["pairing_sha256"],translation_sha256=review["translation_sha256"],
+                   main_identity=main_identity,pairing_sha256=review["pairing_sha256"],translation_sha256=review["translation_sha256"],
                    review_sha256=real.digest(review_path.read_bytes()),pack_sha256=receipt["pack_sha256"],
                    compiler_sha256=receipt["compiler_sha256"],program_count=receipt["program_count"],
                    pixel_pack="existing exact match" if conventional else "isolated subset only",
