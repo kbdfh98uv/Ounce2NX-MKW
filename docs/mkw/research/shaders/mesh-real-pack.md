@@ -67,3 +67,5 @@ The actual C reader opened the full index in three read operations, validated al
 ## Physical zero-input pass and first nonempty fixture
 
 On stock Switch V1, NRO v0.1.1 completed all 88 zero-input executions (22 tuples, two rounds, two policies), both image-equality and final PASS; arena peak 9,568,256 bytes, CPU metadata 55,508 bytes. Mean reported ticks 51,011 conservative versus 50,714 candidate (approximately 0.58%, not a proven speedup). All indices and ink were zero; direct groups live=1, paired live=0. The 16 paired tests did not exercise nonempty mesh output. The next harness revision adds a synthetic nonzero rectangle fixture to one reviewed original direct tuple, with CPU geometry/index/primitive and red raster oracle under both policies. No physical geometry result yet. No private logs or shader binaries committed.
+
+Follow-up fixture coverage adds a second direct variant with mirrored X input and distinct triangle winding. Both original tuples require nonempty vertex, primitive, index and raster results for 1/2/32 rectangles under both policies (12 checks); physical results pending.

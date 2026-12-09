@@ -98,6 +98,7 @@ static O2nMeshBatch batch_of[NPROG_MAX];
 static uint32_t kcopy_of[NPROG_MAX];
 static uint32_t nprog;
 static unsigned geom_quads, geom_index;
+static bool geom_mirror;
 static uint8_t *snap[2][ROUNDS];
 
 static void note(const char *s) {
@@ -588,7 +589,7 @@ static bool record_round(void) {
     /* Re-zero every dummy game buffer: the wrappers may write through them,
      * and each round must start from identical inputs. */
     memset(gcpu + O_UBO, 0, UBO_BYTES + SSBO_BYTES);
-    if (geom_quads && !geo_input(geom_quads, (uint32_t *)(gcpu + O_UBO), UBO_BYTES/4,
+    if (geom_quads && !geo_input(geom_quads, geom_mirror, (uint32_t *)(gcpu + O_UBO), UBO_BYTES/4,
                                   (uint32_t *)(gcpu + O_SSBO), SSBO_BYTES/4)) {
         note("FAIL geometry fixture input"); return false;
     }
@@ -761,11 +762,13 @@ static bool verify_round(uint32_t round) {
 
 /* Use the exact reviewed direct tuple; never guess from a program index.
  * Geometry is synthetic nonzero input, executed by the original pack. */
-static bool geometry_fixture(void) {
+static bool geometry_fixture(bool mirror) {
+    geom_mirror=mirror;
+    uint64_t mesh=mirror?UINT64_C(0x57af4ebe249f4430):UINT64_C(0xb6d76b6fc9dc926f);
     char msg[256];bool found=false;
     for (unsigned i=0;i<nprog;i++) {
         const O2nMpProgram *p=&prog[i];
-        if(p->mesh_key!=UINT64_C(0xb6d76b6fc9dc926f)||p->pixel_key!=UINT64_C(0xdcb0504c844f1ecc)||p->task_key)continue;
+        if(p->mesh_key!=mesh||p->pixel_key!=UINT64_C(0xdcb0504c844f1ecc)||p->task_key)continue;
         const O2nMeshLimits *l=&p->limits;
         if(found||p->task!=O2N_MP_NONE||p->primitive_mode!=1||l->children!=1||l->payload_bytes||
            l->vertices!=128||l->primitives!=64||l->topology!=3||l->vertex_stride!=16||l->primitive_stride!=4) {
@@ -777,7 +780,7 @@ static bool geometry_fixture(void) {
     const unsigned cases[]={1,2,32};
     for(unsigned c=0;c<sizeof cases/sizeof cases[0];c++){
         geom_quads=cases[c];
-        snprintf(msg,sizeof msg,"geometry begin policy=%u quads=%u",g_policy,geom_quads);note(msg);
+        snprintf(msg,sizeof msg,"geometry begin policy=%u mirror=%u quads=%u",g_policy,(unsigned)mirror,geom_quads);note(msg);
         if(!record_round())return false;
         const uint8_t *base=cpu+(size_t)geom_index*SLOT;
         uint64_t t0,t1;memcpy(&t0,base+T0_OFF+REPORT_TIMESTAMP_OFF,8);memcpy(&t1,base+T1_OFF+REPORT_TIMESTAMP_OFF,8);
@@ -798,7 +801,7 @@ static bool geometry_fixture(void) {
         }
         for(unsigned i=0;i<idx;i++){
             uint32_t raw=read_le32(base+GEO_I_OFF+4*i),draw=read_le32(base+IDX_OFF+4*i);
-            if(!geo_index(geom_quads,i,raw,draw)){snprintf(msg,sizeof msg,"FAIL geometry index %u raw=%u draw=%u",i,raw,draw);note(msg);return false;}
+            if(!geo_index(geom_quads,mirror,i,raw,draw)){snprintf(msg,sizeof msg,"FAIL geometry index %u raw=%u draw=%u",i,raw,draw);note(msg);return false;}
         }
         unsigned red_pixels=0;
         for(unsigned y=0;y<W;y++)for(unsigned x=0;x<W;x++){
@@ -807,8 +810,8 @@ static bool geometry_fixture(void) {
             red_pixels+=red!=0;
         }
         if(!red_pixels){note("FAIL geometry empty image");return false;}
-        snprintf(msg,sizeof msg,"PASS geometry policy=%u quads=%u vertices=%u primitives=%u indices=%u red_pixels=%u ticks=%" PRIu64,
-                 g_policy,geom_quads,4*geom_quads,2*geom_quads,idx,red_pixels,t1-t0);note(msg);
+        snprintf(msg,sizeof msg,"PASS geometry policy=%u mirror=%u quads=%u vertices=%u primitives=%u indices=%u red_pixels=%u ticks=%" PRIu64,
+                 g_policy,(unsigned)mirror,geom_quads,4*geom_quads,2*geom_quads,idx,red_pixels,t1-t0);note(msg);
         if(!o2n_mng_poll(&session)){note("FAIL geometry retirement");return false;}
     }
     geom_quads=0;return true;
@@ -830,7 +833,7 @@ static bool run(bool policy) {
             return false;
         }
     }
-    if (!geometry_fixture()) return false;
+    if (!geometry_fixture(false) || !geometry_fixture(true)) return false;
     char msg[320];
     snprintf(msg, sizeof msg,
              "PASS policy=%u programs=%u rounds=%u arena_peak=%u cpu_metadata=%zu"
@@ -901,7 +904,7 @@ int main(void) {
             free(snap[p][r]);
             snap[p][r] = NULL;
         }
-    note(ok ? "PASS both policies and six nonempty geometry cases; preserve this log" : "FAIL; exit and preserve log");
+    note(ok ? "PASS both policies and twelve nonempty geometry cases; preserve this log" : "FAIL; exit and preserve log");
     if (logfile) {
         fclose(logfile);
         logfile = NULL;

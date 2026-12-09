@@ -18,15 +18,15 @@ static inline bool geo_rect(unsigned n,unsigned i,GeoRect *r) {
 }
 static inline float geo_clip(unsigned p) {return (float)p/32.0f-1.0f;}
 static inline uint32_t geo_bits(float f) {uint32_t u;memcpy(&u,&f,4);return u;}
-static inline bool geo_input(unsigned n,uint32_t *ubo, size_t uwords,uint32_t *ssbo,size_t swords) {
+static inline bool geo_input(unsigned n,bool mirror,uint32_t *ubo, size_t uwords,uint32_t *ssbo,size_t swords) {
     GeoRect r;
     if(!ubo||!ssbo||uwords<1||swords<n*GEO_RECORD_WORDS||!geo_rect(n,0,&r))return false;
     ubo[0]=n;
     for(unsigned i=0;i<n;i++) {
         if(!geo_rect(n,i,&r))return false;
         uint32_t *p=ssbo+i*GEO_RECORD_WORDS;
-        p[0]=geo_bits(geo_clip(r.x0));p[1]=geo_bits(geo_clip(r.y0));
-        p[2]=geo_bits(geo_clip(r.x1));p[3]=geo_bits(geo_clip(r.y1));
+        p[0]=geo_bits(mirror?-geo_clip(r.x0):geo_clip(r.x0));p[1]=geo_bits(geo_clip(r.y0));
+        p[2]=geo_bits(mirror?-geo_clip(r.x1):geo_clip(r.x1));p[3]=geo_bits(geo_clip(r.y1));
         p[4]=geo_bits(r.red);p[5]=0;
     }
     return true;
@@ -41,9 +41,9 @@ static inline bool geo_vertex(unsigned n,unsigned v,const uint32_t got[4]) {
 static inline bool geo_primitive(unsigned n,unsigned p,uint32_t got) {
     GeoRect r;return geo_rect(n,p/2,&r)&&got==geo_bits(r.red);
 }
-static inline bool geo_index(unsigned n,unsigned k,uint32_t raw,uint32_t draw) {
-    static const unsigned corners[6]={0,1,2,1,3,2};
-    return k<n*6&&raw==4*(k/6)+corners[k%6]&&draw==k;
+static inline bool geo_index(unsigned n,bool mirror,unsigned k,uint32_t raw,uint32_t draw) {
+    static const unsigned corners[2][6]={{0,1,2,1,3,2},{2,3,0,3,1,0}};
+    return k<n*6&&raw==4*(k/6)+corners[mirror][k%6]&&draw==k;
 }
 /* Shapes and red values are symmetric in Y, so the framebuffer's row
  * orientation does not affect this oracle. Only R is defined by the
