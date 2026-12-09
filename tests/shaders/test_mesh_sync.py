@@ -13,7 +13,7 @@ class Synchronization(unittest.TestCase):
         src = (ROOT / "src/runtime/nvn_mesh_arena.c").read_text()
         names = ("static bool poll_page(", "bool o2n_ma_poll(",
                  "bool o2n_ma_sync_candidate(", "static bool poll_begin(",
-                 "static int free_page(", "bool o2n_ma_begin(", "bool o2n_ma_batch(")
+                 "static int free_page(", "bool o2n_ma_begin(", "static bool arena_batch(", "bool o2n_ma_batch(")
         parts = []
         for name in names:
             start = src.index(name)

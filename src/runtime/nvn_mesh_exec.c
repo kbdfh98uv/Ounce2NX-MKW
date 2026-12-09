@@ -84,7 +84,7 @@ static void barrier(O2nMeStream *s,unsigned edge,bool relaxed_entry) {
     o2n_ms_count(&s->sync,b,edge);
 }
 static bool batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
-                          uint32_t *consumed,bool relaxed_entry,const O2nMbExtent *source) {
+                          uint32_t *consumed,bool relaxed_entry,bool exact,const O2nMbExtent *source) {
     if(!consumed)return false;
     *consumed=0;
     if(!m||!m->pack||!m->upload||!s||!s->cb||!d)return false;
@@ -98,6 +98,9 @@ static bool batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
        !o2n_mp_find(m->pack,d->task_key,d->mesh_key,d->pixel_key,&p)||
        d->pixel->key!=p.pixel_key||memcmp(d->pixel->digest,p.pixel_entry_sha256,32)||
        d->pixel->scratch>d->queue_scratch||!o2n_mesh_plan(&p.limits,source?O2N_MESH_MAX_BATCH_TASKS:d->tasks,d->arena.size-(source?O2N_MI_PARAMS:0),&b))return false;
+    /* Replay cannot split a guest draw. Check before any module load,
+     * allocation, parameter upload or command emission. */
+    if(exact&&b.tasks!=d->tasks)return false;
     const bool task=p.task!=O2N_MP_NONE;
     uint32_t indirect=source?o2n_mp_indirect(m->pack):O2N_MP_NONE;
     if(source){O2nMpModule h;if(indirect==O2N_MP_NONE||!o2n_mp_module(m->pack,indirect,&h)||h.role!=O2N_MP_INDIRECT||h.scratch>d->queue_scratch)return false;}
@@ -189,11 +192,11 @@ fail:
 
 bool o2n_me_indirect(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,O2nMbExtent source) {
     uint32_t unused;
-    return batch_ordered(m,s,d,&unused,false,&source);
+    return batch_ordered(m,s,d,&unused,false,false,&source);
 }
-bool o2n_me_batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed,bool relaxed_entry) {
-    return batch_ordered(m,s,d,consumed,relaxed_entry,NULL);
+bool o2n_me_batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed,bool relaxed_entry,bool exact) {
+    return batch_ordered(m,s,d,consumed,relaxed_entry,exact,NULL);
 }
 bool o2n_me_batch(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed) {
-    return o2n_me_batch_ordered(m,s,d,consumed,false);
+    return o2n_me_batch_ordered(m,s,d,consumed,false,false);
 }

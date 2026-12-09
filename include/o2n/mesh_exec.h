@@ -88,4 +88,4 @@ bool o2n_me_batch(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *co
  * retirement. Over-capacity/overflow becomes zero work, never a partial draw. */
 bool o2n_me_indirect(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,O2nMbExtent source);
 bool o2n_me_batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
-                          uint32_t *consumed,bool relaxed_entry);
+                          uint32_t *consumed,bool relaxed_entry,bool exact);

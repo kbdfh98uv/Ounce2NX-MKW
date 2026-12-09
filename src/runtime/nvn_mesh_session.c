@@ -51,11 +51,7 @@ bool o2n_mng_sync_candidate(O2nMnGpu *s,bool enable) {
 bool o2n_mng_batch(O2nMnGpu *s,const O2nMeDraw *d,uint32_t *n) {
     if(n)*n=0;
     if(!s||s->state!=O2N_MNG_RECORD||!d||!n)return false;
-    /* Do not emit a partial draw without verified guest splitting semantics. */
-    O2nMpProgram p;O2nMeshBatch b;
-    if(d->tasks&&(!o2n_mp_find(s->modules.pack,d->task_key,d->mesh_key,d->pixel_key,&p)||
-       !o2n_mesh_plan(&p.limits,d->tasks,s->arena.geom.size,&b)||b.tasks!=d->tasks))return false;
-    return o2n_ma_batch(&s->arena,&s->modules,&s->stream,d,n);
+    return o2n_ma_batch_exact(&s->arena,&s->modules,&s->stream,d,n);
 }
 bool o2n_mng_indirect(O2nMnGpu *s,const O2nMeDraw *d,O2nMbExtent source) {
     if(!s||s->state!=O2N_MNG_RECORD||!d)return false;

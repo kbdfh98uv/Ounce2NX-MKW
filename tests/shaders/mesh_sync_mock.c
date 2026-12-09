@@ -27,7 +27,7 @@ static void o2n_ma_code(void){}
 static void o2n_ma_upload(void){}
 static void o2n_ma_upload_static(void){}
 static unsigned relaxed_count,call_count;static bool fail_batch;
-static bool o2n_me_batch_ordered(O2nMeModules*m,O2nMeStream*s,const O2nMeDraw*d,uint32_t*n,bool relaxed){(void)m;(void)s;assert(d->arena.addr==0x1000000u);if(!d->tasks)return true;call_count++;if(relaxed)relaxed_count++;if(fail_batch)return false;*n=d->tasks;return true;}
+static bool o2n_me_batch_ordered(O2nMeModules*m,O2nMeStream*s,const O2nMeDraw*d,uint32_t*n,bool relaxed,bool exact){(void)exact;(void)m;(void)s;assert(d->arena.addr==0x1000000u);if(!d->tasks)return true;call_count++;if(relaxed)relaxed_count++;if(fail_batch)return false;*n=d->tasks;return true;}
 #include "arena_hooks.h"
 static DkQueue q(unsigned n){return (DkQueue)(uintptr_t)n;}
 static DkCmdBuf cb=(DkCmdBuf)(uintptr_t)3;

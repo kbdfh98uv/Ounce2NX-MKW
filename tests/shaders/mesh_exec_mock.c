@@ -147,7 +147,21 @@ static void session_tests(const char *path,const uint8_t build[32],O2nMeDraw*d,u
     assert(o2n_mn_open(&f,path,build));assert(!o2n_mng_prepare(&s,&f,dev,mock_make,&cfg,1));
     assert(o2n_mng_prepare(&s,&f,dev,mock_make,&cfg,65536)&&!made&&s.cpu_bytes<=65536);
     resident=s.modules.slots;assert(o2n_mng_begin(&s,q,cb)&&o2n_mng_begin(&s,q,cb)&&!o2n_mng_begin(&s,q2,cb));
-    d->tasks=UINT32_MAX;uint32_t n=99;assert(!o2n_mng_batch(&s,d,&n)&&!n&&!event_count&&!shader_inits);
+    uint32_t n=99;
+    /* Over batch cap with an otherwise valid first/count pair. No load or emit. */
+    unsigned r=reads;
+    d->tasks=O2N_MESH_MAX_BATCH_TASKS+1;
+    assert(!o2n_mng_batch(&s,d,&n)&&!n&&!event_count&&!shader_inits&&reads==r);
+    assert(!s.arena.pages[s.arena.active].used&&!s.arena.uploads);
+    /* A request within the dispatch cap also must not split on arena pressure. */
+    O2nMpProgram selected;O2nMeshBatch one;
+    assert(o2n_mp_find(&f.pack,d->task_key,d->mesh_key,d->pixel_key,&selected));
+    uint32_t arena_bytes=s.arena.geom.size;
+    assert(o2n_mesh_plan(&selected.limits,1,arena_bytes,&one));
+    s.arena.geom.size=one.bytes;d->tasks=2;
+    assert(!o2n_mng_batch(&s,d,&n)&&!n&&!event_count&&!shader_inits&&reads==r);
+    assert(!s.arena.pages[s.arena.active].used&&!s.arena.uploads);
+    s.arena.geom.size=arena_bytes;
     d->tasks=3;expect_arena(&s.arena,&s.modules,&s.stream,d);
     unsigned si=shader_inits,ma=made;assert(si==6&&ma==4);
     /* Exercise the actual service-facing batch entry with exact parameter range. */

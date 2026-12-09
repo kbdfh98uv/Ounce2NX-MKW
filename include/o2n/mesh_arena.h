@@ -61,6 +61,8 @@ bool o2n_ma_code(void *ctx,uint32_t bytes,DkMemBlock *block,uint32_t *offset);
 /* Attach to a fresh module cache; cache/pack must not outlive arena. */
 void o2n_ma_attach(O2nMaArena *a,O2nMeModules *m);
 bool o2n_ma_batch(O2nMaArena *a,O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed);
+/* Replay accepts a whole direct draw or records no commands. */
+bool o2n_ma_batch_exact(O2nMaArena *a,O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed);
 bool o2n_ma_indirect(O2nMaArena *a,O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,O2nMbExtent source);
 /* Caller drops all module/stream references. False leaves all memory intact.
  * No waiting, and a failed fence is not treated as retirement. */

@@ -130,7 +130,7 @@ bool o2n_ma_code(void *ctx,uint32_t n,DkMemBlock *block,uint32_t *off) {
 void o2n_ma_attach(O2nMaArena *a,O2nMeModules *m) {
     if(m){m->ctx=a;m->alloc_code=o2n_ma_code;m->upload=o2n_ma_upload;m->upload_static=o2n_ma_upload_static;}
 }
-bool o2n_ma_batch(O2nMaArena *a,O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed) {
+static bool arena_batch(O2nMaArena *a,O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed,bool exact) {
     if(consumed)*consumed=0;
     if(!recording(a)||!m||m->ctx!=a||m->alloc_code!=o2n_ma_code||m->upload!=o2n_ma_upload||
        m->upload_static!=o2n_ma_upload_static||!s||s->cb!=a->cb||!d||!consumed)return false;
@@ -139,7 +139,13 @@ bool o2n_ma_batch(O2nMaArena *a,O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *
     /* Consume the proof before recording, even on failure. A zero-work
        call is the only exception; it cannot touch the geometry. */
     if(d->tasks)a->geometry_idle=false;
-    return o2n_me_batch_ordered(m,s,&x,consumed,relaxed);
+    return o2n_me_batch_ordered(m,s,&x,consumed,relaxed,exact);
+}
+bool o2n_ma_batch(O2nMaArena *a,O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed) {
+    return arena_batch(a,m,s,d,consumed,false);
+}
+bool o2n_ma_batch_exact(O2nMaArena *a,O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,uint32_t *consumed) {
+    return arena_batch(a,m,s,d,consumed,true);
 }
 bool o2n_ma_indirect(O2nMaArena *a,O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,O2nMbExtent source) {
     if(!recording(a)||!m||m->ctx!=a||m->alloc_code!=o2n_ma_code||m->upload!=o2n_ma_upload||
