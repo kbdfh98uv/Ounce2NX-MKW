@@ -239,3 +239,7 @@ Physical Switch V1, handheld/title override, no overclock: synthetic 256/256 PAS
 The previous research ZIP identifies all 26 mesh/task keys in the DrivePassShaderDefault BAHS member of Shader/Drive.Nin_Ounce_NVN2.release.sarc.zs. The new [private real-pack workflow](research/shaders/mesh-real-pack.md) retains original group evidence, translates and compiles reviewed tuples, and checks exact pixel-entry provenance. Original archive and main NSO still required; no real tuple or pack built yet.
 
 The original Drive archive has now been inspected: 26/26 expected keys, 30 candidate occurrences, 22 distinct tuples, 16 pixel keys; five program ranges with validated repeated stage-kind patterns. See [real pack](research/shaders/mesh-real-pack.md). Next: private translation, actual linkage/child-limit review and exact pixel compilation, plus original main NSO. No game DKSH or runtime receipt yet.
+
+## Real MKW pack offline build result
+
+Private production pipeline: 42/42 translations, 26/26 binding plans, 22/22 candidate tuples built into a 216,908-byte O2NMSPK1 pack (36 unique modules), all checked by the actual C reader; 36 corrupted module and 22 corrupted pixel checks rejected. Original-game shader binaries stay private. The 16-entry conventional pixel subset is not a complete game pack. The next gate is physical real-shader validation, exact full conventional pixel entry identity, resource/lifetime certification and bounded batching for oversized draws. No activation receipt or gameplay claim. See [real pack](research/shaders/mesh-real-pack.md).
