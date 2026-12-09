@@ -41,6 +41,16 @@ static inline bool geo_vertex(unsigned n,unsigned v,const uint32_t got[4]) {
 static inline bool geo_primitive(unsigned n,unsigned p,uint32_t got) {
     GeoRect r;return geo_rect(n,p/2,&r)&&got==geo_bits(r.red);
 }
+/* The finalizer emits vertex IDs in ordinary mode and source-corner IDs
+ * in primitive mode. Empty meshlets can leave gaps between source corners.
+ * Limit to live groups, not reserved capacity or compact index count. */
+static inline uint64_t geo_draw_index_limit(unsigned live,unsigned capacity,
+                                           unsigned vertices,unsigned primitives,
+                                           unsigned topology,unsigned mode) {
+    if (live>capacity || !vertices || vertices>256 || !primitives || primitives>255 ||
+        !topology || topology>3 || mode>1) return 0;
+    return (uint64_t)live * (mode ? primitives*topology : vertices);
+}
 static inline bool geo_index(unsigned n,bool mirror,unsigned k,uint32_t raw,uint32_t draw) {
     static const unsigned corners[2][6]={{0,1,2,1,3,2},{2,3,0,3,1,0}};
     return k<n*6&&raw==4*(k/6)+corners[mirror][k%6]&&draw==k;

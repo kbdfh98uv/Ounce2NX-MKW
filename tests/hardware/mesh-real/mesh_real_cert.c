@@ -699,12 +699,16 @@ static bool verify_program(uint32_t i, uint64_t t0, uint64_t t1, uint32_t *out_i
             ok = false;
         }
     }
-    uint32_t vcap = b->mesh_capacity * l->vertices;
+    /* Primitive-mode adapter pulls source_indices[gl_VertexID] and
+     * primitive attributes separately. Draw indices are corner IDs, not
+     * source vertex IDs. The finalizer checks raw source vertices itself. */
+    uint64_t limit = geo_draw_index_limit(live, b->mesh_capacity, l->vertices,
+                                         l->primitives, l->topology, p->primitive_mode);
     for (uint32_t j = 0; j < idx && ok; j++) {
         uint32_t v = r[IDX_OFF / 4 + j];
-        if (v >= vcap) {
-            snprintf(msg, sizeof msg, "FAIL program %u: index[%u]=%u >= vertices %u", i, j, v,
-                     vcap);
+        if ((uint64_t)v >= limit) {
+            snprintf(msg, sizeof msg, "FAIL program %u: index[%u]=%u >= %s limit %" PRIu64,
+                     i, j, v, p->primitive_mode ? "source-corner" : "vertex", limit);
             note(msg);
             ok = false;
         }
@@ -785,8 +789,8 @@ static bool geometry_fixture(bool mirror) {
         const uint8_t *base=cpu+(size_t)geom_index*SLOT;
         uint64_t t0,t1;memcpy(&t0,base+T0_OFF+REPORT_TIMESTAMP_OFF,8);memcpy(&t1,base+T1_OFF+REPORT_TIMESTAMP_OFF,8);
         uint32_t idx=0,live=0;
-        if(!verify_program(geom_index,t0,t1,&idx,&live)||idx!=6*geom_quads||
-           read_le32(base+GEO_COUNT_OFF)!=2*geom_quads){
+        if(!verify_program(geom_index,t0,t1,&idx,&live))return false;
+        if(idx!=6*geom_quads||read_le32(base+GEO_COUNT_OFF)!=2*geom_quads){
             snprintf(msg,sizeof msg,"FAIL geometry counts idx=%u expected=%u mesh_count=%u",idx,6*geom_quads,read_le32(base+GEO_COUNT_OFF));note(msg);return false;
         }
         for(unsigned i=0;i<4*geom_quads;i++){
@@ -892,7 +896,7 @@ int main(void) {
     logfile = fopen(DIR "mesh-real-cert.log", "w");
     note("Real-shader certification: isolated MKW 1.8.0 subset on stock Maxwell;");
     note("zeroed inputs, structural and equality checks only, no gameplay claim.");
-    note("diagnostic v0.1.2: zero-input smoke plus nonempty direct geometry oracle");
+    note("diagnostic v0.1.3: distinguish source-corner and source-vertex index bounds");
     consoleUpdate(NULL);
     bool ok = run(false);
     if (ok)

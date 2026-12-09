@@ -35,5 +35,22 @@ int main(void) {
     assert(geo_red_matches(128,127)&&geo_red_matches(128,128)&&!geo_red_matches(128,0)&&!geo_red_matches(0,1));
     assert(geo_red(1,16,16)==255&&geo_red(1,48,48)==0);
     assert(geo_red(2,8,24)==255&&geo_red(2,40,24)==128);
-    puts("PASS geometry fixture CPU oracle (1, 2, 32 rectangles and negative checks)");
+    /* Regression from the physical 32-quad case: source-corner 128
+     * through 191 are legal although only 128 source vertices exist. */
+    assert(geo_draw_index_limit(1,1,128,64,3,0)==128);
+    assert(geo_draw_index_limit(1,1,128,64,3,1)==192);
+    assert(geo_draw_index_limit(2,32,128,64,3,1)==384);
+    assert(geo_draw_index_limit(2,32,128,64,3,0)==256);
+    assert(geo_draw_index_limit(0,32,128,64,3,1)==0);
+    assert(geo_draw_index_limit(33,32,128,64,3,1)==0);
+    assert(geo_draw_index_limit(1,1,128,64,3,2)==0);
+    assert(geo_draw_index_limit(1,1,128,64,0,1)==0);
+    for(unsigned k=128;k<192;k++){
+        unsigned raw=k/6*4+(unsigned[]){0,1,2,1,3,2}[k%6];
+        assert(raw<128&&k<geo_draw_index_limit(1,1,128,64,3,1));
+        assert(k>=geo_draw_index_limit(1,1,128,64,3,0));
+        assert(geo_index(32,false,k,raw,k));
+    }
+    assert(!geo_index(32,false,192,128,192));
+    puts("PASS geometry fixture CPU oracle and primitive-mode index bound regression");
 }

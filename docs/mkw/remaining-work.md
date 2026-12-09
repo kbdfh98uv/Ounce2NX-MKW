@@ -249,3 +249,5 @@ Private production pipeline: 42/42 translations, 26/26 binding plans, 22/22 cand
 Physical v0.1.1 zero-input smoke: 88/88 PASS, 36/36 digests, image equality, no nonempty geometry. The v0.1.2 diagnostic introduces 1/2/32 rectangle cases with an independent CPU oracle for an original direct mesh/fragment tuple; still awaiting hardware. Other direct and paired nonempty cases, original resource ABI and mixed replay remain open. See [real pack](research/shaders/mesh-real-pack.md).
 
 The second direct rectangle variant is also included, giving 12 nonempty checks over both policies. This is a narrow fixture milestone, not complete real-geometry certification.
+
+Physical first nonempty geometry milestone: original direct tuple passed 1 and 2 rectangles against CPU and raster oracle. Full-capacity case stopped at a diagnostic index-domain mismatch; v0.1.3 corrects the bound without changing production shaders, and adds a regression. Remaining nonempty cases still open.
