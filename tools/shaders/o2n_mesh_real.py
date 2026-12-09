@@ -189,17 +189,19 @@ def translate(capture, dest, xlate, host=None):
             if host:argv.append(str(pathlib.Path(host).resolve(strict=True)))
             with (dest/(mode+".log")).open("wb") as log:
                 rc=subprocess.run(argv,stdout=log,stderr=subprocess.STDOUT,timeout=3600).returncode
-        passed=[]
+        passed=[];artifacts={}
         for j in rows:
             key=j["key"];meta=output/(key+".json");src=output/(key+".glsl")
             if not (meta.is_file() and src.is_file()):continue
             r=load(meta)
             if r.get("key")==key and r.get("stage")==j["stage"] and src.stat().st_size:
                 passed.append(key)
-        results.append(dict(mode=mode,requested=len(rows),passed=passed,returncode=rc))
+                artifacts[key]=dict(glsl=digest(src.read_bytes()),reflection=digest(meta.read_bytes()))
+        results.append(dict(mode=mode,requested=len(rows),passed=passed,artifacts=artifacts,returncode=rc))
     wrapped=wrap.prepare(dest/"body",dest/"mesh-glsl",dest/"wrapped")
     report=dict(schema=1,capture_sha256=digest((capture/"pairing.json").read_bytes()),
-                xlate_sha256=digest(xlate.read_bytes()),layout_blocked=sum(bool(r["blockers"]) for r in layout),
+                xlate_sha256=digest(xlate.read_bytes()),host_sha256=digest(pathlib.Path(host).read_bytes()) if host else None,
+                layout_blocked=sum(bool(r["blockers"]) for r in layout),
                 translations=results,wrapped=sum(r.get("resource_binding")=="planned" for r in wrapped),
                 runtime_ready=False)
     dump(dest/"translation.json",report)

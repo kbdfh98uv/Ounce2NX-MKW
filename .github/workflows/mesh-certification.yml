@@ -16,6 +16,11 @@ on:
       - 'include/o2n/mesh_*'
       - 'tools/host/o2n_mesh_pack.py'
       - 'tools/host/o2n_mesh_activate.py'
+      - 'tools/host/o2n_mesh_real_pack.py'
+      - 'tools/shaders/o2n_mesh_*.py'
+      - 'tools/shaders/o2n_agl.py'
+      - 'tools/shaders/xlate/**'
+      - 'third_party/ryujinx-shader/**'
       - '.github/workflows/mesh-certification.yml'
 
 permissions:
@@ -48,6 +53,8 @@ jobs:
           echo "Deko3D headers: $O2N_DEKO_INCLUDE"
           export EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1
           python3 -m unittest discover -s tests/shaders -p 'test_mesh*.py' -v
+          python3 -m unittest discover -s tests/shaders -p 'test_agl.py' -v
+          python3 -m unittest discover -s tests/shaders -p 'test_ndsr.py' -v
       - name: Patched UAM and complete runtime
         run: |
           ./scripts/build-shader-tools.sh --uam-only
@@ -62,3 +69,16 @@ jobs:
           name: mesh-cert-switch-v1
           path: build/mesh-cert/switch/
           if-no-files-found: error
+
+  translator:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: "10.0.x"
+      - name: Build actual Ampere translator and run selftests
+        run: |
+          dotnet publish tools/shaders/xlate/o2n_xlate.csproj -c Release --nologo -o /tmp/o2n-xlate
+          dotnet /tmp/o2n-xlate/o2n_xlate.dll selftest
