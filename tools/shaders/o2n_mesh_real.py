@@ -62,6 +62,29 @@ def find_bahs(data, label, member=MEMBER, depth=0):
     elif depth == 0:
         raise ValueError("expected BAHS, SARC or zstd archive")
 
+def split_mesh_variations(records, mask, by_offset):
+    """Candidate boundaries from the observed BAHS kind/mask contract.
+
+    In the supplied Drive archive mask 0x32 has repeating (1,4,5)
+    pixel/task/mesh records; mask 0x22 has repeating (1,5) pixel/mesh.
+    Validate the ENTIRE range first, including control stage agreement.
+    No partial recovery, reordering, or pairing across program boundaries.
+    Other layouts remain unsupported. Results still need linkage review.
+    """
+    patterns = {0x32: ((1,"ps"),(4,"ts"),(5,"ms")),
+                0x22: ((1,"ps"),(5,"ms"))}
+    pat = patterns.get(mask)
+    if not pat or not records or len(records) % len(pat):
+        raise ValueError("ambiguous or incomplete variation")
+    for i,(a,k) in enumerate(records):
+        if a not in by_offset:
+            raise ValueError("unresolved record")
+        expected_kind,expected_stage = pat[i % len(pat)]
+        if k != expected_kind or by_offset[a][0] != expected_stage:
+            raise ValueError("variation kind/order/stage mismatch")
+    return [records[i:i+len(pat)] for i in range(0,len(records),len(pat))]
+
+
 def capture_bahs(data, label, inv, pixels):
     groups = []
     entries, _, note = parser.o2n_agl.bahs(data, label, parser.nvn2_ctl, parser.nvn2_stage, groups=groups)
@@ -79,41 +102,41 @@ def capture_bahs(data, label, inv, pixels):
                     f"{label}#BAHS@{off:#x}", note)
     report = []
     covered = set()
-    for group, lo, hi, records in groups:
+    for group, lo, hi, records, mask in groups:
         if not any(a in by_offset and by_offset[a][0] in ("ts","ms") for a, _ in records):
             continue
-        row = dict(source=label, variation=group, record_range=[lo,hi],
-                   records=[dict(offset=a,kind=k,shader=by_offset[a][1] if a in by_offset else None)
-                            for a,k in records], status="blocked")
         covered.update(a for a,k in records if a in by_offset)
-        report.append(row)
-        if any(a not in by_offset for a,k in records):
-            row["reason"]="unresolved record";continue
-        stages = collections.defaultdict(list)
-        for a,_ in records:
-            st, ident, ctl, code = by_offset[a]
-            stages[st].append((ident,ctl,code))
-        if set(stages)-{"ts","ms","ps"} or len(stages["ms"])!=1 or len(stages["ps"])!=1 or len(stages["ts"])>1:
-            row["reason"]="ambiguous or incomplete variation";continue
-        ms, mc, mk=stages["ms"][0]
+        def make_row(items, sub, first, last):
+            return dict(source=label, variation=group, subvariation=sub, stage_mask=mask,
+                        record_range=[first,last],
+                        records=[dict(offset=a,kind=k,shader=by_offset[a][1] if a in by_offset else None)
+                                 for a,k in items], status="blocked")
         try:
-            mf=extract.facts("ms",mc,mk)
-            if mf["has_task"] != bool(stages["ts"]):
-                raise ValueError("mesh task flag disagrees with variation")
-            if stages["ts"]:
-                _,tc,tk=stages["ts"][0]
-                if extract.facts("ts",tc,tk)["payload_bytes"]!=mf["payload_bytes"]:
-                    raise ValueError("task/mesh payload mismatch")
+            chunks=split_mesh_variations(records,mask,by_offset)
         except ValueError as e:
-            row["reason"]=str(e);continue
-        ps,pc,pk=stages["ps"][0]
-        # Raw pixel identity is preserved independently of the runtime key.
-        for ext,blob in ((".ctl",pc),(".code",pk)):
-            p=pixels/(ps+ext)
-            if not p.exists():p.write_bytes(blob)
-            elif p.read_bytes()!=blob:raise ValueError("pixel identity collision")
-        row.update(status="candidate",task=stages["ts"][0][0] if stages["ts"] else None,
-                   mesh=ms,pixel=ps,review_required=True)
+            row=make_row(records,None,lo,hi);row["reason"]=str(e);report.append(row);continue
+        for sub,chunk in enumerate(chunks):
+            first=lo+sub*len(chunk)
+            row=make_row(chunk,sub,first,first+len(chunk));report.append(row)
+            stages={by_offset[a][0]:by_offset[a][1:] for a,_ in chunk}
+            ms,mc,mk=stages["ms"]
+            try:
+                mf=extract.facts("ms",mc,mk)
+                if mf["has_task"] != ("ts" in stages):
+                    raise ValueError("mesh task flag disagrees with variation")
+                if "ts" in stages:
+                    _,tc,tk=stages["ts"]
+                    if extract.facts("ts",tc,tk)["payload_bytes"]!=mf["payload_bytes"]:
+                        raise ValueError("task/mesh payload mismatch")
+            except ValueError as e:
+                row["reason"]=str(e);continue
+            ps,pc,pk=stages["ps"]
+            for ext,blob in ((".ctl",pc),(".code",pk)):
+                p=pixels/(ps+ext)
+                if not p.exists():p.write_bytes(blob)
+                elif p.read_bytes()!=blob:raise ValueError("pixel identity collision")
+            row.update(status="candidate",task=stages["ts"][0] if "ts" in stages else None,
+                       mesh=ms,pixel=ps,review_required=True)
     for off,(st,ident,_,_) in by_offset.items():
         if st in ("ts","ms") and off not in covered:
             report.append(dict(source=label,offset=off,shader=ident,status="blocked",
@@ -139,7 +162,8 @@ def prepare(archive, dest, member=MEMBER):
         report=dict(schema=1,archive_sha256=digest(data),member_sha256=digest(raw),
                     source=label,parser_note=note,mesh_records=inventory["records"],
                     unique_stage_keys=inventory["unique_stage_keys"],raw_variants=inventory["raw_variants"],
-                    candidates=sum(r["status"]=="candidate" for r in rows),groups=rows,
+                    candidates=sum(r["status"]=="candidate" for r in rows),
+                    unique_candidates=len({(r["task"],r["mesh"],r["pixel"]) for r in rows if r["status"]=="candidate"}),groups=rows,
                     runtime_ready=False)
         dump(work/"pairing.json",report)
         os.rename(work,dest)

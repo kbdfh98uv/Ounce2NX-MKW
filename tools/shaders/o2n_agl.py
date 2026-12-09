@@ -34,7 +34,7 @@ def binary_records(d, region, offsets):
     return records, end
 
 
-def variation_groups(d, region, records, at):
+def variation_groups(d, region, records, at, *, include_masks=False):
     """Original record ranges; no stage pairing inferred from array order."""
     if at + 8 > region:
         return []
@@ -42,19 +42,21 @@ def variation_groups(d, region, records, at):
     end = at + size
     if end > region or size < 8 or not count or count > (size - 8) // 16:
         return []
-    pos, bases = at + 8, []
+    pos, bases, masks = at + 8, [], []
     for _ in range(count):
         if pos + 16 > end:
             return []
-        n, _, _, base = struct.unpack_from('<4I', d, pos)
+        n, _, mask, base = struct.unpack_from('<4I', d, pos)
         if not 16 <= n <= end - pos or base > len(records) or (bases and base < bases[-1]):
             return []
         bases.append(base)
+        masks.append(mask)
         pos += n
     if pos != end:
         return []
     bases.append(len(records))
-    return [(i, lo, hi, records[lo:hi]) for i, (lo, hi) in enumerate(zip(bases, bases[1:]))]
+    result = [(i, lo, hi, records[lo:hi]) for i, (lo, hi) in enumerate(zip(bases, bases[1:]))]
+    return [(*r, masks[r[0]]) for r in result] if include_masks else result
 
 
 def variations(d, region, records, at):
@@ -110,7 +112,7 @@ def bahs(d, label, is_ctl, stage, *, groups=None):
         return candidates, [], 'BAHS unverified binary array' if candidates else 'BAHS no NVN2 descriptors'
     records, end = array
     if groups is not None:
-        groups.extend(variation_groups(d, region, records, end))
+        groups.extend(variation_groups(d, region, records, end, include_masks=True))
     offsets.intersection_update(a for a, _ in records)
     return [(a, ctl, code) for a, ctl, code in candidates if a in offsets], variations(d, region, records, end), None
 

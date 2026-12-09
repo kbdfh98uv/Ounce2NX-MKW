@@ -28,8 +28,16 @@ def template(capture,translation,out):
     translated=real.load(translation/"translation.json")
     if translated["capture_sha256"]!=real.digest((capture/"pairing.json").read_bytes()):
         raise ValueError("translation belongs to another capture")
-    rows=[dict(id=r["id"],reviewed=False,child_limit=1 if r["task"] is None else None,
-               link=None,evidence="") for r in pairs["groups"] if r["status"]=="candidate"]
+    rows=[];unique={}
+    for r in pairs["groups"]:
+        if r["status"]!="candidate":continue
+        key=(r["task"],r["mesh"],r["pixel"])
+        if key in unique:
+            unique[key]["occurrences"].append(r["id"])
+            continue
+        row=dict(id=r["id"],occurrences=[r["id"]],reviewed=False,
+                 child_limit=1 if r["task"] is None else None,link=None,evidence="")
+        rows.append(row);unique[key]=row
     review=dict(schema=1,pairing_sha256=translated["capture_sha256"],
                 translation_sha256=real.digest((translation/"translation.json").read_bytes()),
                 programs=rows)
@@ -93,7 +101,7 @@ def selected(capture,translation,review):
         vertex.generate(mc,glsl.read_text(encoding="utf-8"),row["link"])
         out.append(dict(task=task,mesh=mesh,pixel_key=key[2],pixel_glsl=str(glsl.resolve()),
                         child_limit=row["child_limit"],link=row["link"],
-                        evidence=f"BAHS variation {candidate['variation']}; {evidence}"))
+                        evidence=f"BAHS program {candidate['variation']}, subvariation {candidate.get('subvariation',0)}; {evidence}"))
     if not out:raise ValueError("no explicitly reviewed candidates")
     return out,pixels
 
