@@ -59,6 +59,8 @@ bool o2n_mb_capture_push(O2nMbPush *p,uint64_t *rev,unsigned block,size_t off,si
 enum { O2N_MB_BANK_C0=1, O2N_MB_BANK_C2=2, O2N_MB_BANK_PUSH=4 };
 /* Call on a verified resident manifest, once per module. */
 bool o2n_mb_bank_mask(const uint8_t *plan,size_t len,unsigned stage,unsigned *mask);
+/* Summarize a verified manifest; reject repeated scratch sources. */
+bool o2n_mb_plan_masks(const uint8_t *plan,size_t len,unsigned stage,unsigned *banks,unsigned *aux);
 typedef bool (*O2nMbUploadFn)(void *ctx,const void *data,uint32_t bytes,O2nMbExtent *out);
 typedef struct {
     const O2nMbStage *state;

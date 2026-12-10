@@ -20,6 +20,9 @@ const O2nMeResident *o2n_me_module(O2nMeModules *m,uint32_t id) {
     if(!m->staging||((uintptr_t)m->staging&3u)||!m->alloc_code||!m->upload||
        !o2n_mp_load(m->pack,id,m->staging,m->staging_bytes))return NULL;
     const uint8_t *b=m->staging;
+    unsigned banks=0,aux=0;
+    if(desc.bind&&!o2n_mb_plan_masks(b+desc.dksh,desc.bind,
+        desc.role==O2N_MP_TASK?O2N_MB_TASK:O2N_MB_MESH,&banks,&aux))return NULL;
     uint32_t control=rd32(b+8),code=rd32(b+12),off=0;
     DkMemBlock block=NULL;
     O2nMbExtent c1={0};
@@ -35,7 +38,7 @@ const O2nMeResident *o2n_me_module(O2nMeModules *m,uint32_t id) {
     dkShaderInitialize(&r->shader,&maker);
     if(!dkShaderIsValid(&r->shader)||dkShaderGetStage(&r->shader)!=(desc.role==O2N_MP_VERTEX?DkStage_Vertex:DkStage_Compute))return NULL;
     if(desc.bind)memcpy(r->plan,b+desc.dksh,desc.bind);
-    if(desc.bind&&!o2n_mb_bank_mask(r->plan,desc.bind,desc.role==O2N_MP_TASK?O2N_MB_TASK:O2N_MB_MESH,&r->bank_mask))return NULL;
+    r->bank_mask=banks;r->aux_mask=aux;
     r->plan_bytes=desc.bind;r->c1=c1;if(desc.c1)r->c1.size=desc.c1;r->ready=true;
     return r;
 }
@@ -62,16 +65,10 @@ static O2nMbExtent region(O2nMbExtent a,uint32_t off,uint32_t size) {
 static void ubo(O2nMbBinds *b,unsigned slot,O2nMbExtent e) {b->ubo[slot]=e;b->mask[0]|=1u<<slot;}
 static void ssbo(O2nMbBinds *b,unsigned slot,O2nMbExtent e) {b->ssbo[slot]=e;b->mask[1]|=1u<<slot;}
 static bool stage(const O2nMeResident *r,unsigned st,const O2nMbStage *state,
-                  const O2nMbPrivate *priv,const O2nMbExtent aux[9],uint32_t required,O2nMbBinds *out) {
+                  const O2nMbPrivate *priv,const O2nMbExtent aux[9],O2nMbBinds *out) {
     if(!state||!priv||r->plan_bytes<12)return false;
     O2nMbPrivate x=*priv;x.c1=r->c1;memcpy(x.aux,aux,sizeof x.aux);
-    uint32_t seen=0;
-    for(unsigned i=12;i<r->plan_bytes;i+=8)if(r->plan[i+2]==7){
-        unsigned a=r->plan[i+4]|(unsigned)r->plan[i+5]<<8;
-        if(a>=9||(seen&(1u<<a)))return false;
-        seen|=1u<<a;
-    }
-    return seen==required&&o2n_mb_resolve(r->plan,r->plan_bytes,st,state,&x,out);
+    return o2n_mb_resolve(r->plan,r->plan_bytes,st,state,&x,out);
 }
 static bool compute(O2nMeStream *s,const O2nMeResident *r,const O2nMbBinds *b) {
     if(!o2n_mb_bind_compute(s->cb,&s->bindings,b))return false;
@@ -118,6 +115,8 @@ static bool batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
     const O2nMeResident *prepare=source?o2n_me_module(m,indirect):NULL;
     if(!ms||!vs||!prefix||!scatter||(task&&(!ts||!compact))||(source&&!prepare))return false;
     const O2nMeshLimits *l=&p.limits;
+    unsigned mesh_required=1u|(1u<<5)|(1u<<7)|(1u<<8)|(l->primitive_stride?(1u<<6):0u)|(task?((1u<<1)|(1u<<3)|(1u<<4)):0u);
+    if(ms->aux_mask!=mesh_required||(task&&ts->aux_mask!=7))return false;
     uint32_t cap=b.mesh_capacity, corners=cap*l->primitives*l->topology;
     /* Two immutable uniform blocks. A single upload, no per-pass writeback. */
     uint32_t params[128]={b.tasks,d->first_task,l->children,cap};
@@ -133,9 +132,8 @@ static bool batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
         region(d->arena,b.indices,corners*4),region(d->arena,b.mesh_counts,cap*4)};
     O2nMbExtent offsets=region(d->arena,b.prefix,cap*4),indices=region(d->arena,b.draw_indices,corners*4);
     O2nMbBinds tbind,mbind;
-    unsigned mesh_required=1u|(1u<<5)|(1u<<7)|(1u<<8)|(l->primitive_stride?(1u<<6):0u)|(task?((1u<<1)|(1u<<3)|(1u<<4)):0u);
-    if((task&&!stage(ts,O2N_MB_TASK,d->task_state,d->task_private,aux,7,&tbind))||
-       !stage(ms,O2N_MB_MESH,d->mesh_state,d->mesh_private,aux,mesh_required,&mbind))return false;
+    if((task&&!stage(ts,O2N_MB_TASK,d->task_state,d->task_private,aux,&tbind))||
+       !stage(ms,O2N_MB_MESH,d->mesh_state,d->mesh_private,aux,&mbind))return false;
     /* Entry Full orders reuse of the scratch and earlier graphics consumers.
      * The caller still owns all other NVN resource hazards. */
     if(s->observe&&!s->observe(s->observe_ctx,s->cb,O2N_ME_TOUCH_COMPUTE,false))return false;

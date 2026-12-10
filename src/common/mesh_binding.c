@@ -188,11 +188,16 @@ bool o2n_mb_capture_push(O2nMbPush *p,uint64_t *rev,unsigned block,size_t off,si
     }
     return true;
 }
-bool o2n_mb_bank_mask(const uint8_t *p,size_t len,unsigned stage,unsigned *mask) {
+static bool plan_masks(const uint8_t *p,size_t len,unsigned stage,unsigned *mask,unsigned *aux) {
     if(!p||!mask||!base(stage)||len<12||memcmp(p,"O2NMRB01",8)||p[8]!=stage||
        p[10]||p[11]||len!=12u+8u*p[9]||len>508)return false;
-    unsigned m=0;
+    unsigned m=0,a=0;
     for(unsigned i=12;i<len;i+=8) {
+        if(aux&&p[i+2]==SCRATCH){
+            unsigned source=p[i+4]|(unsigned)p[i+5]<<8;
+            if(source>=O2N_MB_AUX||(a&(1u<<source)))return false;
+            a|=1u<<source;
+        }
         if(p[i]!=0)continue;
         switch(p[i+2]) {
         case C0:m|=O2N_MB_BANK_C0;break;
@@ -201,7 +206,13 @@ bool o2n_mb_bank_mask(const uint8_t *p,size_t len,unsigned stage,unsigned *mask)
         default:break;
         }
     }
-    *mask=m;return true;
+    *mask=m;if(aux)*aux=a;return true;
+}
+bool o2n_mb_bank_mask(const uint8_t *p,size_t len,unsigned stage,unsigned *mask) {
+    return plan_masks(p,len,stage,mask,NULL);
+}
+bool o2n_mb_plan_masks(const uint8_t *p,size_t len,unsigned stage,unsigned *banks,unsigned *aux) {
+    return aux&&plan_masks(p,len,stage,banks,aux);
 }
 static bool bank_upload(O2nMbUploadFn fn,void *ctx,const void *data,uint32_t n,O2nMbExtent *out) {
     O2nMbExtent e={0};

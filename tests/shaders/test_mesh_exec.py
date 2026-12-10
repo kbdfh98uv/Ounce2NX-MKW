@@ -1,6 +1,8 @@
 """Actual command encoder + synthetic pack, real Deko3D header/mock driver."""
+import hashlib
 import os
 import pathlib
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -30,6 +32,23 @@ class Execution(unittest.TestCase):
     def tearDownClass(cls):cls.tmp.cleanup()
     def test_task_direct_and_warm_residency(self):subprocess.run(self.args+['0'],check=True)
     def test_preflight_no_gpu_commands(self):subprocess.run(self.args+['1'],check=True)
+    def test_scratch_sources_preflight(self):
+        # Rehash synthetic packs to exercise manifest semantics, not integrity.
+        for kind,source,mode in [('repeated',1,10),('wrong_set',8,11)]:
+            with self.subTest(kind=kind):
+                args=self.args.copy()
+                data=bytearray(pathlib.Path(args[1]).read_bytes())
+                modules,_,index_size=struct.unpack_from('<III',data,8)
+                row=next(i for i in range(112,112+64*modules,64) if data[i]==1)
+                _,off,dksh,bind,c1=struct.unpack_from('<5I',data,row)
+                start=off+dksh
+                record=next(i for i in range(start+12,start+bind,8) if data[i+2]==7 and data[i+4]==2)
+                struct.pack_into('<H',data,record+4,source)
+                data[row+32:row+64]=hashlib.sha256(data[off:start+bind+c1]).digest()
+                data[80:112]=hashlib.sha256(data[:80]+data[112:index_size]).digest()
+                path=pathlib.Path(args[1]).with_name(kind+'.pack')
+                path.write_bytes(data);args[1]=str(path)
+                subprocess.run(args+[str(mode)],check=True)
     def test_vertex_only_adapter(self):subprocess.run(self.args+['3'],check=True)
     def test_arena_real_encoder_and_retirement(self):subprocess.run(self.args+['4'],check=True)
     def test_arena_budget_exhaustion_and_fault(self):subprocess.run(self.args+['5'],check=True)

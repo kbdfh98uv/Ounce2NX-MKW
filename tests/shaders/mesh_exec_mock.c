@@ -218,7 +218,17 @@ int main(int argc,char**argv){
     assert(o2n_mp_find(&pack,0,dk,12,&program));assert(o2n_me_pixel(&direct,&program,&pixel,0,ed,edn));
     O2nMbStage state={0};O2nMbPrivate priv={0};O2nMeDraw draw={tk,mk,11,100,256,512,arena,&state,&state,&priv,&priv,&p};
     unsigned before=reads;uint32_t n=99;
-    if(mode==9){
+    if(mode==10||mode==11){
+        assert(o2n_mp_find(&pack,tk,mk,11,&program));
+        const O2nMeResident *r=o2n_me_module(&modules,program.task);
+        if(mode==10)assert(!r&&!allocs&&!uploads&&!shader_inits);
+        else {
+            assert(r&&r->aux_mask==(1u|2u|256u));
+            unsigned u=uploads;
+            assert(!o2n_me_batch(&modules,&stream,&draw,&n)&&!n&&!event_count&&uploads==u);
+        }
+    }
+    else if(mode==9){
         indirect_test=true;draw.tasks=draw.first_task=0;
         assert(!o2n_me_indirect(&modules,&stream,&draw,(O2nMbExtent){arena.addr,8,0})&&!event_count);
         if(o2n_mp_indirect(&pack)==O2N_MP_NONE){assert(!o2n_me_indirect(&modules,&stream,&draw,input)&&!event_count);}
