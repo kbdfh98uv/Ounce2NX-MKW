@@ -93,6 +93,40 @@ class Ndsr(unittest.TestCase):
                         self.assertIn('#NDSR@',src)
                     self.assertEqual(sum(n for n,_ in f.census.values()),36)
 
+    def test_mkw_raw_data_pair(self):
+        # Synthetic copy of the descriptor pattern only, no game payload.
+        stages=['vs','ps']*3+['cs']*30
+        original,_=pack(0x10,stages,True)
+        # Build an independent descriptor stream with a 9/a pair between
+        # graphics and compute; shift every original payload by 16 bytes.
+        at=0x10
+        insert=at+6*24
+        table_end=0x10+len(stages)*24+16
+        d=bytearray(original[:insert]+bytes(16)+original[insert:])
+        for i in range(len(stages)):
+            old=0x10+i*24
+            pos=old+(16 if old>=insert else 0)
+            for offset in (0,8,16):
+                p=struct.unpack_from('<I',original,old+offset)[0]
+                self.assertGreaterEqual(p,table_end)
+                struct.pack_into('<I',d,pos+offset,p+16)
+        c=len(d)
+        struct.pack_into('<4I',d,insert,c,0x2009,c+0x200,0x40a)
+        d+=bytes(0x240)
+        f,_=scan(d)
+        self.assertFalse(f.skipped)
+        self.assertEqual(len(f.index),36)
+        self.assertEqual(len(f.programs),3)
+        self.assertEqual(collections.Counter(x[0] for x in f.index.values()),collections.Counter(stages))
+        for off,val in ((insert+4,0x2008),(insert+12,0x40b),
+                        (insert+8,c+0x201),(insert+12,0xfffffffa),
+                        (insert+4,9),(insert+12,0xa)):
+            bad=bytearray(d)
+            struct.pack_into('<I',bad,off,val)
+            f,_=scan(bad)
+            self.assertFalse(f.index)
+            self.assertEqual(f.skipped['malformed or unrecognized NDSR'],1)
+
     def test_short_empty_and_truncated(self):
         for n in range(4,0x125):
             f,_ = scan(b'NDSR'+bytes(n-4))
