@@ -185,12 +185,28 @@ class MeshPack(unittest.TestCase):
             f.spec['programs'][0]['pixel_key']='000000000000abcd';f.save()
             with self.assertRaisesRegex(ValueError,'pixel key absent'):f.build()
             self.assertFalse((f.p/'out').exists())
+    def test_builder_reuses_code_across_constant_variants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            b=mp.Builder(self.fx.uam,pathlib.Path(tmp));source=b'layout(local_size_x = 32) in;'
+            a=b.add(mp.TASK,source,b'plan',b'first')
+            z=b.add(mp.TASK,source,b'plan',b'second')
+            self.assertNotEqual(a,z)
+            self.assertEqual(a,b.add(mp.TASK,source,b'plan',b'first'))
+            self.assertEqual(len(b.compiled),1)
+            code=b.modules[a]['parts'][0]
+            self.assertIs(code,b.modules[z]['parts'][0])
+            for i,constants in [(a,b'first'),(z,b'second')]:
+                self.assertEqual(b.modules[i]['digest'],hashlib.sha256(code+b'plan'+constants).digest())
+
     def test_large_index_no_reads_on_lookup(self):
         # Independent synthetic directory, 512 sorted program tuples referencing the same modules.
         d=self.data;ok,p,ix,rd,_=self.reader(d);self.assertTrue(ok)
         mods=[]
         for i in range(p.modules):
-            m=Module();self.lib.o2n_mp_module(C.byref(p),i,C.byref(m));mods.append(dict(role=m.role,dksh=m.dksh,bind=m.bind,c1=m.c1,scratch=m.scratch,shared=m.shared,local=m.local,digest=bytes(m.digest),blob=d[m.off:m.off+m.dksh+m.bind+m.c1]))
+            m=Module();self.lib.o2n_mp_module(C.byref(p),i,C.byref(m))
+            code_end=m.off+m.dksh;bind_end=code_end+m.bind
+            parts=(d[m.off:code_end],d[code_end:bind_end],d[bind_end:bind_end+m.c1])
+            mods.append(dict(role=m.role,dksh=m.dksh,bind=m.bind,c1=m.c1,scratch=m.scratch,shared=m.shared,local=m.local,digest=bytes(m.digest),parts=parts))
         base=mp.HEADER+p.modules*mp.MODULE;row=d[base:base+mp.PROGRAM];rows=[row[:16]+struct.pack('<Q',i)+row[24:] for i in range(1,513)]
         with tempfile.TemporaryDirectory() as tmp:
             path=pathlib.Path(tmp)/'pack';mp.write_pack(path,BUILD,mods,rows,(p.compact,p.prefix,p.scatter));b=path.read_bytes()

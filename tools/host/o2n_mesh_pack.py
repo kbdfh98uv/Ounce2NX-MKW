@@ -59,7 +59,7 @@ def dksh_info(data,role):
 class Builder:
     def __init__(self,uam,work):
         self.uam=pathlib.Path(uam).resolve(strict=True); self.work=pathlib.Path(work)
-        self.compiler_sha=sha(self.uam.read_bytes()).hex();self.compiled={};self.modules=[];self.intern={};self.total=0;self.compiled_bytes=0
+        self.compiler_sha=file_sha(self.uam);self.compiled={};self.modules=[];self.intern={};self.total=0;self.compiled_bytes=0
     def add(self,role,source,plan=b'',c1=b'',local=None,shared=None):
         # Same GLSL and physical stage -> compile once, including adapters reused by pairs.
         stage='vert' if role==VERTEX else 'comp';key=(stage,sha(source))
@@ -74,16 +74,19 @@ class Builder:
         dk=self.compiled[key];scratch,sm,threads=dksh_info(dk,role)
         if local is not None and threads!=local: raise ValueError('compiled local size mismatch')
         if shared is not None and sm<shared: raise ValueError('compiled shared memory below wrapper declaration')
-        blob=dk+plan+c1;digest=sha(blob);identity=(role,digest)
+        # Reuse compiled code across module variants without a second full copy.
+        parts=(dk,plan,c1);h=hashlib.sha256()
+        for part in parts:h.update(part)
+        digest=h.digest();identity=(role,digest)
         if identity in self.intern:
             i=self.intern[identity]
-            if self.modules[i]['blob']!=blob: raise ValueError('digest collision')
+            if self.modules[i]['parts']!=parts: raise ValueError('digest collision')
             return i
         if len(self.modules)>=MAX_MODULES: raise ValueError('module cap')
-        self.total+=align(len(blob))
+        self.total+=align(sum(map(len,parts)))
         if self.total>MAX_FILE:raise ValueError('module budget')
         i=len(self.modules);self.intern[identity]=i
-        self.modules.append(dict(role=role,blob=blob,dksh=len(dk),bind=len(plan),c1=len(c1),scratch=scratch,shared=sm,local=threads,digest=digest,source_sha256=key[1].hex()))
+        self.modules.append(dict(role=role,parts=parts,dksh=len(dk),bind=len(plan),c1=len(c1),scratch=scratch,shared=sm,local=threads,digest=digest,source_sha256=key[1].hex()))
         return i
 
 def text_bytes(path):
@@ -157,7 +160,7 @@ def write_pack(out,build,modules,programs,helpers,indirect=None):
     n=HEADER+MODULE*len(modules)+PROGRAM*len(programs);at=align(n);records=[]
     for i,m in enumerate(modules):
         records.append(struct.pack('<8I32s',m['role'],at,m['dksh'],m['bind'],m['c1'],m['scratch'],m['shared'],m['local'],m['digest']))
-        at+=len(m['blob'])
+        at+=sum(map(len,m['parts']))
         if i+1<len(modules):at=align(at)
     if at>MAX_FILE:raise ValueError('pack exceeds 256 MiB cap')
     cs=max(m['scratch'] for m in modules if m['role']!=VERTEX);vs=max(m['scratch'] for m in modules if m['role']==VERTEX)
@@ -166,7 +169,8 @@ def write_pack(out,build,modules,programs,helpers,indirect=None):
         index=b''.join(records)+b''.join(programs)
         f.write(hdr);f.write(sha(hdr+index));f.write(index)
         for m in modules:
-            f.write(bytes(-f.tell()%256));f.write(m['blob'])
+            f.write(bytes(-f.tell()%256))
+            for part in m['parts']:f.write(part)
         assert f.tell()==at
     return n,at,cs,vs
 
@@ -239,7 +243,7 @@ def build(manifest,capture,glsl,wrapped,uam,dest):
         out=stage/'shaders.mesh.pack';n,size,cs,vs=write_pack(out,buildid,b.modules,[programs[k] for k in sorted(programs)],helpers,indirect)
         receipt=dict(schema=1,indirect_abi=spec.get('indirect_abi'),runtime_ready=False,main_build_id=buildid.hex(),pack_sha256=file_sha(out),file_bytes=size,index_bytes=n,
                      compiler_sha256=b.compiler_sha,compiled_sources=len(b.compiled),unique_modules=len(b.modules),program_count=len(programs),cs_scratch=cs,vs_scratch=vs,
-                     programs=evidence,modules=[{k:(v.hex() if isinstance(v,bytes) else v) for k,v in m.items() if k!='blob'} for m in b.modules],
+                     programs=evidence,modules=[{k:(v.hex() if isinstance(v,bytes) else v) for k,v in m.items() if k!='parts'} for m in b.modules],
                      gates=['actual original program/link evidence must be reviewed','UAM physical bindings and GLSL-to-external-pixel compilation correspondence not verified','runtime loader/arena/queue and hardware certification pending'])
         (stage/'mesh-pack.json').write_text(json.dumps(receipt,indent=2)+'\n');os.rename(stage,dest)
     return receipt
