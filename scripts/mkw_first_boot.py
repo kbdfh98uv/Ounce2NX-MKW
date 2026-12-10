@@ -21,6 +21,8 @@ import o2n_shpack as shpack
 
 PROFILE = ROOT / "games" / "mario-kart-world"
 STAGES = {v: k for k, v in shpack.DK_STAGE.items()}
+# Pack stages follow NVN order; DKSH follows Deko3D program types.
+DKSH_TYPES = {"vs": 0, "ps": 1, "gs": 2, "hs": 3, "ds": 4, "cs": 5}
 
 
 def pack_inventory(path):
@@ -70,7 +72,7 @@ def pack_inventory(path):
                         or at < 24 or at+4 > ctrl):
                     raise ValueError("invalid conventional DKSH entry")
                 f.seek(off + skip + at)
-                if struct.unpack("<I", f.read(4))[0] != stage:
+                if struct.unpack("<I", f.read(4))[0] != DKSH_TYPES[STAGES[stage]]:
                     raise ValueError("DKSH stage differs from pack entry")
                 entries.setdefault(f"{key:016x}", STAGES[stage])
             spans.sort()
