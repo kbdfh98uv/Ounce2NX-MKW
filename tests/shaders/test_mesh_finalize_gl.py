@@ -61,6 +61,26 @@ class Finalize(unittest.TestCase):
                 if live:
                     counts[live-1]=4
                     self.run_case(counts,8,3,3,1,True,live)
+    def test_prefix_max_count_and_errors_in_multiple_lanes(self):
+        gl = self.gl
+        cap, vertices, primitives, topology = 8192, 256, 255, 3
+        stride = primitives * topology
+        sentinel = 0xdeadbeef
+        for invalid in (False, True):
+            with self.subTest(invalid=invalid):
+                counts = [primitives] * cap
+                if invalid:
+                    # First and last lanes, followed by valid counts in lane 0.
+                    counts[0] = primitives + 1
+                    counts[-1] = 0xffffffff
+                args = [cap, 1, 1, cap, 0] + [sentinel] * 11
+                b = dict(params=gl.buf([cap, cap, vertices, primitives, topology, 1, 0, 0]),
+                         counts=gl.buf(counts), prefix=gl.buf([sentinel] * cap), args=gl.buf(args))
+                gl.run(self.prefix, dict(params=0, counts=0, prefix=1, args=4), b, 1)
+                draw = [0, 0, 0, 0, 0, 1, 0, 0] if invalid else [cap*stride, 1, 0, 0, 0, 0, cap, 0]
+                self.assertEqual(gl.read(b['args'], 16), args[:8] + draw)
+                expected = [sentinel] * cap if invalid else list(range(0, cap*stride, stride))
+                self.assertEqual(gl.read(b['prefix'], cap), expected)
     def test_scatter_rejects_indices_outside_each_meshlet(self):
         # For vertices=8, meshlet 1 may use 8..15 and meshlet 2 may use 16..23.
         for mode in (0,1):

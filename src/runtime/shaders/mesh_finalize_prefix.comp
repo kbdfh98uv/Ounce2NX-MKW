@@ -10,7 +10,8 @@ layout(std430, binding = 0) readonly buffer Counts { uint counts[]; };
 layout(std430, binding = 1) writeonly buffer Prefix { uint offsets[]; };
 layout(std430, binding = 4) buffer Args { uint args[]; };
 shared uint totals[32];
-shared uint errors[32];
+// A valid 8192 * 255 * 3 index total fits below this marker.
+const uint INVALID_COUNT = 0x80000000u;
 shared uint live;
 void main() {
     uint lane = gl_LocalInvocationIndex;
@@ -29,20 +30,21 @@ void main() {
     barrier();
     uint chunk = (live + 31u) / 32u;
     uint lo = min(lane * chunk, live), hi = min(lo + chunk, live);
-    uint sum = 0u, bad = 0u;
+    uint sum = 0u;
     for (uint g = lo; g < hi; ++g) {
         uint n = counts[g];
-        if (n > p.primitives) bad = 1u;
+        if (n > p.primitives) sum |= INVALID_COUNT;
         else sum += n * p.topology;
     }
     totals[lane] = sum;
-    errors[lane] = bad;
     barrier();
     if (lane == 0u) {
         uint base = 0u;
         for (uint i = 0u; i < min(live, 32u); ++i) {
-            uint n = totals[i]; totals[i] = base; base += n;
-            err |= errors[i];
+            uint n = totals[i];
+            totals[i] = base;
+            base += n & ~INVALID_COUNT;
+            err |= n >> 31u;
         }
         // Publish the draw record once, including reserved words.
         args[10] = args[11] = args[12] = args[15] = 0u;
