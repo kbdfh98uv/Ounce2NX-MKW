@@ -674,6 +674,7 @@ static bool g_boot_wd_on;
 static void boot_step(const char *what)
 {
     g_boot_step = what;
+    O2N_INFO("boot checkpoint: %s", what);
     o2n_logfile_pump();
 }
 
@@ -1118,11 +1119,13 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     o2n_logfile_pump();
 
     /* 1. Self-test. */
+    boot_step("selftest begin");
     if (o2n_selftest(err, errsz) != 0) {
         o2n_summary_write("Self-test failed; see last.log.");
         o2n_logfile_close();
         return -1;
     }
+    boot_step("selftest passed");
     if (cfg->boot_stop == O2N_STOP_SELFTEST) {
         o2n_summary_write("Self-test passed (boot_stop = selftest).");
         o2n_logfile_close();
@@ -1130,6 +1133,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     }
 
     /* 2. Dump and NPDM. */
+    boot_step("profile and dump validation");
     if (gi->patch_bad) {
         FAIL("%s line %u: %u patch line(s) are malformed or over the limit of %u", O2N_GAME_INFO_NAME,
              gi->patch_bad_line, gi->patch_bad, O2N_PATCH_MAX);
@@ -1370,6 +1374,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     }
 
     /* 3. Module headers and layout. */
+    boot_step("module headers and layout");
     for (uint32_t k = 0; k < g_b.dump.module_count; k++) {
         size_t len;
         snprintf(path, sizeof(path), "%s/%s", g_b.dump.exefs, g_b.dump.modules[k]);
@@ -1395,6 +1400,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     o2n_logfile_pump();
 
     /* 4. Load into the arena source. */
+    boot_step("module allocation, loading and instruction scan");
     g_b.extra = O2N_ALIGN_UP(modules_end, O2N_HEAP_ALIGN);
     rc = o2n_heap_set_extra(g_b.extra, &g_b.src);
     if (R_FAILED(rc)) {
@@ -1489,6 +1495,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
              (unsigned long)g_b.lay.patch_offset, (unsigned long)g_b.stack_size);
 
     /* 5. Rewrite and map. */
+    boot_step("instruction rewrite and mapping");
     uint32_t self_rc;
     Handle self = o2n_loader_self(&self_rc);
     if (!self) {
@@ -2059,6 +2066,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     log_heap_layout(g_o2n_gate.heap_reserve);
     o2n_logfile_pump();
 
+    boot_step("module mapping passed");
     if (cfg->boot_stop == O2N_STOP_MAP) {
         O2N_INFO("boot_stop = map: everything mapped; undoing");
         cleanup();
@@ -2069,6 +2077,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     }
 
     /* The game's RomFS, from the dump on the SD card (fsp-srv 200). */
+    boot_step("RomFS setup");
     const char *hide[O2N_ROMFS_HIDE_MAX];
     for (uint32_t i = 0; i < gi->romfs_hide_count; i++) {
         hide[i] = gi->romfs_hide[i];
@@ -2097,6 +2106,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     o2n_logfile_pump();
 
     /* Lazy memory for the game's heap (o2n/commit.h). */
+    boot_step("lazy heap setup");
     if (gi->mem_bad_line) {
         if (gi->memory == O2N_MEMORY_LAZY_REQUIRED) {
             FAIL("game.ini line %u: invalid mandatory lazy memory setting", gi->mem_bad_line);
@@ -2126,6 +2136,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     log_memory("after heap setup");
 
     /* 6. Enter. */
+    boot_step("create guest main thread");
     int prio = np->main_priority;
     int core = g_o2n_gate.main_core;
     Handle th;
@@ -2139,12 +2150,11 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     u64 game_tid = 0;
     svcGetThreadId(&game_tid, th);
     o2n_stall_set_main(game_tid);
-    O2N_INFO("entering %s at 0x%lx (thread handle 0x%x, id %lu, prio %d, core %d), uptime %lu "
+    O2N_INFO("prepared guest entry %s at 0x%lx (thread handle 0x%x, id %lu, prio %d, core %d), uptime %lu "
              "ms",
              g_b.lay.mod[0].name, (unsigned long)g_game_boot.entry, th, (unsigned long)game_tid,
              prio, core, (unsigned long)(armTicksToNs(armGetSystemTick()) / 1000000ULL));
-    o2n_summary_write("Game entered but the runtime did not write a final report "
-                      "(hang, or the app was closed). See last.log.");
+    o2n_summary_write("Guest thread created, start not yet confirmed. See last.log.");
     o2n_logfile_pump();
     o2n_logfile_set_mirror(NULL);
     if (hooks && hooks->release_display) {
@@ -2181,6 +2191,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     g_o2n_gfx.draw_timing = cfg->draw_timing;
     g_o2n_gfx.draw_dump_sticks = cfg->draw_dump_sticks;
     g_o2n_gfx.record_buf = g_b.record;
+    boot_step("graphics service and GPU selftests");
     if (o2n_gfx_service_start()) {
         o2n_logfile_pump();
         o2n_nvn_selftest();
@@ -2226,12 +2237,16 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         o2n_summary_write("Could not start the game thread; see last.log.");
         leave();
     }
+    boot_step("guest thread start accepted");
+    o2n_summary_write("Guest thread started but no final report yet (hang, or the app was closed). See last.log.");
     supervise(th);
     return 0; /* not reached */
 
 fail: {
     char summary[300];
     snprintf(summary, sizeof(summary), "Boot failed: %s", err);
+    O2N_ERR("boot checkpoint failed: %s", g_boot_step);
+    o2n_logfile_pump();
     cleanup();
     o2n_summary_write(summary);
     o2n_logfile_close();
