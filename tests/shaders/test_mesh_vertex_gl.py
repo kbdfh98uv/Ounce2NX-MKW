@@ -56,7 +56,7 @@ class RasterTest(unittest.TestCase):
         except (OSError,RuntimeError) as e:raise unittest.SkipTest(str(e))
     @classmethod
     def tearDownClass(cls):cls.gl.close()
-    def pipeline(self,primitive):
+    def pipeline(self,primitive,indirect=False):
         gl=self.gl;t=isbe.layout(*fixture(kind=6));m,_=mesh(primitive)
         # Tasks 100 and 103 are holes; tasks 101 and 102 emit 2 and 1
         # children. Every rendered rectangle depends on both payload and ID.
@@ -88,16 +88,40 @@ class RasterTest(unittest.TestCase):
         sizes=dict(payload=128,counts=4,map=cap*2,args=16,vertices=cap*24,primitives=cap*2,
                    indices=cap*6,mesh_counts=cap,prefix=cap,output=cap*6)
         b={k:gl.buf([s]*n) for k,n in sizes.items()}
-        b['source_indices']=b['indices'];b['params']=gl.buf([4,100,2,cap])
-        gl.run(gl.compile(ts),tc['bindings'],b,4)
-        gl.run(gl.compile((ROOT/'src/runtime/shaders/mesh_compact.comp').read_text()),dict(params=0,counts=0,map=1,args=2),b,1)
-        gl.run(gl.compile(ms),mc['bindings'],b,indirect=b['args'])
-        b['params']=gl.buf([cap,0,4,2,3,1,vc['primitive_mode'],0]);b['task_counts']=b['counts'];b['counts']=b['mesh_counts'];b['source']=b['indices']
-        fp=gl.compile((ROOT/'src/runtime/shaders/mesh_finalize_prefix.comp').read_text());fs=gl.compile((ROOT/'src/runtime/shaders/mesh_finalize_scatter.comp').read_text())
-        gl.run(fp,dict(params=0,counts=0,prefix=1,args=4),b,1)
-        gl.run(fs,dict(params=0,counts=0,prefix=1,source=2,output=3,args=4),b,indirect=b['args'])
+        b['source_indices']=b['source']=b['indices']
+        b['task_counts']=b['counts']
+        final_limits=[cap,0,4,2,3,1,vc['primitive_mode'],0]
+        task_program,mesh_program=gl.compile(ts),gl.compile(ms)
+        compact=gl.compile((ROOT/'src/runtime/shaders/mesh_compact.comp').read_text())
+        fp=gl.compile((ROOT/'src/runtime/shaders/mesh_finalize_prefix.comp').read_text())
+        fs=gl.compile((ROOT/'src/runtime/shaders/mesh_finalize_scatter.comp').read_text())
+        compact_bindings=dict(params=0,counts=0,map=1,args=2)
+        prefix_bindings=dict(params=0,counts=0,prefix=1,args=4)
+        scatter_bindings=dict(params=0,counts=0,prefix=1,source=2,output=3,args=4)
+        if indirect:
+            prepare=gl.compile((ROOT/'src/runtime/shaders/mesh_indirect.comp').read_text())
+            b.update(prepare_limits=gl.buf([4,0,2,cap]),final_limits=gl.buf(final_limits),
+                     task_params=gl.buf([s]*4),final_params=gl.buf([s]*8),dispatch=gl.buf([s]*4))
+        else:
+            b['task_params']=gl.buf([4,100,2,cap])
+            b['final_params']=gl.buf(final_limits)
+
+        def submit(count=4,first=100):
+            if indirect:
+                b['params']=b['prepare_limits'];b['indirect_source']=gl.buf([count,first])
+                gl.glBindBufferBase(0x8a11,1,b['final_limits'])
+                gl.run(prepare,dict(params=0,indirect_source=0,task_params=1,final_params=2,dispatch=3),b,1)
+            b['params']=b['task_params'];b['counts']=b['task_counts']
+            gl.run(task_program,tc['bindings'],b,4,indirect=b['dispatch'] if indirect else None)
+            gl.run(compact,compact_bindings,b,1)
+            gl.run(mesh_program,mc['bindings'],b,indirect=b['args'])
+            b['params']=b['final_params'];b['counts']=b['mesh_counts']
+            gl.run(fp,prefix_bindings,b,1)
+            gl.run(fs,scatter_bindings,b,indirect=b['args'])
+            gl.draw(p,vc,b)
+
         # No count or geometry readback between dispatch and rasterization.
-        gl.draw(p,vc,b)
+        submit()
         self.assertEqual(gl.read(b['task_counts'],4),[0,2,1,0])
         self.assertEqual(gl.read(b['map'],6),[101,0,101,1,102,0])
         self.assertEqual(gl.read(b['mesh_counts'],cap),[2,2,2]+[s]*(cap-3))
@@ -125,6 +149,20 @@ class RasterTest(unittest.TestCase):
                 blues=(127,128) if not primitive else ((mat,mat+11) if dx==dy else (mat+11*(dy>dx),))
                 self.assertIn(rgba[2],blues,where)
 
+        if indirect:
+            self.assertEqual(gl.read(b['dispatch'],4),[4,1,1,0])
+            self.assertEqual(gl.read(b['task_params'],4),[4,100,2,cap])
+            for count,first,error in ((0,0xffffffff,0),(5,100,1),(2,0xffffffff,2)):
+                with self.subTest(count=count,first=first):
+                    submit(count,first)
+                    self.assertEqual(gl.read(b['dispatch'],4),[1,1,1,error])
+                    self.assertEqual(gl.read(b['task_params'],4),[0,0,2,cap])
+                    self.assertEqual(gl.read(b['args'],16)[8:15],[0,1,0,0,0,0,0])
+                    self.assertEqual(gl.pixels(),bytes(64*64*4))
+                    self.assertEqual(gl.read(b['output'],19),(list(range(18)) if primitive else raw)+[s])
+                    submit()
+                    self.assertEqual(gl.pixels(),image)
+
         # A rejected meshlet must yield no pixels on a following indirect
         # draw even when prior output and the remaining counts are nonzero.
         b['counts']=gl.buf([0xffffffff,2,2]+[s]*(cap-3));gl.run(fp,dict(params=0,counts=0,prefix=1,args=4),b,1)
@@ -132,5 +170,8 @@ class RasterTest(unittest.TestCase):
         gl.draw(p,vc,b);self.assertEqual(gl.pixels(),bytes(64*64*4));self.assertEqual(gl.read(b['args'],16)[8],0)
     def test_vertex_only(self):self.pipeline(False)
     def test_primitive_flat(self):self.pipeline(True)
+    def test_indirect_input_through_raster(self):
+        for primitive in (False,True):
+            with self.subTest(primitive=primitive):self.pipeline(primitive,indirect=True)
 
 if __name__=='__main__':unittest.main(verbosity=2)
