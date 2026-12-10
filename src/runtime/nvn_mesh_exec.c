@@ -138,7 +138,10 @@ static bool batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
      * The caller still owns all other NVN resource hazards. */
     if(s->observe&&!s->observe(s->observe_ctx,s->cb,O2N_ME_TOUCH_COMPUTE,false))return false;
     barrier(s,O2N_MS_ENTRY,source?false:relaxed_entry);
-    O2nMbBinds helper={0};
+    O2nMbBinds helper;
+    /* The emitter only reads active slots, each initialized by ubo/ssbo.
+       Reset masks between passes, not the entire binding table. */
+    memset(helper.mask,0,sizeof helper.mask);
     if(source){
         /* The original source is never sent to the command processor.
          * Sanitize on GPU; dynamic params are aligned, separate from args. */
@@ -148,7 +151,7 @@ static bool batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
         if(!compute(s,prepare,&helper))goto fail;
         dkCmdBufDispatchCompute(s->cb,1,1,1);
         barrier(s,O2N_MS_INDIRECT_PREPARE,false);
-        memset(&helper,0,sizeof helper);
+        memset(helper.mask,0,sizeof helper.mask);
     }
     if(task){
         if(!compute(s,ts,&tbind))goto fail;
@@ -165,7 +168,7 @@ static bool batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
     else if(source)dkCmdBufDispatchComputeIndirect(s->cb,d->arena.addr+b.args+64);
     else dkCmdBufDispatchCompute(s->cb,b.tasks,1,1);
     barrier(s,O2N_MS_MESH_PREFIX,false);
-    memset(&helper,0,sizeof helper);
+    memset(helper.mask,0,sizeof helper.mask);
     ubo(&helper,0,region(dynamic,256,32));ssbo(&helper,0,aux[8]);ssbo(&helper,1,offsets);ssbo(&helper,4,aux[4]);
     if(!compute(s,prefix,&helper))goto fail;
     dkCmdBufDispatchCompute(s->cb,1,1,1);

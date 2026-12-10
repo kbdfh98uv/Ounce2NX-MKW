@@ -54,6 +54,10 @@ void dkCmdBufBindImages(DkCmdBuf c,DkStage st,uint32_t first,const DkResHandle *
 void dkCmdBufBindShaders(DkCmdBuf c,uint32_t mask,const DkShader *const *s,uint32_t n){assert(c==cb);if(mask==DkStageFlag_Compute){assert(n==1&&dkShaderGetStage(s[0])==DkStage_Compute);current=s[0];}else{assert(mask==DkStageFlag_GraphicsMask&&n==2&&dkShaderGetStage(s[0])==DkStage_Vertex&&dkShaderGetStage(s[1])==DkStage_Fragment);graphics[0]=s[0];graphics[1]=s[1];}}
 void dkCmdBufBarrier(DkCmdBuf c,DkBarrier mode,uint32_t flags){assert(c==cb&&flags==(DkInvalidateFlags_Shader|DkInvalidateFlags_L2Cache));assert(mode==DkBarrier_Full||mode==DkBarrier_Primitives);event(mode==DkBarrier_Full?'F':'P');}
 static void check(DkBufExtents a,uint64_t addr,uint32_t size){assert(a.addr==addr&&a.size==size);}
+static void check_unused_helper_buffers(uint32_t uniforms,uint32_t storage){
+    for(unsigned i=0;i<6;i++)if(!(uniforms&(1u<<i)))check(ubo[i],0,0);
+    for(unsigned i=0;i<16;i++)if(!(storage&(1u<<i)))check(ssbo[i],0,0);
+}
 static void check_guest(unsigned id){
     const O2nMeshLimits *l=&program.limits;uint32_t cap=batch.mesh_capacity;
     uint32_t off[]={0,batch.payload,batch.counts,batch.map,batch.args,batch.vertices,batch.primitives,batch.indices,batch.mesh_counts};
@@ -67,14 +71,14 @@ static char dispatch(bool indirect,uint32_t n){
     if(indirect_test&&current==&resident[o2n_mp_indirect(&pack)].shader){
         assert(!indirect&&n==1);check(ubo[0],param.addr,16);check(ubo[1],param.addr+256,32);
         check(ssbo[0],input.addr,8);check(ssbo[1],dynamic_param.addr,16);
-        check(ssbo[2],dynamic_param.addr+256,32);check(ssbo[3],arena.addr+batch.args+64,16);return 'I';
+        check(ssbo[2],dynamic_param.addr+256,32);check(ssbo[3],arena.addr+batch.args+64,16);check_unused_helper_buffers(0x3,0xf);return 'I';
     }
     if(task&&current==&resident[program.task].shader){assert(indirect_test?indirect:(!indirect&&n==batch.tasks));check_guest(program.task);return 'T';}
-    if(current==&resident[pack.compact].shader){assert(task&&!indirect&&n==1);check(ubo[0],indirect_test?dynamic_param.addr:param.addr,16);check(ssbo[0],arena.addr+batch.counts,batch.tasks*4);check(ssbo[1],arena.addr+batch.map,cap*8);check(ssbo[2],arena.addr+batch.args,64);return 'C';}
+    if(current==&resident[pack.compact].shader){assert(task&&!indirect&&n==1);check(ubo[0],indirect_test?dynamic_param.addr:param.addr,16);check(ssbo[0],arena.addr+batch.counts,batch.tasks*4);check(ssbo[1],arena.addr+batch.map,cap*8);check(ssbo[2],arena.addr+batch.args,64);check_unused_helper_buffers(0x1,0x7);return 'C';}
     if(current==&resident[program.mesh].shader){assert(indirect==(task||indirect_test)&&(indirect||n==batch.tasks));check_guest(program.mesh);return 'M';}
     check(ubo[0],(indirect_test?dynamic_param.addr:param.addr)+256,32);check(ssbo[0],arena.addr+batch.mesh_counts,cap*4);check(ssbo[1],arena.addr+batch.prefix,cap*4);check(ssbo[4],arena.addr+batch.args,64);
-    if(current==&resident[pack.prefix].shader){assert(!indirect&&n==1);return 'X';}
-    assert(current==&resident[pack.scatter].shader&&indirect==(task||indirect_test)&&(indirect||n==batch.tasks));check(ssbo[2],arena.addr+batch.indices,cap*l->primitives*l->topology*4);check(ssbo[3],arena.addr+batch.draw_indices,cap*l->primitives*l->topology*4);return 'S';
+    if(current==&resident[pack.prefix].shader){assert(!indirect&&n==1);check_unused_helper_buffers(0x1,0x13);return 'X';}
+    assert(current==&resident[pack.scatter].shader&&indirect==(task||indirect_test)&&(indirect||n==batch.tasks));check(ssbo[2],arena.addr+batch.indices,cap*l->primitives*l->topology*4);check(ssbo[3],arena.addr+batch.draw_indices,cap*l->primitives*l->topology*4);check_unused_helper_buffers(0x1,0x1f);return 'S';
 }
 void dkCmdBufDispatchCompute(DkCmdBuf c,uint32_t x,uint32_t y,uint32_t z){assert(c==cb&&y==1&&z==1&&x);event(dispatch(false,x));}
 void dkCmdBufDispatchComputeIndirect(DkCmdBuf c,DkGpuAddr a){assert(c==cb);bool initial=indirect_test&&(!task||current==&resident[program.task].shader);assert(a==arena.addr+batch.args+(initial?64u:0u));event(dispatch(true,0));}
