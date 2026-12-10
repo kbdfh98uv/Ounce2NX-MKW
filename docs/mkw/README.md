@@ -4,7 +4,7 @@
 
 **Physical guest execution achieved.** Owner-provided local preflight, transfer transcript and console log establish five verified NSOs / 15 segment hashes, successful NSP generation and install, a 23,500,548,960-byte packed RomFS (six SHA-256-verified parts), runtime instruction/lazy-memory/GPU self-tests, original RTLD execution (first QueryMemory SVC), original MAIN initialization, guest RomFS reads, and NVN device initialization. See [first physical boot report](first-boot-2026-12-10.md).
 
-The current blocker is a data abort at `main+0x69c020`, LR `main+0xe5bf80`, FAR `0x20`, with X9 zero. The producer of the null pointer is not identified. The loader-only run had no conventional shader pack; no useful game image, menu, race or FPS is demonstrated. Diagnose the actual failure first, with shader work in parallel.
+The data abort at `main+0x69c020` reads through a null pointer loaded from the MAIN global at `+0x37be900`. The runtime now reports NVN2 `231.39` for the pinned SDK, which previously received `231.30`. Initialization of that global and the result of the correction on Switch V1 still need confirmation. The attached AGL archive yielded 36 NDSR translations and 30 experimental HMMA compute binaries. See the [NVN2 boot analysis](nvn2-boot-2026-12-10.md) and the [NSP-only update commands](../../games/mario-kart-world/README.md#update-an-existing-installation).
 
 The independent standalone Direct Mesh harness passed 124/124 cases on Switch V1; 16 paired nonempty Task+Mesh tuples remain pending. This does not certify game Mesh replay. Follow the [first-boot commands](../../games/mario-kart-world/README.md#first-real-boot-guarded-experimental-loader-probe) and [remaining work](remaining-work.md).
 

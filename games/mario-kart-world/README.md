@@ -4,6 +4,7 @@ This directory contains the versioned Ounce2NX profile identity for Mario Kart W
 
 - profile.ini stores the Ounce2NX application title ID. Keep it unchanged after installing or creating save data.
 - versions/917504/version.ini pins the five full 32-byte NSO Build IDs for main, rtld, sdk, subsdk0 and subsdk1.
+- versions/917504/nvn_sdk.inc selects NVN2 231.39 for that SDK's full Build ID.
 - No game-specific patches, assembly caves or replacement shaders are enabled yet.
 
 ## Verify a local dump
@@ -77,6 +78,25 @@ python3 -I scripts/sdftp.py --via /path/to/sd pull-logs --game games/mario-kart-
 
 `guest execution: first SVC` identifies the first observed system call from guest code by module and offset. If the call is never reached, `last.log` provides the last completed boot checkpoint.
 
-The owner completed actual dump verification, package generation, SHA-256-verified SD transfer and physical guest execution on 2026-12-10. The first SVC and original MAIN initialization were observed, followed by a data abort at `main+0x69c020`. See the [hardware report](../../docs/mkw/first-boot-2026-12-10.md). Reuse the verified packed image for a runtime-only correction if the image format and profile are unchanged; no need to rebuild or recopy the entire RomFS. No playable build is claimed.
+The owner completed actual dump verification, package generation, SHA-256-verified SD transfer and physical guest execution on 2026-12-10. The first SVC and original MAIN initialization were observed, followed by a data abort at `main+0x69c020`. See the [hardware report](../../docs/mkw/first-boot-2026-12-10.md) and [NVN2 boot analysis](../../docs/mkw/nvn2-boot-2026-12-10.md).
 
 For the ExeFS-only audit, run `python3 -I scripts/mkw_exefs_audit.py <exefs>`.
+
+## Update an existing installation
+
+Reuse the installed profile, its existing ExeFS and the six RomFS parts on the SD. From the checkout matching the downloaded CI runtime, with the local dump and keyset still configured, run the following. Replace the ZIP and SD paths with your own.
+
+~~~bash
+(
+    set -e
+    source scripts/env.sh
+    runtime_dir="$(mktemp -d)"
+    unzip /path/to/mkw-first-boot-runtime.zip -d "$runtime_dir"
+    (cd "$runtime_dir" && sha256sum -c SHA256SUMS)
+    test "$(cat "$runtime_dir/COMMIT")" = "$(git rev-parse HEAD)"
+    O2N_RUNTIME_NSO="$runtime_dir/o2n-game.nso" make mkw-first-boot
+    python3 -I scripts/sdftp.py --via /path/to/sd push-nsp games/mario-kart-world
+)
+~~~
+
+Install `switch/ounce2nx/install/Mario Kart World.nsp` over the existing title. `push-nsp` transfers only the installer. For this boot probe, look for the reported NVN2 `231.39`, then the guest's first queue or window initialization, first new stop, or game frame. Retrieve `last.log` and any crash report with the same `pull-logs` command above.
