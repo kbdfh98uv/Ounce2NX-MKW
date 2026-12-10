@@ -61,12 +61,15 @@ int main(void) {
             assert(c5[kind==GEO_WIRE?4:kind-1]==n&&c3[0]==geo_bits(0.5f));
             for(unsigned i=0;i<n;i++){
                 GeoRect r;assert(geo_square(n,i,&r));
+                if(kind==GEO_DISK||kind==GEO_SPIRAL)assert(records[i*4+3]==geo_bits(2.0f));
                 for(unsigned k=0;k<4;k++){
                     float x=geo_clip(k&2?r.x1:r.x0),y=geo_clip(k&1?r.y0:r.y1);
                     uint32_t v[6]={geo_bits(x),geo_bits(y),0,geo_bits(1.0f),
-                        geo_bits(kind==GEO_TEXTURED?0.5f+x*0.0000625f:kind==GEO_WIRE?0.0f:(float)(k>>1)),
+                        geo_bits(kind==GEO_TEXTURED?0.5f+x*0.0000625f:(float)(k>>1)),
                         geo_bits(kind==GEO_TEXTURED?0.5f-y*0.0000625f:(float)(k&1))};
-                    assert(geo_square_vertex(kind,n,4*i+k,v));v[3]=0;assert(!geo_square_vertex(kind,n,4*i+k,v));
+                    assert(geo_square_vertex(kind,n,4*i+k,v));
+                    if(kind==GEO_WIRE&&(k&2)){v[4]=0;assert(!geo_square_vertex(kind,n,4*i+k,v));v[4]=geo_bits(1.0f);}
+                    v[3]=0;assert(!geo_square_vertex(kind,n,4*i+k,v));
                 }
             }
             for(unsigned k=0;k<n*6;k++){
@@ -83,5 +86,27 @@ int main(void) {
             assert(!geo_square_pixel_matches(kind,0,255)&&!geo_square_pixel_matches(kind,255,0));
         }
     }
-    puts("PASS geometry fixture CPU oracles for all six direct tuples and index bound regression");
+    /* Regressions from v0.1.5 physical Wire readback: the old Y-only
+     * ramp predicts 80 at (17,16), but the two-axis expression gives 239.
+     * Validate both coordinates and all observed mismatch totals. */
+    assert(geo_square_pixel(GEO_WIRE,1,16,16)==80);
+    assert(geo_square_pixel(GEO_WIRE,1,17,16)==239);
+    assert(geo_square_pixel(GEO_WIRE,1,16,17)==239);
+    assert(geo_square_pixel(GEO_WIRE,1,18,16)==255);
+    assert(geo_square_pixel(GEO_WIRE,2,9,24)==255);
+    const unsigned mismatch[]={116,56,0};
+    for(unsigned c=0;c<3;c++){
+        unsigned n=cases[c],bad=0;
+        for(unsigned i=0;i<n;i++){
+            GeoRect r;assert(geo_square(n,i,&r));unsigned d=r.x1-r.x0;
+            for(unsigned y=r.y0;y<r.y1;y++)for(unsigned x=r.x0;x<r.x1;x++){
+                int dy=(int)(2*y+1)-(int)(r.y0+r.y1);
+                unsigned a=(unsigned)(dy<0?-dy:dy),q=2550u*(d-a);
+                unsigned old=q>=255u*d?255u:(q+d/2u)/d;
+                if(!geo_square_pixel_matches(GEO_WIRE,old,geo_square_pixel(GEO_WIRE,n,x,y)))bad++;
+            }
+        }
+        assert(bad==mismatch[c]);
+    }
+    puts("PASS geometry fixture CPU oracles, circle input ABI and two-axis wire regressions");
 }
