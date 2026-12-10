@@ -5,6 +5,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'Makefile'
       - 'src/runtime/**'
       - 'src/common/**'
       - 'include/o2n/**'
@@ -14,18 +15,41 @@ on:
       - 'scripts/mkw_first_boot.py'
       - 'scripts/mkw_exefs_audit.py'
       - 'scripts/verify_mkw_identity.py'
+      - 'scripts/pack-game.py'
+      - 'scripts/sdftp.py'
+      - 'scripts/o2n_card.py'
       - 'tests/profile/**'
+      - 'tests/romfs/**'
+      - 'tools/host/o2n_romfs_image.py'
+      - 'tools/host/o2n_shpack.py'
       - 'tools/shaders/o2n_agl.py'
       - 'tools/shaders/o2n_shextract.py'
+      - 'tools/shaders/o2n_shbuild.py'
+      - 'tools/shaders/requirements.txt'
       - 'tests/shaders/test_ndsr.py'
       - 'tools/shaders/o2n_hmma_compact.py'
       - 'tests/shaders/test_hmma_compact.py'
+      - 'tests/shaders/test_shpack_push.py'
       - '.github/workflows/mkw-first-boot.yml'
   pull_request:
     paths:
+      - 'Makefile'
       - 'src/runtime/**'
+      - 'src/common/**'
+      - 'include/o2n/**'
       - 'scripts/mkw_first_boot.py'
       - 'scripts/mkw_exefs_audit.py'
+      - 'scripts/pack-game.py'
+      - 'scripts/sdftp.py'
+      - 'scripts/o2n_card.py'
+      - 'tests/profile/**'
+      - 'tests/romfs/**'
+      - 'tools/host/o2n_romfs_image.py'
+      - 'tools/host/o2n_shpack.py'
+      - 'tools/shaders/o2n_shbuild.py'
+      - 'tools/shaders/o2n_hmma_compact.py'
+      - 'tests/shaders/test_hmma_compact.py'
+      - 'tests/shaders/test_shpack_push.py'
       - '.github/workflows/mkw-first-boot.yml'
 
 permissions:
@@ -37,6 +61,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Shader extraction dependencies
+        run: python3 -m pip install -r tools/shaders/requirements.txt
       - name: Public tree, profile, CPU, memory and shader regressions
         run: |
           make check-public
@@ -46,6 +75,7 @@ jobs:
           bash tests/memory/run.sh
           python3 tests/shaders/test_ndsr.py
           python3 tests/shaders/test_hmma_compact.py
+          python3 tests/shaders/test_shpack_push.py
           python3 tests/romfs/test_packed.py
           python3 tests/romfs/test_transfer.py
   runtime:

@@ -41,6 +41,11 @@ options:
   -j N            translator and uam processes at once (default: every CPU
                   thread but two, at least one)
   --timeout S     seconds per uam compile (default 3600)
+  --hmma-candidates
+                  retry compute shaders that exceed the TGSI temporary limit
+                  with the guarded HMMA helper. Private candidates and their
+                  report go to <work dir>/hmma-candidates/. They are excluded
+                  from the normal compile results and shader pack
   --mem-gib N     memory the uam compiles may use at once (default: the
                   memory free when the build starts, less 2 GiB). Each
                   compile counts 128 MiB plus 800 MiB per MiB of GLSL (the
@@ -79,7 +84,7 @@ glsl/<key>.json; the GLSL is then kept gzip-compressed (glsl/<key>.glsl.gz,
 about a seventh of the size; read it with zcat) and the batch's in/ files
 are deleted. uam compiles each distinct GLSL source, unpacked to tmp/ for the
 compile, to dksh/<key>.dksh. uam runs without
-address space randomisation where setarch exists. The patched uam no longer
+address space randomisation where setarch permits it. The patched uam no longer
 orders anything by address (its uses lists did, and its scheduler read
 uninitialised memory), so this is only a safeguard. UAM_RA_RETRIES is 16 unless set
 (more spill rounds before uam gives up; it changes nothing for shaders
@@ -124,6 +129,7 @@ import shutil
 import struct
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -138,6 +144,9 @@ PRECISE = re.compile(r"\bprecise\s+")
 HOIST_OFF = "QueryHostConditionalHoist"  # the step the second version is built without
 TXQ_NAME = re.compile(r"textureSize\((\w+_t_tcb_([0-9A-Fa-f]+))")
 KEY = re.compile(r"[0-9a-f]{16}")
+TGSI_LIMIT = re.compile(r"^error: the shader needs (\d+) temporaries and \d+ immediates; "
+                        r"TGSI indexes at most 65472 and 32767$", re.MULTILINE)
+SETARCH_FAILED = "setarch: failed to set personality"
 
 # NVN format -> the translator's TextureFormat (src/common/nvn_fmt.c has the
 # codes); sRGB RGBA8 loads as unorm (the raw texels).
@@ -378,6 +387,7 @@ class Opts:
         self.keys, self.images = [], []
         self.pack = self.part_mib = self.host = self.profile = None
         self.fix_pack = False
+        self.hmma_candidates = False
         self.no_profile = False
         self.second = False
         self.label = ""  # in the progress lines: "second version: " for that build
@@ -397,6 +407,8 @@ class Opts:
                 self.second = False
             elif a == "--fix-pack":
                 self.fix_pack = True
+            elif a == "--hmma-candidates":
+                self.hmma_candidates = True
             elif a in ("--keys", "--images", "--pack", "--part-mib", "-j", "--timeout",
                        "--mem-gib", "--uam", "--xlate", "--host", "--maxregs", "--profile"):
                 v = next(it, None)
@@ -1061,8 +1073,22 @@ class Compiler:
         self.kept_lock = threading.Lock()
         self.env = dict(os.environ)
         self.env.setdefault("UAM_RA_RETRIES", "16")
-        self.prefix = ["setarch", "-R"] if shutil.which("setarch") else []
+        self.prefix = self.aslr_prefix()
         self.budget = MemBudget(opts.mem if opts.mem else free_memory() - (2 << 30))
+
+    @staticmethod
+    def aslr_prefix():
+        setarch = shutil.which("setarch")
+        if setarch:
+            prefix = [setarch, "-R"]
+            try:
+                probe = subprocess.run(prefix + [sys.executable, "-I", "-c", ""],
+                                       capture_output=True, timeout=5)
+                if probe.returncode == 0:
+                    return prefix
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        return []
 
     @contextlib.contextmanager
     def slot(self, src):
@@ -1106,7 +1132,8 @@ class Compiler:
         # compiled again: a machine that stopped before they reached the
         # disk (WSL shutting down) leaves such files.
         if isinstance(m, dict) and m.get("glsl") == h and m.get("maxreg", 0) == cap and \
-                "rc" in m and (m["rc"] != 0 or nonempty(dst)):
+                "rc" in m and (m["rc"] != 0 or nonempty(dst)) and \
+                not str(m.get("err", "")).startswith(SETARCH_FAILED):
             same = m.get("uam") == self.uam_hash
             if same or self.changes.keeps(m, data, dst):
                 if not same:
@@ -1196,6 +1223,79 @@ def compile_all(opts, comp, todo):
             if rc == 0:
                 shutil.copyfile(os.path.join(dk, rep + ".dksh"), os.path.join(dk, k + ".dksh"))
             comp[k] = (rc, err, 0.0, note)
+
+
+def retry_hmma(opts, jobs, comp):
+    """Compile isolated candidates for real UAM temporary-limit failures."""
+    eligible = []
+    for job in jobs:
+        key = job["key"]
+        rc, error, *_ = comp.get(key, (0, ""))
+        limit = TGSI_LIMIT.search(error)
+        if job["stage"] == "cs" and rc > 0 and limit and int(limit[1]) > 65472:
+            eligible.append(key)
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import o2n_hmma_compact as hmma
+
+    out = os.path.join(opts.work, "hmma-candidates")
+    os.makedirs(out, exist_ok=True)
+    report = os.path.join(out, "candidates.json")
+    previous = read_json(report)
+    previous = previous.get("shaders", {}) if isinstance(previous, dict) else {}
+    if not isinstance(previous, dict):
+        previous = {}
+    compiler = Compiler(opts)
+
+    def module_sha256(path):
+        digest = hashlib.sha256()
+        with open(path, "rb") as f:
+            for block in iter(lambda: f.read(1 << 20), b""):
+                digest.update(block)
+        return digest.hexdigest()
+
+    def compile_one(key):
+        try:
+            data = read_glsl(opts, key)
+            if data is None:
+                raise ValueError("translated GLSL is missing")
+            source = hmma.rewrite(data.decode()).encode()
+        except (OSError, ValueError) as error:
+            return key, {"status": "rejected", "error": str(error)}
+        cap = opts.maxregs.get(key, 0)
+        identity = {"source_sha256": hashlib.sha256(source).hexdigest(),
+                    "uam": compiler.uam_hash, "maxreg": cap}
+        variant = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()
+        name = "%s-%s.dksh" % (key, variant[:16])
+        dst = os.path.join(out, name)
+        old = previous.get(key)
+        if isinstance(old, dict) and old.get("file") == name and nonempty(dst):
+            if old.get("module_sha256") == module_sha256(dst):
+                return key, old
+        with tempfile.TemporaryDirectory(dir=out) as tmp:
+            src, module = os.path.join(tmp, key + ".glsl"), os.path.join(tmp, name)
+            with open(src, "wb") as f:
+                f.write(source)
+            rc, error = compiler.run("cs", module, src, cap)
+            if rc != 0:
+                return key, {"status": "compile_failed", "error": error[:2000]}
+            try:
+                info = hmma.dksh_info(module)
+            except (OSError, ValueError) as error:
+                return key, {"status": "invalid_dksh", "error": str(error)}
+            digest = module_sha256(module)
+            os.replace(module, dst)
+        return key, dict(identity, status="candidate", file=name, module_sha256=digest, **info)
+
+    with cf.ThreadPoolExecutor(opts.j) as ex:
+        results = dict(ex.map(compile_one, eligible))
+    with tempfile.TemporaryDirectory(dir=out) as tmp:
+        path = os.path.join(tmp, "candidates.json")
+        with open(path, "w") as f:
+            json.dump({"status": "experimental_candidate_only", "shaders": results}, f,
+                      indent=2, sort_keys=True)
+            f.write("\n")
+        os.replace(path, report)
+    return sum(r["status"] == "candidate" for r in results.values()), len(results)
 
 
 def txq_retry(opts, jobs, comp, fails, rounds=4):
@@ -1435,6 +1535,7 @@ def main():
     compile_all(opts, comp, [j for j in jobs if j["key"] not in fails])
     retried = txq_retry(opts, jobs, comp, fails)
     picked = second_version(opts, jobs, comp, fails, redo | retried) if opts.second else {}
+    hmma = retry_hmma(opts, jobs, comp) if opts.hmma_candidates else None
     jobs = jobs + build_swaps(opts, jobs, comp, fails)
 
     stat = collections.defaultdict(collections.Counter)
@@ -1484,6 +1585,9 @@ def main():
             st, n, c["ok"], c["translate_failed"], c["uam_failed"]))
     lines.append("all: %d, ok %d, failed %d (failed.txt)" % (
         sum(tot.values()), tot["ok"], sum(tot.values()) - tot["ok"]))
+    if hmma is not None:
+        lines.append("HMMA experiment: %d of %d TGSI overflow candidates compiled "
+                     "(hmma-candidates/candidates.json)" % hmma)
     if opts.second:
         why = collections.Counter(picked.values())
         lines.append("second version (without the predicated block step): %d of %d shaders "

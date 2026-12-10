@@ -58,6 +58,8 @@ Retain failed.txt and extraction counters privately; review the actual NDSR memb
 
 For existing conventional DKSH files and reflection, regenerate the pack with the updated writer to preserve bank 24 bindings. Use the corresponding runtime for NVN2 graphics and compute push constants. Deferred push methods still need implementation and the immediate path still needs a console run.
 
+Add `--hmma-candidates` to the same shader build to retry compute shaders that hit UAM's TGSI temporary limit. Check `<private-work>/hmma-candidates/candidates.json` for the candidate hashes and resource usage. The experimental DKSH files stay outside the conventional pack pending numerical validation on Maxwell.
+
 Build the packed image from the same sibling RomFS, then stage the assets and the experimental title in a single transfer. Keep the title closed during transfer.
 
 ~~~bash

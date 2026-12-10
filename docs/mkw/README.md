@@ -1,6 +1,12 @@
 # Mario Kart World 1.8.0 development
 
-## Current status (2026-12-08)
+## First boot status (2026-12-10)
+
+The private audit recorded five matching NSOs and 15 verified segment hashes. The owner reported 124/124 cases on stock Switch V1 in the standalone Direct Mesh harness, including nonempty fixtures for all six direct tuples. The 16 paired Task+Mesh tuples still need physical runs with nonempty output. The real executable has yet to run on Switch V1. [Private-input and hardware evidence](remaining-work.md)
+
+Follow the [first-boot commands](../../games/mario-kart-world/README.md#first-real-boot-guarded-experimental-loader-probe) to build the runtime and stage the verified ExeFS, packed image and experimental title together. A `guest execution: first SVC` log line is evidence of guest execution. Gameplay and frame rate require a separate physical result.
+
+## Initial status snapshot (2026-12-08)
 
 Upstream baseline: Ounce2NX v0.1.3, commit 77a4656. Fork implementations include packed RomFS, mandatory lazy mode and kernel telemetry, BAHS/NDSR extraction work, native CASP lowering and PACGA compatibility lowering. The actual five local NSOs are reported to pass the current C classifier and host apply with zero recognized unsupported instructions; see [PACGA evidence](research/pacga.md).
 
@@ -71,7 +77,7 @@ Next, use the existing build, shader extraction/build and transfer workflow in [
 
 Switch V1, 4 GB physical memory, stock clocks first; record actual available application memory. Overclock is optional and must be reported separately. Try low render resolution (upstream supports 704x396, 576x324 and 448x252), texture caps and 30 FPS only when settings actually affect the game. A race must start, accept steering/acceleration, render useful gameplay, play through to results and avoid a crash or OOM. Report FPS, frametime, peak committed CPU/GPU memory if measurable, resolution, clocks, runtime commit and shader status. Repeat at least once if time permits. Missing telemetry is explicitly unknown. Open-world and full mode coverage are follow-up work.
 
-## Evidence ledger
+## Initial evidence ledger (2026-12-08)
 
 | Item | Status |
 | --- | --- |
