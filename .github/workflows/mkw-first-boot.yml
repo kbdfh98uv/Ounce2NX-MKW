@@ -18,6 +18,8 @@ on:
       - 'tools/shaders/o2n_agl.py'
       - 'tools/shaders/o2n_shextract.py'
       - 'tests/shaders/test_ndsr.py'
+      - 'tools/shaders/o2n_hmma_compact.py'
+      - 'tests/shaders/test_hmma_compact.py'
       - '.github/workflows/mkw-first-boot.yml'
   pull_request:
     paths:
@@ -43,6 +45,7 @@ jobs:
           python3 tests/cpu/test_pacga.py
           bash tests/memory/run.sh
           python3 tests/shaders/test_ndsr.py
+          python3 tests/shaders/test_hmma_compact.py
           python3 tests/romfs/test_packed.py
           python3 tests/romfs/test_transfer.py
   runtime:
