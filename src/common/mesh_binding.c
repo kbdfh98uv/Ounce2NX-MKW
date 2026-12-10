@@ -142,13 +142,19 @@ bool o2n_mb_emit(O2nMbCache *cache,const O2nMbBinds *want,O2nMbEmitFn fn,void *c
     if(cache->valid) o2n_mb_diff(&cache->have,want,dirty);
     else memcpy(dirty,masks,sizeof dirty); /* clear unknown old state once */
     if(!(dirty[0]|dirty[1]|dirty[2]|dirty[3])) return true;
-    O2nMbBinds x={0};
+    /* Reuse the canonical snapshot. On an invalid cache every slot is
+     * dirty; otherwise only changed/removed slots need to be rewritten.
+     * Mark invalid before callbacks, including an interrupted driver call. */
+    cache->valid=false;
+    O2nMbBinds *x=&cache->have;
     for(unsigned k=0;k<4;k++) {
-        x.mask[k]=want->mask[k];
-        for(uint32_t m=x.mask[k];m;m&=m-1) {
+        uint32_t active=want->mask[k];
+        x->mask[k]=active;
+        for(uint32_t m=dirty[k]&masks[k];m;m&=m-1) {
             unsigned i=(unsigned)__builtin_ctz(m);
-            if(k<2) (k?x.ssbo:x.ubo)[i]=(k?want->ssbo:want->ubo)[i];
-            else (k==2?x.tex:x.img)[i]=(k==2?want->tex:want->img)[i];
+            bool bound=(active&(1u<<i))!=0;
+            if(k<2) (k?x->ssbo:x->ubo)[i]=bound?(k?want->ssbo:want->ubo)[i]:(O2nMbExtent){0};
+            else (k==2?x->tex:x->img)[i]=bound?(k==2?want->tex:want->img)[i]:0;
         }
     }
     for(unsigned k=0;k<4;k++) {
@@ -157,11 +163,11 @@ bool o2n_mb_emit(O2nMbCache *cache,const O2nMbBinds *want,O2nMbEmitFn fn,void *c
             unsigned first=(unsigned)__builtin_ctz(m),n=0;
             uint32_t tail=m>>first;
             while(tail&1u) {n++;tail>>=1;}
-            if(!fn(ctx,k,first,n,&x)) {cache->valid=false;return false;}
+            if(!fn(ctx,k,first,n,x)) return false;
             m &= ~(n==32?UINT32_MAX:((1u<<n)-1u)<<first);
         }
     }
-    cache->have=x;cache->valid=true;return true;
+    cache->valid=true;return true;
 }
 
 static void bump(uint64_t *r) { if(*r!=UINT64_MAX) ++*r; }

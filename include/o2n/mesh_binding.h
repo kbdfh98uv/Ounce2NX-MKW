@@ -46,6 +46,8 @@ bool o2n_mb_handle_range(unsigned stage,unsigned kind,unsigned first,unsigned co
 /* Physical compute binding cache. Invalidate when ownership changes, including
  * ordinary compute, helpers, list reset, queue reset and failed emission. */
 typedef struct { O2nMbBinds have; bool valid; } O2nMbCache;
+/* Values are a synchronous, read-only snapshot. Do not retain the pointer
+ * or reenter the same cache from a callback. */
 typedef bool (*O2nMbEmitFn)(void *ctx,unsigned kind,unsigned first,unsigned count,const O2nMbBinds *values);
 bool o2n_mb_emit(O2nMbCache *cache,const O2nMbBinds *want,O2nMbEmitFn fn,void *ctx);
 

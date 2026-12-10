@@ -63,6 +63,26 @@ class Completion(unittest.TestCase):
         calls.clear();want.ubo[0]=Ext(257,256,0);self.assertFalse(emit(C.byref(cache),C.byref(want),callback,None));self.assertFalse(calls)
         want.ubo[0]=Ext(512,256,0);fail=True;self.assertFalse(emit(C.byref(cache),C.byref(want),callback,None));self.assertFalse(cache.valid)
         fail=False;calls.clear();self.assertTrue(emit(C.byref(cache),C.byref(want),callback,None));self.assertEqual(len(calls),4)
+    def test_failure_mid_emission_rebuilds_complete_snapshot(self):
+        emit=self.lib.o2n_mb_emit;cache=Cache();calls=[];fail_at=None
+        def cb(_,kind,first,count,p):
+            snap=p.contents
+            calls.append((kind,cache.valid,bytes(snap)))
+            return len(calls)!=fail_at
+        fn=Emit(cb)
+        old=Binds();old.mask[0]=1;old.ubo[0]=Ext(256,256,0);old.mask[2]=1;old.tex[0]=3
+        self.assertTrue(emit(C.byref(cache),C.byref(old),fn,None))
+        new=Binds();new.mask[1]=1;new.ssbo[0]=Ext(512,24,0);new.mask[2]=2;new.tex[1]=9
+        new.tex[0]=777 # unbound slots must be zeroed even with stale desired data
+        calls.clear();fail_at=2
+        self.assertFalse(emit(C.byref(cache),C.byref(new),fn,None))
+        self.assertEqual([kind for kind,_,_ in calls],[0,1]);self.assertFalse(cache.valid)
+        fail_at=None;calls.clear()
+        self.assertTrue(emit(C.byref(cache),C.byref(new),fn,None))
+        self.assertEqual([kind for kind,_,_ in calls],[0,1,2,3])
+        new.tex[0]=0
+        self.assertTrue(all(not valid and snap==bytes(new) for _,valid,snap in calls))
+        self.assertEqual(bytes(cache.have),bytes(new));self.assertTrue(cache.valid)
     def test_random_cache_transitions(self):
         rng=random.Random(333);cache=Cache();limits=(6,16,32,8);physical=[[None]*n for n in limits];calls=[]
         def cb(_,k,first,n,p):
