@@ -101,18 +101,21 @@ def main():
     p.add_argument('--timeout', type=int, default=120)
     a = p.parse_args()
     dksh = a.output.with_suffix('.dksh')
+    if a.output.exists() or a.uam and dksh.exists():
+        print('HMMA candidate: refusing to overwrite a candidate', file=sys.stderr)
+        return 1
+    started_compile = False
     try:
-        if a.output.exists() or a.uam and dksh.exists():
-            raise FileExistsError('refusing to overwrite a candidate')
         candidate = rewrite(read(a.input))
         with a.output.open('x', encoding='utf-8', newline='\n') as f:
             f.write(candidate)
         if a.uam:
+            started_compile = True
             subprocess.run([str(a.uam.resolve()), '-s', 'comp', '-o', str(dksh),
                             str(a.output)], check=True, timeout=a.timeout)
             print(dksh_info(dksh))
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        if a.uam and dksh.exists():
+        if started_compile and dksh.exists():
             # Never leave a failed or malformed DKSH under its final name.
             dksh.unlink()
         print('HMMA candidate: FAIL:', exc, file=sys.stderr)
