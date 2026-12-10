@@ -672,6 +672,8 @@ typedef struct {
     O2nMbRevision mesh_revision[2]; /* logical bank changes, not physical bindings */
     uint64_t mesh_push_revision[2];
     O2nMbPush mesh_push[2]; /* raw graphics/compute groups, no stage alias */
+    /* Bytes of each group's conventional c24 block pending upload. */
+    uint16_t c24_lo[2], c24_hi[2];
     const O2nMbDeferred *mesh_deferred; /* valid only during one submit */
     uint32_t mesh_deferred_cursor;
     uint32_t mesh_bind_mask; /* raw mask for ABI diagnostics */

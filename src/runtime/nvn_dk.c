@@ -2145,7 +2145,13 @@ static uint64_t g_c0_groups_sent, g_c0_groups_copied;
    slot's. */
 #define C2_SIZE 0xA00u /* O2N_PACK_C2_END rounded up to a uniform buffer's 0x100 */
 #define C2_GFX_BASE (DkStage_MaxGraphics * C0_GFX_SIZE)
-#define C0_GFX_BLOCK (C2_GFX_BASE + DkStage_MaxGraphics * C2_SIZE)
+#define C24_BASE (C2_GFX_BASE + DkStage_MaxGraphics * C2_SIZE)
+#define C24_SIZE (O2N_MB_PUSH_BLOCKS * O2N_MB_PUSH_BLOCK_BYTES)
+#define C0_QUEUE_BLOCK (C24_BASE + 2 * C24_SIZE)
+_Static_assert(C24_SIZE == sizeof(O2nMbPush), "push constant block layout");
+_Static_assert(C24_BASE % DK_UNIFORM_BUF_ALIGNMENT == 0 &&
+                   C24_SIZE % DK_UNIFORM_BUF_ALIGNMENT == 0,
+               "push constant block alignment");
 static DkGpuAddr g_c2_cs_slot; /* the ring slot holding g_c2_cs_words, 0 none */
 static uint32_t g_c2_cs_words[O2N_PACK_C2_END / 4];
 
@@ -2240,6 +2246,37 @@ static DkBufExtents c2_stage(DkCmdBuf cb, NvnReplayState *rs, uint32_t st, uint3
         rs->c2_lo[ns] = rs->c2_hi[ns] = 0;
     }
     return (DkBufExtents){base, C2_SIZE};
+}
+
+/* The translator packs NVN2's push selectors into consecutive 256-byte
+   blocks in c24. Both references use one group for all graphics stages and
+   one for compute (nxnative c0e1cb61 dm/gfx/nvn/dmsh_abi.h, mkw-recomp
+   8bd338a4 runtime/gfx/vk/exec/vk_exec_ops.c for MKW's selector 0).
+   On ordinary queues keep both groups alongside the other driver banks. */
+static DkBufExtents c24_stage(DkCmdBuf cb, NvnReplayState *rs, bool compute)
+{
+    if (!rs->c0_gpu) {
+        return (DkBufExtents){0, 0};
+    }
+    unsigned group = compute ? 1u : 0u;
+    DkGpuAddr base = rs->c0_gpu + C24_BASE + group * C24_SIZE;
+    uint32_t lo = rs->c24_lo[group], hi = rs->c24_hi[group];
+    if (lo < hi) {
+        lo &= ~3u;
+        hi = (hi + 3u) & ~3u;
+        const uint8_t *data = (const uint8_t *)&rs->mesh_push[group] + lo;
+        if (compute) {
+            /* Inline DMA orders the write with compute when bracketed by
+               full barriers. The 3D constant update orders with draws. */
+            dkCmdBufBarrier(cb, DkBarrier_Full, 0);
+            dkCmdBufPushData(cb, base + lo, data, hi - lo);
+            dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader);
+        } else {
+            dkCmdBufPushConstants(cb, base, C24_SIZE, lo, hi - lo, data);
+        }
+        rs->c24_lo[group] = rs->c24_hi[group] = 0;
+    }
+    return (DkBufExtents){base, C24_SIZE};
 }
 
 /* The bank 0 extents for a stage that reads it, its table brought up to date
@@ -5416,10 +5453,9 @@ static uint32_t queue_init(uint32_t slot, uint32_t flags)
     DkMemBlockMaker mm;
     dkMemBlockMakerDefaults(&mm, g_nvn.dev, r->nslices * RING_SLICE);
     r->ring = memblock_create(&mm);
-    /* Banks 0 and 2 for the graphics stages, zeroed: words nothing sets
-       read 0. */
+    /* Graphics banks 0 and 2, and both c24 groups. Words nothing sets read 0. */
     dkMemBlockMakerDefaults(&mm, g_nvn.dev,
-                            (C0_GFX_BLOCK + DK_MEMBLOCK_ALIGNMENT - 1) &
+                            (C0_QUEUE_BLOCK + DK_MEMBLOCK_ALIGNMENT - 1) &
                                 ~(DK_MEMBLOCK_ALIGNMENT - 1));
     r->c0 = memblock_create(&mm);
     dkMemBlockMakerDefaults(&mm, g_nvn.dev,
@@ -5437,11 +5473,10 @@ static uint32_t queue_init(uint32_t slot, uint32_t flags)
                 slot);
     }
     if (r->c0) {
-        memset(dkMemBlockGetCpuAddr(r->c0), 0, C0_GFX_BLOCK);
+        memset(dkMemBlockGetCpuAddr(r->c0), 0, C0_QUEUE_BLOCK);
         q->rs.c0_gpu = dkMemBlockGetGpuAddr(r->c0);
     } else {
-        O2N_ERR("NVN: deko3d queue %u: its constant bank 0 and 2 block failed (graphics "
-                "shaders reading them read nothing)",
+        O2N_ERR("NVN: deko3d queue %u: allocation for driver constants 0, 2 and 24 failed",
                 slot);
     }
     DkCmdBufMaker cm;
@@ -6176,7 +6211,7 @@ static void mesh_clear_slots(DkCmdBuf cb,DkStage st,bool storage,uint32_t mask)
 }
 
 static void emit_bindings_impl(DkCmdBuf cb, NvnReplayState *rs, bool compute, uint32_t qi,
-                               NvnShader *pixel_override)
+                               NvnShader *pixel_override, DkGpuAddr c24_snapshot)
 {
     /* Each stage's shader from the program bound at that stage. */
     uint32_t st0 = pixel_override ? DkStage_Fragment : compute ? DkStage_Compute : 0;
@@ -6230,18 +6265,23 @@ static void emit_bindings_impl(DkCmdBuf cb, NvnReplayState *rs, bool compute, ui
                 e = c0_stage(cb, rs, st, ns);
             } else if (bank == O2N_PACK_CBUF_C2) {
                 e = c2_stage(cb, rs, st, ns);
+            } else if (bank == O2N_PACK_CBUF_PUSH) {
+                e = c24_snapshot ? (DkBufExtents){c24_snapshot, C24_SIZE}
+                                 : c24_stage(cb, rs, compute);
             }
             if (e.addr && e.size) {
                 bind_ubo(cb, want, st, s->cbuf[k].binding, e);
                 if (s->cbuf[k].binding < 16) clear_ubo &= ~(1u << s->cbuf[k].binding);
             } else if (bank && g_unbound_cbuf < 8) {
                 g_unbound_cbuf++;
+                const char *why = "the game bound no uniform buffer at that slot (bank - 3)";
+                if (bank == O2N_PACK_CBUF_OWN) {
+                    why = "its own constants were not kept";
+                } else if (bank == O2N_PACK_CBUF_C2 || bank == O2N_PACK_CBUF_PUSH) {
+                    why = "the block for it failed";
+                }
                 O2N_INFO("NVN: shader %016lx (deko3d stage %u) reads constant bank %u: %s",
-                         (unsigned long)s->key, s->dk_stage, bank,
-                         bank == O2N_PACK_CBUF_OWN  ? "its own constants were not kept"
-                         : bank == O2N_PACK_CBUF_C2 ? "the block for it failed"
-                                                    : "the game bound no uniform buffer at that "
-                                                      "slot (bank - 3)");
+                         (unsigned long)s->key, s->dk_stage, bank, why);
             }
         }
         for (uint32_t k = 0; k < s->nsbuf; k++) {
@@ -6334,16 +6374,11 @@ static void emit_bindings_impl(DkCmdBuf cb, NvnReplayState *rs, bool compute, ui
     }
 }
 
-static void emit_bindings(DkCmdBuf cb,NvnReplayState *rs,bool compute,uint32_t qi)
-{
-    emit_bindings_impl(cb,rs,compute,qi,NULL);
-}
-
 static void flush_bindings(NvnQueueHost *q, bool compute)
 {
     if (compute) mesh_invalidate_compute(q);
     q->rs.dirty &= compute ? ~NVN_DIRTY_COMPUTE : ~NVN_DIRTY_GFX;
-    emit_bindings(q->cb, &q->rs, compute, (uint32_t)(q - g_nvn.queues));
+    emit_bindings_impl(q->cb, &q->rs, compute, (uint32_t)(q - g_nvn.queues), NULL, 0);
 }
 
 /* --- the big-scratch queue --------------------------------------------------------------- */
@@ -6375,6 +6410,7 @@ static void flush_bindings(NvnQueueHost *q, bool compute)
 #define BIG_SLICES 16u
 #define BIG_SLICE (16u << 10) /* one dispatch's commands, bindings included */
 #define BIG_CMDMEM (BIG_SLICES * BIG_SLICE)
+#define BIG_MEM (BIG_CMDMEM + BIG_SLICES * C24_SIZE)
 
 static uint64_t g_presents_seen; /* the game's presents so far (pass_present) */
 
@@ -6502,7 +6538,7 @@ static bool big_ready(BigQueue *b, const NvnShader *cs)
     }
     if (!b->mem) {
         DkMemBlockMaker mm;
-        dkMemBlockMakerDefaults(&mm, g_nvn.dev, BIG_CMDMEM);
+        dkMemBlockMakerDefaults(&mm, g_nvn.dev, BIG_MEM);
         b->mem = memblock_create(&mm);
         DkCmdBufMaker cm;
         dkCmdBufMakerDefaults(&cm, g_nvn.dev);
@@ -6558,11 +6594,15 @@ static bool big_dispatch(NvnQueueHost *q, const NvnShader *cs, const uint32_t gr
         return false;
     }
     uint32_t si = b->next_slice;
-    b->next_slice = (si + 1) % BIG_SLICES;
     if (b->slice_armed[si]) {
-        dkFenceWait(&b->slice_done[si], -1);
+        if (dkFenceWait(&b->slice_done[si], -1) != DkResult_Success) {
+            b->failed = true;
+            O2N_ERR("NVN: big-scratch queue could not retire command slice %u", si);
+            return false;
+        }
         b->slice_armed[si] = false;
     }
+    b->next_slice = (si + 1) % BIG_SLICES;
     uint32_t qi = (uint32_t)(q - g_nvn.queues);
     /* The game queue's work so far goes first. */
     dkCmdBufSignalFence(q->cb, &b->before[qi], true);
@@ -6601,7 +6641,16 @@ static bool big_dispatch(NvnQueueHost *q, const NvnShader *cs, const uint32_t gr
     }
     const DkShader *sh = &cs->shader;
     dkCmdBufBindShaders(cb, DkStageFlag_Compute, &sh, 1);
-    emit_bindings(cb, rs, true, NVN_MAX_QUEUES); /* compute: no cache */
+    DkGpuAddr c24_snapshot = 0;
+    if (reads_bank(cs, O2N_PACK_CBUF_PUSH)) {
+        /* Use memory owned by this queue until the dispatch's slice retires.
+           On a failed submit this memory is quarantined with the commands. */
+        uint32_t off = BIG_CMDMEM + si * C24_SIZE;
+        memcpy((uint8_t *)dkMemBlockGetCpuAddr(b->mem) + off, &rs->mesh_push[1], C24_SIZE);
+        c24_snapshot = dkMemBlockGetGpuAddr(b->mem) + off;
+        dkCmdBufBarrier(cb, DkBarrier_None, DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache);
+    }
+    emit_bindings_impl(cb, rs, true, NVN_MAX_QUEUES, NULL, c24_snapshot);
     dkCmdBufDispatchCompute(cb, groups[0], groups[1], groups[2]);
     dkCmdBufSignalFence(cb, &b->done[qi], true);
     dkCmdBufSignalFence(cb, &b->slice_done[si], false);
@@ -7022,7 +7071,7 @@ static const char *mesh_activate_draw(NvnQueueHost *q,const O2nMnDraw *r,const O
        mixed task/mesh program through prog_load. Mesh observer marks graphics
        dirty for a later conventional draw; the normal cache remains valid
        for pixel bindings. */
-    emit_bindings_impl(q->cb,rs,false,(uint32_t)(q-g_nvn.queues),pixel);
+    emit_bindings_impl(q->cb,rs,false,(uint32_t)(q-g_nvn.queues),pixel,0);
     O2nMeDraw draw={.task_key=p->task_key,.mesh_key=p->mesh_key,.pixel_key=p->pixel_key,
         .first_task=r->first,.tasks=r->count,.queue_scratch=q->scratch,
         .task_state=&rs->mesh_resources[0],.mesh_state=&rs->mesh_resources[1],
@@ -11846,11 +11895,26 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     }
     case OP_MESH_PUSH: {
         const RecMeshPush *r = pl;
-        if (size < sizeof(*r) || r->group > 1 || r->size > size - sizeof(*r) ||
-            !o2n_mb_capture_push(&rs->mesh_push[r->group], &rs->mesh_push_revision[r->group],
-                                 r->selector, r->offset, r->size, r->data)) {
+        if (size < sizeof(*r) || r->group > 1 || r->size > size - sizeof(*r)) {
             rs->mesh_resource_fault = true;
             ONCE("NVN: invalid mesh push record; mesh bindings not usable");
+            break;
+        }
+        unsigned group = r->group;
+        uint64_t revision = rs->mesh_push_revision[group];
+        if (!o2n_mb_capture_push(&rs->mesh_push[group], &rs->mesh_push_revision[group],
+                                 r->selector, r->offset, r->size, r->data)) {
+            rs->mesh_resource_fault = true;
+            ONCE("NVN: invalid mesh push range; mesh bindings not usable");
+            break;
+        }
+        if (r->size && (revision != rs->mesh_push_revision[group] || revision == UINT64_MAX)) {
+            uint32_t lo = r->selector * O2N_MB_PUSH_BLOCK_BYTES + r->offset;
+            uint32_t hi = lo + r->size;
+            uint32_t pending_lo = rs->c24_lo[group], pending_hi = rs->c24_hi[group];
+            rs->c24_lo[group] = pending_hi > pending_lo && pending_lo < lo ? pending_lo : lo;
+            rs->c24_hi[group] = pending_hi > hi ? pending_hi : hi;
+            rs->dirty |= group ? NVN_DIRTY_COMPUTE : NVN_DIRTY_GFX;
         }
         break;
     }

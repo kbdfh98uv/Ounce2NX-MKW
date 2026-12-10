@@ -20,6 +20,7 @@
  * banks O2N_PACK_CBUF_GAME and up are the game's uniform buffer slots (bank
  * - O2N_PACK_CBUF_GAME), O2N_PACK_CBUF_OWN is the shader's own constants
  * (the c1 segment of its code: control +0x40..+0x44), bank 0 the driver's.
+ * O2N_PACK_CBUF_PUSH is the graphics or compute group's NVN2 push data.
  * Storage buffer slots in packs written before tools/host/o2n_shpack.py
  * mapped them are the translator's order; O2N_SBUF_NAME corrects them.
  * A storage pair whose slot has O2N_PACK_SBUF_FROM_UBO set reads the
@@ -67,6 +68,7 @@
 #define O2N_PACK_CBUF_OWN 1u
 #define O2N_PACK_CBUF_C2 2u
 #define O2N_PACK_CBUF_GAME 3u
+#define O2N_PACK_CBUF_PUSH 24u
 
 /* Bank 2: one 32-bit handle word every 8 bytes, the second word 0.
    Combined handles (nvnCommandBufferBindTexture) from O2N_PACK_C2_TEX,

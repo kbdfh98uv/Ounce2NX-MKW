@@ -56,6 +56,8 @@ python3 -I tools/shaders/o2n_shbuild.py --profile games/mario-kart-world --pack 
 
 Retain failed.txt and extraction counters privately; review the actual NDSR member. Do not discard errors or substitute the isolated mesh fragment pack for the complete conventional pack.
 
+For existing conventional DKSH files and reflection, regenerate the pack with the updated writer to preserve bank 24 bindings. Use the corresponding runtime for NVN2 graphics and compute push constants. Deferred push methods still need implementation and the immediate path still needs a console run.
+
 Build the packed image from the same sibling RomFS, then stage the assets and the experimental title in a single transfer. Keep the title closed during transfer.
 
 ~~~bash

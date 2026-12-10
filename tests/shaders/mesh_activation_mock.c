@@ -38,8 +38,10 @@ bool o2n_mb_activation_ranges(const uint8_t *p,size_t n,unsigned st,const O2nMbS
 bool o2n_mng_resources(O2nMnGpu *s,unsigned st,uint32_t id,const O2nMbStage *state,const O2nMbRevision *rev,uint32_t bi,const O2nMbPush *push,uint64_t pr,O2nMbPrivate *out){
     (void)id;(void)state;(void)rev;assert(s==&g_mesh_gpu&&(st==6||st==7)&&!bi&&!push&&!pr&&out->support.addr==0x1000);banks++;return mode!=6;
 }
-static void emit_bindings_impl(DkCmdBuf cb,NvnReplayState *rs,bool compute,uint32_t qi,NvnShader *pixel){
-    assert(cb==g_nvn.queues[0].cb&&rs==&g_nvn.queues[0].rs&&!compute&&qi==0&&pixel==&frag);bound++;
+static void emit_bindings_impl(DkCmdBuf cb,NvnReplayState *rs,bool compute,uint32_t qi,
+                               NvnShader *pixel,DkGpuAddr c24_snapshot){
+    assert(cb==g_nvn.queues[0].cb&&rs==&g_nvn.queues[0].rs&&!compute&&qi==0&&pixel==&frag);
+    assert(c24_snapshot==0);bound++;
 }
 bool o2n_mng_batch(O2nMnGpu *s,const O2nMeDraw *d,uint32_t *n){
     assert(s==&g_mesh_gpu&&d->task_key==1&&d->mesh_key==2&&d->pixel_key==3&&d->first_task==7&&d->tasks==3&&d->pixel==&g_mesh_pixel);

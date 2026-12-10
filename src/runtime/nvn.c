@@ -7024,8 +7024,8 @@ S2(nvnCommandBufferMultiDrawMeshTasks3DIndirectCount, S2_MESH)
 S2(nvnCommandBufferMultiDrawMeshTasksIndirect, S2_MESH)
 S2(nvnCommandBufferMultiDrawMeshTasksIndirectCount, S2_MESH)
 S2(nvnCommandBufferOverrideSubtileSize, S2_DTM)
-/* Retain raw selector and bytes, without assuming that selector == stage.
-   Reference implementations disagree on the bank mapping. */
+/* Capture the push selector within its graphics or compute group. Both
+   conventional c24 and the mesh binding state consume the same bytes. */
 static void put_mesh_push(O2nNvnCmd *c, unsigned group, uint64_t selector,
                           uint64_t off, uint64_t n, const void *data)
 {

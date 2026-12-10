@@ -40,7 +40,7 @@ Binding rules (resource file -> pack):
             reads, stored as it is. The runtime maps it: banks 3 and up are
             the game's uniform buffer slots (bank - 3), bank 1 the shader's
             own constants (the c1 segment of its code), bank 0 the driver's,
-            bank 2 its texture handle tables.
+            bank 2 its texture handle tables, and bank 24 the push data.
   sbufs     {binding, slot, cb_slot, cb_offset}: the translator's slot only
             numbers a shader's storage buffers in order of first use; the
             game's slot is where the buffer's descriptor (16 bytes) is in
@@ -136,12 +136,14 @@ def slot_of(handle, base, limit):
 # driver's, 1 the shader's own constants, 2 the driver's texture handle tables,
 # 3 + s the game's uniform slot s < 16.
 CBUF_BANKS = 3 + 16
+CBUF_PUSH = 24  # include/o2n/nvn_pack.h O2N_PACK_CBUF_PUSH
 
 
 def buffers(lst):
     """The {binding, bank} pairs the runtime can bind, and how many it cannot."""
     ok = [(c["binding"], c["slot"]) for c in lst
-          if 0 <= c.get("binding", -1) < MAX_BUF and 0 <= c.get("slot", -1) < CBUF_BANKS]
+          if 0 <= c.get("binding", -1) < MAX_BUF and
+          (0 <= c.get("slot", -1) < CBUF_BANKS or c.get("slot") == CBUF_PUSH)]
     return ok, len(lst) - len(ok)
 
 
