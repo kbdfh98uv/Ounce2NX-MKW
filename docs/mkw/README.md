@@ -1,10 +1,10 @@
 # Mario Kart World 1.8.0 development
 
-## First boot status (2026-12-10)
+## Physical boot status (2026-12-10)
 
 **Physical guest execution achieved.** Owner-provided local preflight, transfer transcript and console log establish five verified NSOs / 15 segment hashes, successful NSP generation and install, a 23,500,548,960-byte packed RomFS (six SHA-256-verified parts), runtime instruction/lazy-memory/GPU self-tests, original RTLD execution (first QueryMemory SVC), original MAIN initialization, guest RomFS reads, and NVN device initialization. See [first physical boot report](first-boot-2026-12-10.md).
 
-The data abort at `main+0x69c020` reads through a null pointer loaded from the MAIN global at `+0x37be900`. The runtime now reports NVN2 `231.39` for the pinned SDK, which previously received `231.30`. Initialization of that global and the result of the correction on Switch V1 still need confirmation. The attached AGL archive yielded 36 NDSR translations and 30 experimental HMMA compute binaries. See the [NVN2 boot analysis](nvn2-boot-2026-12-10.md) and the [NSP-only update commands](../../games/mario-kart-world/README.md#update-an-existing-installation).
+The second Switch V1 run confirmed NVN2 `231.39` and passed the previous abort at `main+0x69c020`. It opened the swapchain and initialized more than 28,000 textures. An initialization worker then blocked on the Switch 2 GameChat service while MAIN waited. The runtime now supplies an offline GameChat state with a real SDK event and zeroed camera images. See the [second physical boot and stall analysis](second-boot-2026-12-10.md) and the [NSP-only update commands](../../games/mario-kart-world/README.md#update-an-existing-installation).
 
 The independent standalone Direct Mesh harness passed 124/124 cases on Switch V1; 16 paired nonempty Task+Mesh tuples remain pending. This does not certify game Mesh replay. Follow the [first-boot commands](../../games/mario-kart-world/README.md#first-real-boot-guarded-experimental-loader-probe) and [remaining work](remaining-work.md).
 

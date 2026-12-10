@@ -99,4 +99,14 @@ Reuse the installed profile, its existing ExeFS and the six RomFS parts on the S
 )
 ~~~
 
-Install `switch/ounce2nx/install/Mario Kart World.nsp` over the existing title. `push-nsp` transfers only the installer. For this boot probe, look for the reported NVN2 `231.39`, then the guest's first queue or window initialization, first new stop, or game frame. Retrieve `last.log` and any crash report with the same `pull-logs` command above.
+Install `switch/ounce2nx/install/Mario Kart World.nsp` over the existing title. `push-nsp` transfers only the installer. Retrieve `last.log` and any crash report with the same `pull-logs` command above.
+
+## Install a conventional shader pack
+
+Use the existing full-dump [shader build commands](#first-real-boot-guarded-experimental-loader-probe). Put the generated pack's absolute path in the ignored `games/mario-kart-world/local.ini` as `shader_pack = /path/to/private-pack/shaders.pack`. Stage the runtime and pack together for the next physical run. The pack command transfers the shader files associated with that path.
+
+~~~bash
+python3 -I scripts/sdftp.py --via /path/to/sd push-pack games/mario-kart-world
+~~~
+
+For this probe, look for `nn::chat::Initialize`, the queue beyond slot 4 and the first guest shader or draw. If it stalls again, retrieve `last.log` with its thread backtraces and pool diagnostics. See the [second physical boot report](../../docs/mkw/second-boot-2026-12-10.md).

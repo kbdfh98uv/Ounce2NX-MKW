@@ -26,7 +26,7 @@ The checkboxes below are open work items, not claims that every listed feature i
 - The [MKW profile identity workflow](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48183542745) passed public-tree validation and six synthetic host tests. These fixtures verify the checker logic; they do not validate the original game files.
 - The earlier Mesh certification helper collision was fixed by renaming u32 to read_le32 in commit [4b57363](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/4b57363c133316d8f3ef35105305d8774cd2ca6e). The follow-up [Mesh certification workflow](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933) completed successfully and uploaded the standalone synthetic NRO artifact.
 - Actual deep local preflight and first physical guest execution passed: see [hardware report](first-boot-2026-12-10.md). Original MAIN reached graphics initialization, then data-aborted at `main+0x69c020` (FAR `0x20`, X9 zero). No usable game image, menu, race, gameplay memory fit or FPS result. Conventional shader pack absent in this run.
-- The register snapshot and preceding load identify the null slot at `main+0x37be900`. The runtime selects NVN2 `231.39` for the verified 1.8.0 SDK and handles its typed Nmouse initialization. The new runtime awaits a physical boot. See the [investigation](nvn2-boot-2026-12-10.md).
+- The second physical run confirmed NVN2 `231.39` and passed `main+0x69c020`. MAIN then waited at `+0x69c078` with an initialization worker blocked opening `chat:u`. The boot changes and the 1,472 MiB sampled peak are recorded in the [second physical boot report](second-boot-2026-12-10.md).
 
 Relevant implementation/evidence: [project status](README.md), [local 1.8.0 inventory](research/local-inventory-180.md), [identity reference](research/identity.md), [profile verifier](../../scripts/verify_mkw_identity.py), [memory implementation](research/ounce2nx/memory-implementation.md), [packed RomFS](research/ounce2nx/romfs-implementation.md), [Mesh hardware certification](research/shaders/mesh-hardware-certification.md).
 
@@ -227,9 +227,9 @@ Performance patches come after correctness and must preserve simulation timing.
 
 The next concrete actions, based on current evidence, are:
 
-1. Trace writes to `main+0x37be900` in the verified MAIN and check the exact version guard during graphics initialization.
-2. Use the [NSP-only update](../../games/mario-kart-world/README.md#update-an-existing-installation) for a single physical probe. Capture the reported NVN2 version, queue initialization and first new stop or guest presentation.
-3. Validate the 30 compiled HMMA candidates against numerical reference outputs and complete the conventional pack. Verify any bank 24 bindings used by the game on hardware.
+1. Stage the new [runtime and conventional pack](../../games/mario-kart-world/README.md#install-a-conventional-shader-pack), then run a single physical probe. Capture GameChat initialization, the worker's next checkpoint, queue creation, the first guest draw and any remaining pool-address error.
+2. Trace the exact readiness field in verified MAIN if the wait persists. Use the enhanced pool diagnostics to identify the caller of any invalid pool-address request.
+3. Complete the conventional pack from the full RomFS extraction. Validate the 30 HMMA candidates against numerical reference outputs and verify bank 24 bindings on hardware.
 4. Continue toward menu and a complete offline race. Validate the remaining paired Mesh/Task cases and actual game replay when the path reaches them.
 
 Update this document when evidence changes. A checkbox is closed only when its acceptance evidence exists in the repository or in a referenced sanitized hardware report.
