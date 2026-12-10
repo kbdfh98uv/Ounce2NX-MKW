@@ -8,7 +8,7 @@ export DEVKITARM
 export DEVKITA64
 export PATH := $(DEVKITPRO)/tools/bin:$(DEVKITPRO)/devkitA64/bin:$(PATH)
 
-.PHONY: all app game gui shader-tools check-cave check-public clean
+.PHONY: all app game gui shader-tools check-cave check-public clean mkw-first-boot mkw-preflight
 
 all: app
 
@@ -49,3 +49,11 @@ clean:
 	$(MAKE) -C app FRONT=game clean
 	rm -rf app/build/settings-ui build/settings-desktop
 	rm -rf build
+
+# Experimental MKW loader probe: fail before packaging if the local dump
+# is not the verified 1.8.0 profile. Never installs or enables mesh replay.
+mkw-preflight:
+	python3 -I scripts/mkw_first_boot.py
+
+mkw-first-boot: mkw-preflight
+	$(MAKE) game PROFILE=games/mario-kart-world
