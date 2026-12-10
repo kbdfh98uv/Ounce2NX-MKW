@@ -83,7 +83,7 @@ static bool batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
     O2nMpProgram p;O2nMeshBatch b;
     if(source&&(!o2n_mi_source(source->addr,source->size,source->reserved,d->arena.addr,d->arena.size)||
         d->arena.size<=O2N_MI_PARAMS||d->tasks||d->first_task))return false;
-    if(!d->pixel||!d->pixel->shader||!dkShaderIsValid(d->pixel->shader)||
+    if(!d->mesh_state||!d->mesh_private||!d->pixel||!d->pixel->shader||!dkShaderIsValid(d->pixel->shader)||
        dkShaderGetStage(d->pixel->shader)!=DkStage_Fragment||(!source&&d->first_task>UINT32_MAX-(d->tasks-1))||
        !span(d->arena,1)||d->arena.size>O2N_MESH_MAX_ARENA||
        !o2n_mp_find(m->pack,d->task_key,d->mesh_key,d->pixel_key,&p)||
@@ -93,18 +93,22 @@ static bool batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
      * allocation, parameter upload or command emission. */
     if(exact&&b.tasks!=d->tasks)return false;
     const bool task=p.task!=O2N_MP_NONE;
+    if(task&&(!d->task_state||!d->task_private))return false;
     uint32_t indirect=source?o2n_mp_indirect(m->pack):O2N_MP_NONE;
     /* Reject an undersized queue before loading any of the selected shaders. */
     if((source&&indirect==O2N_MP_NONE)||!o2n_mp_scratch_fits(m->pack,&p,indirect,d->queue_scratch))return false;
+    const O2nMeshLimits *l=&p.limits;
+    unsigned mesh_required=1u|(1u<<5)|(1u<<7)|(1u<<8)|(l->primitive_stride?(1u<<6):0u)|(task?((1u<<1)|(1u<<3)|(1u<<4)):0u);
+    /* Verify the guest stage manifests before allocating any helper shader. */
     const O2nMeResident *ts=task?o2n_me_module(m,p.task):NULL;
-    const O2nMeResident *ms=o2n_me_module(m,p.mesh),*vs=o2n_me_module(m,p.vertex);
+    if(task&&(!ts||ts->aux_mask!=7))return false;
+    const O2nMeResident *ms=o2n_me_module(m,p.mesh);
+    if(!ms||ms->aux_mask!=mesh_required)return false;
+    const O2nMeResident *vs=o2n_me_module(m,p.vertex);
     const O2nMeResident *compact=task?o2n_me_module(m,m->pack->compact):NULL;
     const O2nMeResident *prefix=o2n_me_module(m,m->pack->prefix),*scatter=o2n_me_module(m,m->pack->scatter);
     const O2nMeResident *prepare=source?o2n_me_module(m,indirect):NULL;
-    if(!ms||!vs||!prefix||!scatter||(task&&(!ts||!compact))||(source&&!prepare))return false;
-    const O2nMeshLimits *l=&p.limits;
-    unsigned mesh_required=1u|(1u<<5)|(1u<<7)|(1u<<8)|(l->primitive_stride?(1u<<6):0u)|(task?((1u<<1)|(1u<<3)|(1u<<4)):0u);
-    if(ms->aux_mask!=mesh_required||(task&&ts->aux_mask!=7))return false;
+    if(!vs||!prefix||!scatter||(task&&!compact)||(source&&!prepare))return false;
     uint32_t cap=b.mesh_capacity, corners=cap*l->primitives*l->topology;
     /* Two immutable uniform blocks. A single upload, no per-pass writeback. */
     uint32_t params[128]={b.tasks,d->first_task,l->children,cap};

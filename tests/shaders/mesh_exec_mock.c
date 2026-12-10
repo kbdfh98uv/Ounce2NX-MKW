@@ -224,8 +224,9 @@ int main(int argc,char**argv){
         if(mode==10)assert(!r&&!allocs&&!uploads&&!shader_inits);
         else {
             assert(r&&r->aux_mask==(1u|2u|256u));
-            unsigned u=uploads;
+            unsigned u=uploads,r0=reads,a0=allocs,i0=shader_inits;
             assert(!o2n_me_batch(&modules,&stream,&draw,&n)&&!n&&!event_count&&uploads==u);
+            assert(reads==r0&&allocs==a0&&shader_inits==i0);
         }
     }
     else if(mode==9){
@@ -251,12 +252,23 @@ int main(int argc,char**argv){
         /* Outside state owner must invalidate before entering again. */
         o2n_me_invalidate(&stream);assert(!stream.bindings.valid&&!stream.compute);
         draw.task_key=0;draw.mesh_key=dk;draw.pixel_key=12;draw.pixel=&direct;draw.tasks=3;draw.first_task=9;
+        draw.task_state=NULL;draw.task_private=NULL; /* direct has no task banks */
         expect(&modules,&stream,&draw);assert(reads==r+1&&allocs==a+1&&vertex_calls==3);assert(bind_calls>0);
     }else if(mode==1){
         draw.queue_scratch=511;assert(!o2n_me_batch(&modules,&stream,&draw,&n)&&!n&&!event_count&&reads==before);
         draw.queue_scratch=512;draw.arena.size=1;assert(!o2n_me_batch(&modules,&stream,&draw,&n)&&!n&&!event_count&&reads==before);
         draw.arena=arena;draw.first_task=UINT32_MAX;assert(!o2n_me_batch(&modules,&stream,&draw,&n)&&!n&&!event_count&&reads==before);
         draw.first_task=0;draw.pixel=&direct;assert(!o2n_me_batch(&modules,&stream,&draw,&n)&&!n&&!event_count&&reads==before);
+        draw.pixel=&p;
+        for(unsigned i=0;i<4;i++){
+            O2nMeDraw missing=draw;
+            if(i==0)missing.mesh_state=NULL;
+            if(i==1)missing.mesh_private=NULL;
+            if(i==2)missing.task_state=NULL;
+            if(i==3)missing.task_private=NULL;
+            assert(!o2n_me_batch(&modules,&stream,&missing,&n)&&!n);
+            assert(reads==before&&!allocs&&!uploads&&!shader_inits&&!event_count);
+        }
         draw.tasks=0;assert(o2n_me_batch(&modules,&stream,&draw,&n)&&!n&&!event_count&&reads==before);
     }else if(mode==3){
         O2nMePixel vertex;assert(o2n_mp_find(&pack,tk,mk,10,&program));assert(!program.primitive_mode);
