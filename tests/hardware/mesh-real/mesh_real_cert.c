@@ -101,6 +101,9 @@ static uint32_t nprog;
 static unsigned geom_quads, geom_index;
 static bool geom_mirror;
 static unsigned geom_kind;
+/* Semantic failures are counted only after structural checks and a retired
+ * fence. They never authorize activation, and do not hide later failures. */
+static unsigned smoke_pass, geometry_pass, geometry_fail;
 static uint8_t *snap[2][ROUNDS];
 
 static void note(const char *s) {
@@ -602,6 +605,15 @@ static bool record_round(void) {
                                   (uint32_t *)(gcpu + O_SSBO), SSBO_BYTES/4)) {
         note("FAIL geometry fixture input"); return false;
     }
+    if (geom_quads && geom_kind) {
+        char msg[320];
+        const uint32_t *c3=(const uint32_t *)(gcpu+O_UBO);
+        const uint32_t *c4=(const uint32_t *)(gcpu+O_UBO+UBO_BYTES);
+        const uint32_t *c5=(const uint32_t *)(gcpu+O_UBO+2u*UBO_BYTES);
+        const uint32_t *ss=(const uint32_t *)(gcpu+O_SSBO);
+        snprintf(msg,sizeof msg,"square input c3=%08x,%08x,%08x,%08x c3[64:66]=%08x,%08x,%08x c4[0]=%08x c5[0:4]=%08x,%08x,%08x,%08x,%08x ssbo[0:3]=%08x,%08x,%08x,%08x",c3[0],c3[1],c3[2],c3[3],c3[64],c3[65],c3[66],c4[0],c5[0],c5[1],c5[2],c5[3],c5[4],ss[0],ss[1],ss[2],ss[3]);
+        note(msg);
+    }
     dkCmdBufClear(cb);
     dkCmdBufAddMemory(cb, cmd, 0, CMD_BYTES);
     note("round begin: acquire lease");
@@ -771,6 +783,7 @@ static bool verify_round(uint32_t round) {
                               " max=%" PRIu64,
              ok ? "PASS" : "FAIL", round, g_policy, tick_sum / nprog, tick_min, tick_max);
     note(msg);
+    if(ok)smoke_pass+=nprog;
     return ok;
 }
 
@@ -803,30 +816,32 @@ static bool geometry_fixture(bool mirror) {
         if(idx!=6*geom_quads||read_le32(base+GEO_COUNT_OFF)!=2*geom_quads){
             snprintf(msg,sizeof msg,"FAIL geometry counts idx=%u expected=%u mesh_count=%u",idx,6*geom_quads,read_le32(base+GEO_COUNT_OFF));note(msg);return false;
         }
+        unsigned bad_v=0,bad_p=0,bad_i=0,bad_px=0;
         for(unsigned i=0;i<4*geom_quads;i++){
             uint32_t v[4];memcpy(v,base+GEO_V_OFF+16*i,16);
             if(!geo_vertex(geom_quads,i,v)){
-                snprintf(msg,sizeof msg,"FAIL geometry vertex %u words=%08x,%08x,%08x,%08x",i,v[0],v[1],v[2],v[3]);note(msg);return false;
+                if(bad_v++<4){snprintf(msg,sizeof msg,"FAIL geometry vertex %u words=%08x,%08x,%08x,%08x",i,v[0],v[1],v[2],v[3]);note(msg);}
             }
         }
         for(unsigned i=0;i<2*geom_quads;i++){
             uint32_t v=read_le32(base+GEO_P_OFF+4*i);
-            if(!geo_primitive(geom_quads,i,v)){snprintf(msg,sizeof msg,"FAIL geometry primitive %u value=%08x",i,v);note(msg);return false;}
+            if(!geo_primitive(geom_quads,i,v)){if(bad_p++<4){snprintf(msg,sizeof msg,"FAIL geometry primitive %u value=%08x",i,v);note(msg);}}
         }
         for(unsigned i=0;i<idx;i++){
             uint32_t raw=read_le32(base+GEO_I_OFF+4*i),draw=read_le32(base+IDX_OFF+4*i);
-            if(!geo_index(geom_quads,mirror,i,raw,draw)){snprintf(msg,sizeof msg,"FAIL geometry index %u raw=%u draw=%u",i,raw,draw);note(msg);return false;}
+            if(!geo_index(geom_quads,mirror,i,raw,draw)){if(bad_i++<4){snprintf(msg,sizeof msg,"FAIL geometry index %u raw=%u draw=%u",i,raw,draw);note(msg);}}
         }
         unsigned red_pixels=0;
         for(unsigned y=0;y<W;y++)for(unsigned x=0;x<W;x++){
             unsigned red=base[IMG_OFF+4*(y*W+x)],expected=geo_red(geom_quads,x,y);
-            if(!geo_red_matches(expected,red)){snprintf(msg,sizeof msg,"FAIL geometry pixel x=%u y=%u R=%u expected=%u",x,y,red,expected);note(msg);return false;}
+            if(!geo_red_matches(expected,red)){if(bad_px++<4){snprintf(msg,sizeof msg,"FAIL geometry pixel x=%u y=%u R=%u expected=%u",x,y,red,expected);note(msg);}}
             red_pixels+=red!=0;
         }
-        if(!red_pixels){note("FAIL geometry empty image");return false;}
-        snprintf(msg,sizeof msg,"PASS geometry policy=%u mirror=%u quads=%u vertices=%u primitives=%u indices=%u red_pixels=%u ticks=%" PRIu64,
-                 g_policy,(unsigned)mirror,geom_quads,4*geom_quads,2*geom_quads,idx,red_pixels,t1-t0);note(msg);
         if(!o2n_mng_poll(&session)){note("FAIL geometry retirement");return false;}
+        bool pass=red_pixels&&!bad_v&&!bad_p&&!bad_i&&!bad_px;
+        if(pass)geometry_pass++;else geometry_fail++;
+        snprintf(msg,sizeof msg,"%s geometry policy=%u mirror=%u quads=%u vertices=%u primitives=%u indices=%u red_pixels=%u ticks=%" PRIu64 " mismatches(v,p,i,px)=%u,%u,%u,%u",
+                 pass?"PASS":"FAIL",g_policy,(unsigned)mirror,geom_quads,4*geom_quads,2*geom_quads,idx,red_pixels,t1-t0,bad_v,bad_p,bad_i,bad_px);note(msg);
     }
     geom_quads=0;return true;
 }
@@ -861,37 +876,41 @@ static bool geometry_square_fixture(unsigned kind) {
         uint32_t idx=0,live=0;
         if(!verify_program(geom_index,t0,t1,&idx,&live))return false;
         if(idx!=6*n||read_le32(base+GEO_COUNT_OFF)!=2*n){snprintf(msg,sizeof msg,"FAIL square counts idx=%u expected=%u mesh_count=%u",idx,6*n,read_le32(base+GEO_COUNT_OFF));note(msg);return false;}
+        unsigned bad_v=0,bad_p=0,bad_i=0,bad_px=0;
         for(unsigned i=0;i<4*n;i++){
             uint32_t v[6];memcpy(v,base+GEO_V_OFF+24*i,24);
             if(!geo_square_vertex(kind,n,i,v)){
-                snprintf(msg,sizeof msg,"FAIL square vertex %u words=%08x,%08x,%08x,%08x,%08x,%08x",i,v[0],v[1],v[2],v[3],v[4],v[5]);note(msg);return false;
+                if(bad_v++<4){snprintf(msg,sizeof msg,"FAIL square vertex %u words=%08x,%08x,%08x,%08x,%08x,%08x",i,v[0],v[1],v[2],v[3],v[4],v[5]);note(msg);}
             }
         }
         if(primitive)for(unsigned i=0;i<2*n;i++){
-            if(read_le32(base+GEO_P_OFF+4*i)!=geo_bits(2.0f)){snprintf(msg,sizeof msg,"FAIL square primitive %u value=%08x",i,read_le32(base+GEO_P_OFF+4*i));note(msg);return false;}
+            uint32_t got=read_le32(base+GEO_P_OFF+4*i),expected=geo_bits(2.0f);
+            if(got!=expected){if(bad_p++<4){snprintf(msg,sizeof msg,"FAIL square primitive %u value=%08x expected=%08x",i,got,expected);note(msg);}}
         }
         for(unsigned i=0;i<idx;i++){
             uint32_t raw=read_le32(base+GEO_I_OFF+4*i),draw=read_le32(base+IDX_OFF+4*i);
-            if(!geo_square_index(kind,n,i,raw,draw)){snprintf(msg,sizeof msg,"FAIL square index %u raw=%u draw=%u",i,raw,draw);note(msg);return false;}
+            if(!geo_square_index(kind,n,i,raw,draw)){if(bad_i++<4){snprintf(msg,sizeof msg,"FAIL square index %u raw=%u draw=%u",i,raw,draw);note(msg);}}
         }
         unsigned channel=kind==GEO_WIRE?2:3,ink=0;
         for(unsigned y=0;y<W;y++)for(unsigned x=0;x<W;x++){
             unsigned got=base[IMG_OFF+4*(y*W+x)+channel],expected=geo_square_pixel(kind,n,x,y);
             if(!geo_square_pixel_matches(kind,expected,got)){
-                snprintf(msg,sizeof msg,"FAIL square pixel kind=%u x=%u y=%u channel=%u got=%u expected=%u",kind,x,y,channel,got,expected);note(msg);return false;
+                if(bad_px++<4){snprintf(msg,sizeof msg,"FAIL square pixel kind=%u x=%u y=%u channel=%u got=%u expected=%u",kind,x,y,channel,got,expected);note(msg);}
             }
             ink+=got!=0;
         }
-        if(!ink){note("FAIL square empty image");return false;}
-        snprintf(msg,sizeof msg,"PASS square policy=%u kind=%u quads=%u vertices=%u primitives=%u indices=%u pixels=%u ticks=%" PRIu64,
-                 g_policy,kind,n,4*n,2*n,idx,ink,t1-t0);note(msg);
         if(!o2n_mng_poll(&session)){note("FAIL square retirement");return false;}
+        bool pass=ink&&!bad_v&&!bad_p&&!bad_i&&!bad_px;
+        if(pass)geometry_pass++;else geometry_fail++;
+        snprintf(msg,sizeof msg,"%s square policy=%u kind=%u quads=%u vertices=%u primitives=%u indices=%u pixels=%u ticks=%" PRIu64 " mismatches(v,p,i,px)=%u,%u,%u,%u",
+                 pass?"PASS":"FAIL",g_policy,kind,n,4*n,2*n,idx,ink,t1-t0,bad_v,bad_p,bad_i,bad_px);note(msg);
     }
     geom_quads=geom_kind=0;return true;
 }
 
 static bool run(bool policy) {
     g_policy = policy ? 1u : 0u;
+    unsigned before_fail=geometry_fail;
     if (!setup(policy)) {
         note("FAIL setup");
         return false;
@@ -910,9 +929,9 @@ static bool run(bool policy) {
     for(unsigned k=GEO_DISK;k<=GEO_WIRE;k++)if(!geometry_square_fixture(k))return false;
     char msg[320];
     snprintf(msg, sizeof msg,
-             "PASS policy=%u programs=%u rounds=%u arena_peak=%u cpu_metadata=%zu"
+             "%s policy=%u programs=%u rounds=%u arena_peak=%u cpu_metadata=%zu"
              " full=%" PRIu64 " primitives=%" PRIu64 " relaxed=%" PRIu64,
-             g_policy, nprog, (unsigned)ROUNDS, session.arena.peak, session.cpu_bytes,
+             geometry_fail==before_fail?"PASS":"FAIL",g_policy, nprog, (unsigned)ROUNDS, session.arena.peak, session.cpu_bytes,
              session.stream.sync.full, session.stream.sync.primitives,
              session.stream.sync.relaxed_entries);
     note(msg);
@@ -966,13 +985,15 @@ int main(void) {
     logfile = fopen(DIR "mesh-real-cert.log", "w");
     note("Real-shader certification: isolated MKW 1.8.0 subset on stock Maxwell;");
     note("zeroed inputs, structural and equality checks only, no gameplay claim.");
-    note("diagnostic v0.1.4: six direct tuples, geometry and selected-channel oracles");
+    note("diagnostic v0.1.5: collect bounded semantic mismatches across six direct tuples");
     consoleUpdate(NULL);
-    bool ok = run(false);
-    if (ok)
-        ok = run(true);
-    if (ok)
-        ok = compare_snapshots();
+    bool complete = run(false);
+    if (complete)complete=run(true);
+    bool equality=complete&&compare_snapshots();
+    bool ok=complete&&equality&&smoke_pass==88&&geometry_pass==36&&!geometry_fail;
+    char summary[256];
+    snprintf(summary,sizeof summary,"SUMMARY smoke=%u/88 geometry_pass=%u/36 geometry_fail=%u total_pass=%u/124 complete=%u equality=%u",smoke_pass,geometry_pass,geometry_fail,smoke_pass+geometry_pass,(unsigned)complete,(unsigned)equality);
+    note(summary);
     for (unsigned p = 0; p < 2; p++)
         for (uint32_t r = 0; r < ROUNDS; r++) {
             free(snap[p][r]);
