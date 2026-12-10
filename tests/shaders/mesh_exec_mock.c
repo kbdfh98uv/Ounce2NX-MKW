@@ -242,6 +242,37 @@ int main(int argc,char**argv){
             assert(reads==r0&&allocs==a0&&shader_inits==i0);
         }
     }
+    else if(mode==12){
+        /* Warm through all four combinations without invalidating between them. */
+        O2nMeDraw draws[2]={draw,draw};
+        draws[0].tasks=3;
+        draws[1].task_key=0;draws[1].mesh_key=dk;draws[1].pixel_key=12;draws[1].pixel=&direct;
+        draws[1].task_state=NULL;draws[1].task_private=NULL;draws[1].tasks=2;
+        unsigned loaded=0,created=0;
+        size_t used=0;
+        for(unsigned i=0;i<8;i++){
+            draw=draws[i%2];
+            indirect_test=(i&2)!=0;
+            if(!indirect_test)expect(&modules,&stream,&draw);
+            else{
+                task=draw.task_key!=0;
+                draw.first_task=draw.tasks=0;
+                assert(o2n_mp_find(&pack,draw.task_key,draw.mesh_key,draw.pixel_key,&program));
+                assert(o2n_mesh_plan(&program.limits,O2N_MESH_MAX_BATCH_TASKS,arena.size-O2N_MI_PARAMS,&batch));
+                dynamic_param=(O2nMbExtent){arena.addr+batch.bytes,O2N_MI_PARAMS,0};
+                event_count=0;assert(o2n_me_indirect(&modules,&stream,&draw,input));
+                assert(!strcmp(events,task?"FIFTPCFMPXPSFD":"FIFMPXPSFD"));
+            }
+            if(i==3){
+                loaded=reads;created=shader_inits;used=modules.plans_used;
+                assert(reads-before==8&&created==8&&created<pack.modules);
+                assert(uploads==5&&used>0);
+            }else if(i>3){
+                assert(reads==loaded&&allocs==created&&shader_inits==created);
+                assert(modules.plans_used==used&&uploads==i+2);
+            }
+        }
+    }
     else if(mode==9){
         indirect_test=true;draw.tasks=draw.first_task=0;
         assert(!o2n_me_indirect(&modules,&stream,&draw,(O2nMbExtent){arena.addr,8,0})&&!event_count);

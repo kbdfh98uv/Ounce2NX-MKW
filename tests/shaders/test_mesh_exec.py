@@ -58,6 +58,9 @@ class Execution(unittest.TestCase):
     def test_indirect_v1_rejected_and_v2_recorded(self):
         subprocess.run(self.args+['9'],check=True)
         args=self.args.copy();args[1]=self.indirect_pack;subprocess.run(args+['9'],check=True)
+    def test_mixed_direct_and_indirect_warm_residency(self):
+        args=self.args.copy();args[1]=self.indirect_pack
+        subprocess.run(args+['12'],check=True)
     def test_corruption_driver_and_upload_failure(self):subprocess.run(self.args+['2'],check=True)
 
 if __name__=='__main__':unittest.main(verbosity=2)
