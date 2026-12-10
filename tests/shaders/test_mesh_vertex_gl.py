@@ -175,6 +175,21 @@ class RasterTest(unittest.TestCase):
         if indirect:
             self.assertEqual(gl.read(b['dispatch'],4),[4,1,1,0])
             self.assertEqual(gl.read(b['task_params'],4),[4,100,2,cap])
+            # Reuse the same output and argument buffers. Valid short draws
+            # must not rasterize stale corners left by the prior full draw.
+            for first, children, keep_rows in ((101, 2, (8, 28)),
+                                               (102, 1, (36, 56)),
+                                               (0xffffffff, 0, (0, 0))):
+                with self.subTest(short_first=first, children=children):
+                    submit(1,first)
+                    self.assertEqual(gl.read(b['dispatch'],4),[1,1,1,0])
+                    self.assertEqual(gl.read(b['task_params'],4),[1,first,2,cap])
+                    self.assertEqual(gl.read(b['args'],16)[8:15],[6*children,1,0,0,0,0,children])
+                    start,end=(row*64*4 for row in keep_rows)
+                    self.assertEqual(gl.pixels(),bytes(start)+image[start:end]+bytes(len(image)-end))
+                    submit()
+                    self.assertEqual(gl.pixels(),image)
+
             for count,first,error in ((0,0xffffffff,0),(5,100,1),(2,0xffffffff,2)):
                 with self.subTest(count=count,first=first):
                     submit(count,first)
