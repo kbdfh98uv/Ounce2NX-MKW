@@ -86,17 +86,27 @@ void o2n_mb_c2(const O2nMbStage *s,uint32_t out[O2N_MB_C2_BYTES/4]) {
     memset(out,0,O2N_MB_C2_BYTES);
     for(unsigned i=0x20;i<0x968;i+=8) (void)word(s,i,&out[i/4]);
 }
-void o2n_mb_diff(const O2nMbBinds *a,const O2nMbBinds *b,uint32_t dirty[4]) {
-    const void *ap[]={a->ubo,a->ssbo,a->tex,a->img},*bp[]={b->ubo,b->ssbo,b->tex,b->img};
-    const unsigned stride[]={sizeof(O2nMbExtent),sizeof(O2nMbExtent),4,4};
-    for(unsigned k=0;k<4;k++) {
-        uint32_t d=a->mask[k]^b->mask[k],common=a->mask[k]&b->mask[k];
-        while(common) { unsigned i=(unsigned)__builtin_ctz(common);common&=common-1;
-            if(memcmp((const char*)ap[k]+i*stride[k],(const char*)bp[k]+i*stride[k],stride[k])) d|=1u<<i;
-        } dirty[k]=d;
+static uint32_t diff_extents(const O2nMbExtent *a,const O2nMbExtent *b,uint32_t common,uint32_t dirty) {
+    while(common) {
+        unsigned i=(unsigned)__builtin_ctz(common);common&=common-1;
+        if(a[i].addr!=b[i].addr||a[i].size!=b[i].size||a[i].reserved!=b[i].reserved)
+            dirty|=1u<<i;
     }
+    return dirty;
 }
-
+static uint32_t diff_handles(const uint32_t *a,const uint32_t *b,uint32_t common,uint32_t dirty) {
+    while(common) {
+        unsigned i=(unsigned)__builtin_ctz(common);common&=common-1;
+        if(a[i]!=b[i])dirty|=1u<<i;
+    }
+    return dirty;
+}
+void o2n_mb_diff(const O2nMbBinds *a,const O2nMbBinds *b,uint32_t dirty[4]) {
+    dirty[0]=diff_extents(a->ubo,b->ubo,a->mask[0]&b->mask[0],a->mask[0]^b->mask[0]);
+    dirty[1]=diff_extents(a->ssbo,b->ssbo,a->mask[1]&b->mask[1],a->mask[1]^b->mask[1]);
+    dirty[2]=diff_handles(a->tex,b->tex,a->mask[2]&b->mask[2],a->mask[2]^b->mask[2]);
+    dirty[3]=diff_handles(a->img,b->img,a->mask[3]&b->mask[3],a->mask[3]^b->mask[3]);
+}
 
 bool o2n_mb_push_write(O2nMbPush *p,unsigned block,size_t off,size_t n,const void *data) {
     if(!p||block>=O2N_MB_PUSH_BLOCKS||off>O2N_MB_PUSH_BLOCK_BYTES||

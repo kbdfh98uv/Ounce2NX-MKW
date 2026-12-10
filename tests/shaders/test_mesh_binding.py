@@ -143,6 +143,19 @@ class Binding(unittest.TestCase):
             (gl/(stem+'.json')).write_text(json.dumps(r));dst=root/'blocked'
             report=w.prepare(src,gl,dst);self.assertEqual(report[0]['resource_binding'],'blocked');self.assertFalse((dst/(stem+'.bind')).exists())
 
+    def test_diff_checks_each_extent_field_and_only_active_slots(self):
+        a,b=Binds(),Binds()
+        a.mask[0]=b.mask[0]=7;a.mask[1]=b.mask[1]=1<<15
+        for row in (a.ubo,b.ubo):
+            for i in range(3):row[i]=Ext(256,8,0)
+        b.ubo[0].addr=512;b.ubo[1].size=16;b.ubo[2].reserved=1
+        b.ubo[3]=Ext(256,8,0) # inactive stale data
+        a.ssbo[15]=Ext(1024,32,0);b.ssbo[15]=Ext(1024,32,0)
+        a.mask[2]=b.mask[2]=1<<31;a.tex[31]=1;b.tex[31]=2
+        a.mask[3]=1<<7;b.img[7]=a.img[7]=15
+        d=(U*4)();self.lib.o2n_mb_diff(C.byref(a),C.byref(b),d)
+        self.assertEqual(list(d),[7,0,1<<31,1<<7])
+
     def test_random_dirty(self):
         rng=random.Random(123)
         for _ in range(10000):
