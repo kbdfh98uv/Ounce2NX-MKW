@@ -6,6 +6,8 @@
 
 The second Switch V1 run confirmed NVN2 `231.39` and passed the previous abort at `main+0x69c020`. It opened the swapchain and initialized more than 28,000 textures. An initialization worker then blocked on the Switch 2 GameChat service while MAIN waited. The runtime now supplies an offline GameChat state with a real SDK event and zeroed camera images. See the [second physical boot and stall analysis](second-boot-2026-12-10.md) and the [NSP-only update commands](../../games/mario-kart-world/README.md#update-an-existing-installation).
 
+The third physical run (build `7acccdaae9eb3f2c`) reached offline GameChat initialization without the previous blocked service lookup. It loaded the 3,893-entry private shader pack, created queue 5 and then aborted when native camera image initialization rejected a handle. The matching SDK disassembly establishes that the runtime reversed the native-image builder's handle and format fields. Corrected layout and a synthetic regression are in the next source revision; the next console probe must certify the correction. See [third physical boot and ABI analysis](third-boot-2026-12-10.md).
+
 The independent standalone Direct Mesh harness passed 124/124 cases on Switch V1; 16 paired nonempty Task+Mesh tuples remain pending. This does not certify game Mesh replay. Follow the [first-boot commands](../../games/mario-kart-world/README.md#first-real-boot-guarded-experimental-loader-probe) and [remaining work](remaining-work.md).
 
 ## Initial status snapshot (2026-12-08; historical, superseded above)

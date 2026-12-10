@@ -3264,15 +3264,21 @@ static bool nvnTextureInitialize(NvnTex *t, const NvnTexBuilder *b)
 bool o2n_nvn_native_initialize(NvnNativeImage *image, const NvnNativeImageBuilder *b)
 {
     NvnNativeImage value = {0};
-    if (!image || !b || !b->dev ||
-        !o2n_s2_chat_image_size(b->handle, &value.width, &value.height)) {
-        ONCE("NVN: nvnNativeImageInitialize needs a live camera image handle and device");
+    if (!image || !b || !b->dev) {
+        ONCE("NVN: nvnNativeImageInitialize needs an image, builder and device");
+        return false;
+    }
+    if (!o2n_s2_chat_image_size(b->handle, &value.width, &value.height)) {
+        ONCE("NVN: nvnNativeImageInitialize: invalid camera handle 0x%x (format 0x%x)",
+             b->handle, b->format);
         return false;
     }
     value.dev = b->dev;
     value.format = b->format;
     value.magic = NVN_NATIVE_IMAGE_MAGIC;
     o2n_memcpy(image, &value, sizeof(value));
+    NOTE_ONCE("NVN: native camera image resolved (%dx%d, format 0x%x)",
+              value.width, value.height, value.format);
     return true;
 }
 

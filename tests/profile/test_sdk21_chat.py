@@ -9,6 +9,8 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 CHECK = r"""
 #include <assert.h>
+#include <string.h>
+#include "o2n/nvn_abi.h"
 #include "o2n/log.h"
 #include "o2n/s2only.h"
 
@@ -33,6 +35,24 @@ int main(void)
     assert(!o2n_s2_chat_video_image(&video, 3));
     assert(o2n_s2_chat_image_size(second, &width, &height));
     assert(width == 384 && height == 216);
+
+    /* Reproduce SDK 21's builder writes by byte offset, not field name.
+       The original setters execute unhooked, and MAIN requests format 0x38.
+       This regression catches interpreting that format as the camera handle. */
+    NvnNativeImageBuilder builder;
+    void *device = &video;
+    uint32_t permission = 1, format = 0x38;
+    memset(&builder, 0, sizeof(builder));
+    memcpy((uint8_t *)&builder + 0x00, &device, sizeof(device));
+    memset((uint8_t *)&builder + 0x08, 0, 12); /* SetDefaults preserves device */
+    memcpy((uint8_t *)&builder + 0x08, &second, sizeof(second));
+    memcpy((uint8_t *)&builder + 0x0c, &permission, sizeof(permission));
+    memcpy((uint8_t *)&builder + 0x10, &format, sizeof(format));
+    assert(builder.dev == device && builder.handle == second);
+    assert(builder.permission == permission && builder.format == format);
+    assert(o2n_s2_chat_image_size(builder.handle, &width, &height));
+    assert(width == 384 && height == 216);
+    assert(!o2n_s2_chat_image_size(builder.format, &width, &height));
 
     o2n_s2_chat_video_finalize(&video);
     assert(!video && !o2n_s2_chat_image_size(first, &width, &height));

@@ -27,6 +27,7 @@ The checkboxes below are open work items, not claims that every listed feature i
 - The earlier Mesh certification helper collision was fixed by renaming u32 to read_le32 in commit [4b57363](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/4b57363c133316d8f3ef35105305d8774cd2ca6e). The follow-up [Mesh certification workflow](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933) completed successfully and uploaded the standalone synthetic NRO artifact.
 - Actual deep local preflight and first physical guest execution passed: see [hardware report](first-boot-2026-12-10.md). Original MAIN reached graphics initialization, then data-aborted at `main+0x69c020` (FAR `0x20`, X9 zero). No usable game image, menu, race, gameplay memory fit or FPS result. Conventional shader pack absent in this run.
 - The second physical run confirmed NVN2 `231.39` and passed `main+0x69c020`. MAIN then waited at `+0x69c078` with an initialization worker blocked opening `chat:u`. The boot changes and the 1,472 MiB sampled peak are recorded in the [second physical boot report](second-boot-2026-12-10.md).
+- The third physical run loaded 3,893 shaders, created the fifth queue and reached offline GameChat camera initialization, then aborted in its worker. Matching SDK and MAIN analysis confirms reversed native-image builder fields (handle at 0x08, format at 0x10); see [third physical boot report](third-boot-2026-12-10.md). Physical validation of the correction, first guest draw and full shader coverage are still pending.
 
 Relevant implementation/evidence: [project status](README.md), [local 1.8.0 inventory](research/local-inventory-180.md), [identity reference](research/identity.md), [profile verifier](../../scripts/verify_mkw_identity.py), [memory implementation](research/ounce2nx/memory-implementation.md), [packed RomFS](research/ounce2nx/romfs-implementation.md), [Mesh hardware certification](research/shaders/mesh-hardware-certification.md).
 
@@ -227,7 +228,7 @@ Performance patches come after correctness and must preserve simulation timing.
 
 The next concrete actions, based on current evidence, are:
 
-1. Stage the new [runtime and conventional pack](../../games/mario-kart-world/README.md#install-a-conventional-shader-pack), then run a single physical probe. Capture GameChat initialization, the worker's next checkpoint, queue creation, the first guest draw and any remaining pool-address error.
+1. Stage the corrected runtime with `push-nsp` and reuse the existing conventional pack and RomFS. Capture native camera image resolution, the worker's next checkpoint, the first guest draw and any remaining pool-address error.
 2. Trace the exact readiness field in verified MAIN if the wait persists. Use the enhanced pool diagnostics to identify the caller of any invalid pool-address request.
 3. Complete the conventional pack from the full RomFS extraction. Validate the 30 HMMA candidates against numerical reference outputs and verify bank 24 bindings on hardware.
 4. Continue toward menu and a complete offline race. Validate the remaining paired Mesh/Task cases and actual game replay when the path reaches them.

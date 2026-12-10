@@ -296,13 +296,16 @@ typedef struct {
 } NvnTex;
 _Static_assert(sizeof(NvnTex) <= 0x80, "NVNtexture");
 
-/* The SDK's native-image builder setters write device, format, permission
-   and the 32-bit native handle at offsets 0, 8, 12 and 16. */
+/* SDK 21, verified against the MKW 1.8.0 setters/getters: device, handle,
+   permission and format at offsets 0, 8, 12 and 16. Defaults preserve dev. */
 typedef struct {
     void *dev;
-    uint32_t format, permission, handle;
+    uint32_t handle, permission, format;
 } NvnNativeImageBuilder;
-_Static_assert(offsetof(NvnNativeImageBuilder, handle) == 0x10, "NVNnativeImageBuilder");
+_Static_assert(offsetof(NvnNativeImageBuilder, dev) == 0x00, "NVNnativeImageBuilder device");
+_Static_assert(offsetof(NvnNativeImageBuilder, handle) == 0x08, "NVNnativeImageBuilder handle");
+_Static_assert(offsetof(NvnNativeImageBuilder, permission) == 0x0c, "NVNnativeImageBuilder permission");
+_Static_assert(offsetof(NvnNativeImageBuilder, format) == 0x10, "NVNnativeImageBuilder format");
 
 /* Runtime data inside an opaque NVN2 camera native image after Initialize. */
 typedef struct {
