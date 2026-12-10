@@ -5,11 +5,9 @@ Add --gl on Linux with EGL/OpenGL 4.3 (existing host test backend).
 The report contains original-derived shader text and must stay private.
 """
 import argparse
-from collections import Counter
 import hashlib
 import json
 import pathlib
-import re
 import struct
 import sys
 
@@ -114,7 +112,8 @@ def select(capture, translation):
                         reflection=ref,pixel_reflection=pref,mesh_body=glsl.read_text(),
                         wrapper=src.decode(),pixel_body=ps.read_text(),
                         original_instruction_words=[code[i:i+16].hex() for i in range(0x80,info['instruction_end'],16)],
-                        original_sha256=hashlib.sha256(ctl+code).hexdigest()),c1
+                        original_sha256=hashlib.sha256(ctl+code).hexdigest(),
+                        pixel_instruction_words=[pcode[i:i+16].hex() for i in range(0x80,struct.unpack_from('<I',pctl,0x38)[0],16)]),c1
 
 def instrument(source, bindings, words, limit=16):
     used={r[1] for r in bindings if r[0]==1}
@@ -127,7 +126,7 @@ def instrument(source, bindings, words, limit=16):
     main='void main() {'
     if source.count(main)!=1:
         raise ValueError('ambiguous wrapper entry')
-    source=source.replace(main,'layout(std430, binding = %du) writeonly buffer O2nProbe { uint d[]; } o2n_probe;\n'%slot+main)
+    source=source.replace(main,'layout(std430, binding = %d) writeonly buffer O2nProbe { uint d[]; } o2n_probe;\n'%slot+main)
     source=source.replace(mark,mark+'\n    for (uint j=lane;j<%du;j+=gl_WorkGroupSize.x) o2n_probe.d[j]=shared_memory[j];'%words)
     return source,slot
 
@@ -182,10 +181,11 @@ def run_case(gl, program, entry, c1, n, perturb=None, dump_slot=None):
         result=dict(count=count,vertices=out['5'],indices=out['7'],primitives=out.get('6',[]))
         if dump_slot is not None:
             raw=gl.read(buffers[('dump',)],words)
+            result['shared_words']=raw
             raw=struct.pack('<%dI'%words,*raw)
             vv,pp,ii=isbe.decode_mesh(raw,entry['layout'])
             result['shared_primitives']=[v for p in pp for v in p]
-            result['shared_matches_export']=(result['vertices']==[v for p in vv[:4*n] for v in p] and result['primitives']==result['shared_primitives'] and result['indices']==ii)
+            result['shared_matches_export']=((not count or result['vertices']==[v for p in vv[:4*n] for v in p]) and result['primitives']==result['shared_primitives'] and result['indices']==ii)
         return result
     finally:
         # Host-only: release each case before allocating the next.
@@ -208,11 +208,16 @@ def probe(gl,entry,c1):
             cases += [('0',i,1) for i in (2,64,65,66)]
             cases += [('0',3,1),('1',0,1)]
         for change in cases:
-            a=run_case(gl,normal,entry,c1,n,change)
-            b=run_case(gl,tapped,entry,c1,n,change,slot)
-            same=all(a[k]==b[k] for k in a)
-            result.append(dict(quads=n,perturb=change,normal=a,instrumented=b,
-                               instrumentation_preserves_output=same))
+            row=dict(quads=n,perturb=change)
+            result.append(row)
+            try:
+                a=run_case(gl,normal,entry,c1,n,change)
+                row['normal']=a
+                b=run_case(gl,tapped,entry,c1,n,change,slot)
+                row['instrumented']=b
+                row['instrumentation_preserves_output']=all(a[k]==b[k] for k in a)
+            except (AssertionError,ValueError,RuntimeError,OSError) as exc:
+                row['blocker']=str(exc)
     return result
 
 def wire_candidate(d,x,y):
@@ -244,6 +249,8 @@ def main():
             if gl:
                 try:
                     e['compute_probe']=probe(gl,e,c1)
+                    if any('blocker' in r or not r.get('instrumentation_preserves_output') or not r.get('instrumented',{}).get('shared_matches_export') for r in e['compute_probe']):
+                        failed=True
                 except (AssertionError,ValueError,RuntimeError,OSError) as exc:
                     e['compute_blocker']=str(exc)
                     failed=True
