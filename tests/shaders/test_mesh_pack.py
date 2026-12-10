@@ -203,11 +203,14 @@ class MeshPack(unittest.TestCase):
             z=b.add(mp.TASK,source,b'plan',b'second')
             self.assertNotEqual(a,z)
             self.assertEqual(a,b.add(mp.TASK,source,b'plan',b'first'))
+            other=b.add(mp.TASK,source,b'PLAN',b'first')
             self.assertEqual(len(b.compiled),1)
             code=b.modules[a]['parts'][0]
             self.assertIs(code,b.modules[z]['parts'][0])
-            for i,constants in [(a,b'first'),(z,b'second')]:
-                self.assertEqual(b.modules[i]['digest'],hashlib.sha256(code+b'plan'+constants).digest())
+            for i,bindings,constants in [(a,b'plan',b'first'),(z,b'plan',b'second'),(other,b'PLAN',b'first')]:
+                self.assertEqual(b.modules[i]['digest'],hashlib.sha256(code+bindings+constants).digest())
+            self.assertEqual(len({a,z,other}),3)
+            self.assertEqual(z,b.add(mp.TASK,source,b'plan',b'second'))
 
     def test_large_index_no_reads_on_lookup(self):
         # Independent synthetic directory, 512 sorted program tuples referencing the same modules.

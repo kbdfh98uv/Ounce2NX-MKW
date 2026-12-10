@@ -70,13 +70,15 @@ class Builder:
             if out.stat().st_size>MAX_DKSH: raise ValueError('DKSH exceeds cap')
             self.compiled_bytes+=out.stat().st_size
             if self.compiled_bytes>MAX_FILE: raise ValueError('compiled module budget')
-            self.compiled[key]=out.read_bytes()
-        dk=self.compiled[key];scratch,sm,threads=dksh_info(dk,role)
+            dk=out.read_bytes()
+            self.compiled[key]=(dk,hashlib.sha256(dk))
+        dk,code_hash=self.compiled[key];scratch,sm,threads=dksh_info(dk,role)
         if local is not None and threads!=local: raise ValueError('compiled local size mismatch')
         if shared is not None and sm<shared: raise ValueError('compiled shared memory below wrapper declaration')
-        # Reuse compiled code across module variants without a second full copy.
-        parts=(dk,plan,c1);h=hashlib.sha256()
-        for part in parts:h.update(part)
+        # Fork the common DKSH prefix hash; don't mutate the cached state or
+        # change the on-disk digest of code followed by bindings and constants.
+        parts=(dk,plan,c1);h=code_hash.copy()
+        h.update(plan);h.update(c1)
         digest=h.digest();identity=(role,digest)
         if identity in self.intern:
             i=self.intern[identity]
