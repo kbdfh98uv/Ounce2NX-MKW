@@ -17,3 +17,7 @@ to the path of the project-approved UAM executable and run
 `python3 tests/shaders/test_mesh_vertex_uam.py`. The test checks the DKSH
 stage, compute workgroup shape and memory budget. It does not execute the
 Maxwell binaries or use original game files.
+
+The same `O2N_UAM` setting also enables a test in `test_mesh_pack.py`.
+It builds the standalone synthetic pack twice, compares both outputs and
+loads every module with the runtime C pack reader.

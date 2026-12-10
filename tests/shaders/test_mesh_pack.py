@@ -2,6 +2,7 @@
 import ctypes as C
 import hashlib
 import json
+import os
 import pathlib
 import random
 import struct
@@ -267,5 +268,42 @@ class MeshPack(unittest.TestCase):
         self.assertFalse(fit(draw,p.prefix,4096))
         self.assertFalse(fit(draw,p.modules,4096))
         self.assertEqual(len(reads),before)
+
+    @unittest.skipUnless(os.environ.get('O2N_UAM'), 'set O2N_UAM for the real compiler roundtrip')
+    def test_synthetic_maxwell_pack_roundtrip(self):
+        # Use the same sources as the standalone (non-game) Switch diagnostic.
+        compiler=pathlib.Path(os.environ['O2N_UAM']).resolve(strict=True)
+        build=b'MC1'+bytes(29)
+        with tempfile.TemporaryDirectory() as tmp:
+            out=pathlib.Path(tmp)
+            for name in ('one','two'):
+                subprocess.run([sys.executable,'tests/hardware/mesh/build_pack.py',str(compiler),str(out/name)],
+                               cwd=ROOT,check=True,timeout=90)
+            data=(out/'one/shaders.mesh.pack').read_bytes()
+            pixel=(out/'one/pixel.bin').read_bytes()
+            self.assertEqual(data,(out/'two/shaders.mesh.pack').read_bytes())
+            self.assertEqual(pixel,(out/'two/pixel.bin').read_bytes())
+        ok,p,index,read,reads=self.reader(data,build)
+        self.assertTrue(ok)
+        self.assertEqual((p.modules,p.programs),(8,2))
+        before=len(reads)
+        indirect=struct.unpack_from('<I',data,44)[0]
+        for task in (0,1):
+            program=Program()
+            self.assertTrue(self.lib.o2n_mp_find(C.byref(p),task,2,3,C.byref(program)))
+            self.assertEqual(program.task==mp.NONE,task==0)
+            self.assertTrue(self.lib.o2n_mp_pixel_matches(C.byref(program),pixel,len(pixel)))
+            altered=bytes((pixel[0]^1,))+pixel[1:]
+            self.assertFalse(self.lib.o2n_mp_pixel_matches(C.byref(program),altered,len(altered)))
+            self.assertTrue(self.lib.o2n_mp_scratch_fits(C.byref(p),C.byref(program),indirect,8192))
+        self.assertEqual(len(reads),before)
+        for i in range(p.modules):
+            module=Module()
+            self.assertTrue(self.lib.o2n_mp_module(C.byref(p),i,C.byref(module)))
+            n=module.dksh+module.bind+module.c1
+            payload=C.create_string_buffer(n)
+            self.assertTrue(self.lib.o2n_mp_load(C.byref(p),i,payload,n))
+            self.assertEqual(payload.raw,data[module.off:module.off+n])
+        self.assertEqual(len(reads),before+p.modules)
 
 if __name__=='__main__':unittest.main(verbosity=2)
