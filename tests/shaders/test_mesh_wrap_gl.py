@@ -116,6 +116,27 @@ class ComputePipeline(unittest.TestCase):
         b['params']=gl.buf([3,100,1,cap]);gl.run(cp,dict(params=0,counts=0,map=1,args=2),b,1)
         b['mesh_counts']=gl.buf([sentinel]*cap);gl.run(mp,mc['bindings'],b,indirect=b['args']);gl.glFinish()
         self.assertEqual(gl.read(b['args'],5),[1,1,1,0,1]);self.assertEqual(gl.read(b['mesh_counts'],cap),[sentinel]*cap)
+    def test_compact_empty_full_and_late_rejection(self):
+        gl=self.gl
+        cp=gl.compile((ROOT/'src/runtime/shaders/mesh_compact.comp').read_text())
+        s=0xdeadbeef
+        for counts,capacity,result in (
+            ([],0,[1,1,1,0,0]),
+            ([0]*256,256,[1,1,1,0,0]),
+            ([1]*256,256,[256,1,1,256,0]),
+            ([1]*255+[2],256,[1,1,1,0,1]),
+            ([1]*256,255,[1,1,1,0,1]),
+        ):
+            with self.subTest(tasks=len(counts),capacity=capacity,result=result):
+                first=0xffffffff-max(0,len(counts)-1)
+                b=dict(params=gl.buf([len(counts),first,1,capacity]),
+                       counts=gl.buf(counts or [s]),map=gl.buf([s]*514),args=gl.buf([s]*16))
+                gl.run(cp,dict(params=0,counts=0,map=1,args=2),b,1)
+                self.assertEqual(gl.read(b['args'],16),result+[s]*11)
+                group_map=[s]*514
+                if result[3]:
+                    group_map[:512]=[word for i in range(256) for word in (first+i,0)]
+                self.assertEqual(gl.read(b['map'],514),group_map)
     def test_direct_zero_bad_index(self):
         gl=self.gl;c,k=fixture();c[0x5e]=0;m=isbe.layout(c,k);prim=m['stage_memory'][3]//4
         s,contract=w.wrap(body(m,f'if (gl_LocalInvocationIndex == 0u && shared_memory[0] == 78u) {{ shared_memory[{prim}]=1u<<24u; shared_memory[{prim+1}]=255u; }}'),m,refl(m));p=gl.compile(s)
