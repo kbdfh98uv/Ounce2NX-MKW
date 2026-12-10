@@ -54,10 +54,12 @@ void main() {
         if (err != 0u) live = 0u;
     }
     barrier();
-    if (live == 0u) return;
+    if (live == 0u || lo == hi) return;
     uint base = totals[lane];
-    for (uint g = lo; g < hi; ++g) {
+    offsets[lo] = base;
+    // No second count read for the last item, including one-item lanes.
+    for (uint g = lo + 1u; g < hi; ++g) {
+        base += counts[g - 1u] * p.topology;
         offsets[g] = base;
-        base += counts[g] * p.topology;
     }
 }

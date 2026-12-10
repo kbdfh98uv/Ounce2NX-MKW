@@ -16,9 +16,12 @@ void main() {
     if (g >= args[14] || g >= p.capacity) return;
     uint stride = p.primitives * p.topology;
     uint n = counts[g] * p.topology, src = g * stride, dst = offsets[g];
+    uint vertex_base = g * p.vertices;
     for (uint i = gl_LocalInvocationIndex; i < n; i += gl_WorkGroupSize.x) {
         uint v = source_indices[src + i];
-        if (v < g * p.vertices || v - g * p.vertices >= p.vertices) {
+        // Prefix bounded the meshlet domain. Unsigned underflow from a
+        // vertex below the base is far above this meshlet's vertex count.
+        if (v - vertex_base >= p.vertices) {
             atomicOr(args[13], 2u);
             atomicExchange(args[8], 0u);
         } else {

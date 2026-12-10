@@ -21,7 +21,12 @@ class Finalize(unittest.TestCase):
             for i in range(n*top):
                 v=g*nv+(i*7+g)%nv;data[g*stride+i]=v
                 want.append(g*stride+i if mode else v)
-        if bad: data[0]=nv
+        if bad is True: bad={0:nv}
+        if bad:
+            for src, index in bad.items():
+                g,i=divmod(src,stride)
+                data[src]=index
+                want[sum(counts[:g])*top+i]=sentinel
         args=[max(live,1),1,1,live,error]+[sentinel]*11
         b=dict(params=gl.buf([cap,live,nv,np,top,int(task),mode,0]),counts=gl.buf(counts),prefix=gl.buf([sentinel]*cap),source=gl.buf(data),output=gl.buf([sentinel]*(cap*stride)),args=gl.buf(args))
         gl.run(self.prefix,dict(params=0,counts=0,prefix=1,args=4),b,1)
@@ -32,7 +37,8 @@ class Finalize(unittest.TestCase):
         if error or live>cap or any(n>np for n in counts[:live]):
             self.assertEqual(got[8:15],[0,0,0,0,0,1,0]); self.assertEqual(gl.read(b['output'],cap*stride),[sentinel]*(cap*stride))
         elif bad:
-            self.assertEqual(got[8],0); self.assertEqual(got[13],2)
+            self.assertEqual(got[8:15],[0,1,0,0,0,2,live])
+            self.assertEqual(gl.read(b['output'],cap*stride),want+[sentinel]*(cap*stride-len(want)))
         else:
             self.assertEqual(got[8:15],[len(want),1,0,0,0,0,live])
             self.assertEqual(gl.read(b['output'],cap*stride),want+[sentinel]*(cap*stride-len(want)))
@@ -55,6 +61,10 @@ class Finalize(unittest.TestCase):
                 if live:
                     counts[live-1]=4
                     self.run_case(counts,8,3,3,1,True,live)
+    def test_scatter_rejects_indices_outside_each_meshlet(self):
+        # For vertices=8, meshlet 1 may use 8..15 and meshlet 2 may use 16..23.
+        for mode in (0,1):
+            self.run_case([2,2,2],8,2,3,mode,True,3,bad={6:7,7:16,14:0xffffffff})
     def test_reject_invalid_or_empty(self):
         self.run_case([0,0,0],8,3,3,0,True,0)
         self.run_case([1,2,3],8,3,3,0,True,3,1)
