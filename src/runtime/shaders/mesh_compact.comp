@@ -20,7 +20,9 @@ void main() {
         n += c;
     }
     uint k = 0u;
-    for (uint t = 0u; t < tasks; ++t)
-        for (uint c = 0u; c < counts[t]; ++c) groups[k++] = uvec2(first_task + t, c);
+    for (uint t = 0u; t < tasks; ++t) {
+        uint children = counts[t];
+        for (uint c = 0u; c < children; ++c) groups[k++] = uvec2(first_task + t, c);
+    }
     args[0] = max(n, 1u); args[3] = n; args[4] = 0u;
 }

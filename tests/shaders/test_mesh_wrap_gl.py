@@ -137,6 +137,26 @@ class ComputePipeline(unittest.TestCase):
                 if result[3]:
                     group_map[:512]=[word for i in range(256) for word in (first+i,0)]
                 self.assertEqual(gl.read(b['map'],514),group_map)
+    def test_compact_many_children_in_stable_order(self):
+        gl=self.gl
+        cp=gl.compile((ROOT/'src/runtime/shaders/mesh_compact.comp').read_text())
+        s=0xdeadbeef
+        for counts,limit,capacity in (([0,1,0,32,31,0],32,64),([32]*256,32,8192),
+                                      ([32]*255+[33],32,8192),([32]*256,32,8191)):
+            with self.subTest(last=counts[-1],tasks=len(counts),capacity=capacity):
+                first=0xffffffff-(len(counts)-1)
+                total=sum(counts)
+                b=dict(params=gl.buf([len(counts),first,limit,capacity]),counts=gl.buf(counts),
+                       map=gl.buf([s]*(capacity*2+2)),args=gl.buf([s]*16))
+                gl.run(cp,dict(params=0,counts=0,map=1,args=2),b,1)
+                if total>capacity or max(counts)>limit:
+                    self.assertEqual(gl.read(b['args'],16),[1,1,1,0,1]+[s]*11)
+                    self.assertEqual(gl.read(b['map'],capacity*2+2),[s]*(capacity*2+2))
+                else:
+                    self.assertEqual(gl.read(b['args'],16),[total,1,1,total,0]+[s]*11)
+                    expected=[word for i,n in enumerate(counts) for c in range(n) for word in (first+i,c)]
+                    self.assertEqual(gl.read(b['map'],capacity*2+2),expected+[s]*(2*(capacity-total)+2))
+
     def test_direct_zero_bad_index(self):
         gl=self.gl;c,k=fixture();c[0x5e]=0;m=isbe.layout(c,k);prim=m['stage_memory'][3]//4
         s,contract=w.wrap(body(m,f'if (gl_LocalInvocationIndex == 0u && shared_memory[0] == 78u) {{ shared_memory[{prim}]=1u<<24u; shared_memory[{prim+1}]=255u; }}'),m,refl(m));p=gl.compile(s)
