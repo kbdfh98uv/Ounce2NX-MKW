@@ -11,3 +11,9 @@ The host raster test in `test_mesh_vertex_gl.py` checks synthetic Task/Mesh
 payload routing across zero-, one- and two-child tasks, both index modes,
 rejected indirect inputs and the full 64×64 output. It does not validate the
 original paired shader binaries or Switch execution.
+
+To compile the same synthetic raster sources for Maxwell, set `O2N_UAM`
+to the path of the project-approved UAM executable and run
+`python3 tests/shaders/test_mesh_vertex_uam.py`. The test checks the DKSH
+stage, compute workgroup shape and memory budget. It does not execute the
+Maxwell binaries or use original game files.

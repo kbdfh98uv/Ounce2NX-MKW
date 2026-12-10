@@ -6,6 +6,47 @@ from test_mesh_vertex import mesh, link, v
 from test_mesh_wrap import w, isbe, fixture, body, refl
 
 
+def paired_sources(primitive,flat_alpha=False):
+    t=isbe.layout(*fixture(kind=6));m,_=mesh(primitive)
+    # Tasks 100 and 103 are holes; tasks 101 and 102 emit 2 and 1
+    # children. Every rendered rectangle depends on both payload and ID.
+    ts,tc=w.wrap(body(t,'''if (gl_LocalInvocationIndex==0u) {
+        uint id=shared_memory[0];
+        shared_memory[5]=id==101u?2u:(id==102u?1u:0u);
+        shared_memory[6]=id==101u?8u:36u;
+        shared_memory[7]=id==101u?17u:169u;
+    }'''),t,refl(t))
+    inp=m['stage_memory'][1]//4;out=m['stage_memory'][2]//4;pr=m['stage_memory'][3]//4;pb=m['primitive_base']//4
+    code=f'''uint lane=gl_LocalInvocationIndex;
+    uint child=shared_memory[{inp}u];
+    if (lane<4u) {{
+        float x = (lane==1u || lane==2u)?1.0:0.0;
+        float y = lane>=2u?1.0:0.0;
+        shared_memory[{out}u+lane]=floatBitsToUint((8.0+28.0*float(child)+20.0*x)/32.0-1.0);
+        shared_memory[{out+32}u+lane]=floatBitsToUint((float(shared_memory[{inp+2}u])+20.0*y)/32.0-1.0);
+        shared_memory[{out+64}u+lane]=0u;
+        shared_memory[{out+96}u+lane]=floatBitsToUint(1.0);
+        shared_memory[{out+128}u+lane]=floatBitsToUint(x);
+        shared_memory[{out+160}u+lane]=floatBitsToUint(y);
+    }}
+    if(lane==0u){{shared_memory[{pr}u]=2u<<24u;shared_memory[{pr+1}u]=0x00020100u;shared_memory[{pr+2}u]=0x00000302u;}}'''
+    if flat_alpha:
+        # Synthetic words only: prove that zero and float 2.0 stay
+        # distinguishable through export, corner indexing and flat linkage.
+        code+=f'\nif(lane==0u){{shared_memory[{pb}u]=0x40000000u;shared_memory[{pb+1}u]=0u;}}'
+    elif primitive:
+        code+=f'\nif(lane==0u){{uint mat=shared_memory[{inp+3}u]+40u*child;shared_memory[{pb}u]=mat;shared_memory[{pb+1}u]=mat+11u;}}'
+    ms,mc=w.wrap(body(m,code),m,refl(m));ps,lk=link(primitive)
+    if flat_alpha:
+        ps=ps.replace('flat in uint mat','flat in float mat')
+        lk['inputs'][1]['type']='float'
+    blue='float(mat)/255.0' if primitive and not flat_alpha else '0.5'
+    alpha='mat*0.5' if flat_alpha else '1.0'
+    ps+=f'layout(location=0) out vec4 color;\nvoid main(){{color=vec4(uv,{blue},{alpha});}}\n'
+    vs,vc=v.generate(mc,ps,lk)
+    return ts,tc,ms,mc,vs,vc,ps
+
+
 class Raster(GL):
     def __init__(self):
         super().__init__()
@@ -57,43 +98,9 @@ class RasterTest(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):cls.gl.close()
     def pipeline(self,primitive,indirect=False,flat_alpha=False):
-        gl=self.gl;t=isbe.layout(*fixture(kind=6));m,_=mesh(primitive)
-        # Tasks 100 and 103 are holes; tasks 101 and 102 emit 2 and 1
-        # children. Every rendered rectangle depends on both payload and ID.
-        ts,tc=w.wrap(body(t,'''if (gl_LocalInvocationIndex==0u) {
-            uint id=shared_memory[0];
-            shared_memory[5]=id==101u?2u:(id==102u?1u:0u);
-            shared_memory[6]=id==101u?8u:36u;
-            shared_memory[7]=id==101u?17u:169u;
-        }'''),t,refl(t))
-        inp=m['stage_memory'][1]//4;out=m['stage_memory'][2]//4;pr=m['stage_memory'][3]//4;pb=m['primitive_base']//4
-        code=f'''uint lane=gl_LocalInvocationIndex;
-        uint child=shared_memory[{inp}u];
-        if (lane<4u) {{
-            float x = (lane==1u || lane==2u)?1.0:0.0;
-            float y = lane>=2u?1.0:0.0;
-            shared_memory[{out}u+lane]=floatBitsToUint((8.0+28.0*float(child)+20.0*x)/32.0-1.0);
-            shared_memory[{out+32}u+lane]=floatBitsToUint((float(shared_memory[{inp+2}u])+20.0*y)/32.0-1.0);
-            shared_memory[{out+64}u+lane]=0u;
-            shared_memory[{out+96}u+lane]=floatBitsToUint(1.0);
-            shared_memory[{out+128}u+lane]=floatBitsToUint(x);
-            shared_memory[{out+160}u+lane]=floatBitsToUint(y);
-        }}
-        if(lane==0u){{shared_memory[{pr}u]=2u<<24u;shared_memory[{pr+1}u]=0x00020100u;shared_memory[{pr+2}u]=0x00000302u;}}'''
-        if flat_alpha:
-            # Synthetic words only: prove that zero and float 2.0 stay
-            # distinguishable through export, corner indexing and flat linkage.
-            code+=f'\nif(lane==0u){{shared_memory[{pb}u]=0x40000000u;shared_memory[{pb+1}u]=0u;}}'
-        elif primitive:
-            code+=f'\nif(lane==0u){{uint mat=shared_memory[{inp+3}u]+40u*child;shared_memory[{pb}u]=mat;shared_memory[{pb+1}u]=mat+11u;}}'
-        ms,mc=w.wrap(body(m,code),m,refl(m));ps,lk=link(primitive)
-        if flat_alpha:
-            ps=ps.replace('flat in uint mat','flat in float mat')
-            lk['inputs'][1]['type']='float'
-        blue='float(mat)/255.0' if primitive and not flat_alpha else '0.5'
-        alpha='mat*0.5' if flat_alpha else '1.0'
-        ps+=f'layout(location=0) out vec4 color;\nvoid main(){{color=vec4(uv,{blue},{alpha});}}\n'
-        vs,vc=v.generate(mc,ps,lk);p=gl.graphics(vs,ps)
+        gl=self.gl
+        ts,tc,ms,mc,vs,vc,ps=paired_sources(primitive,flat_alpha)
+        p=gl.graphics(vs,ps)
         cap=8;s=0xdeadbeef
         sizes=dict(payload=128,counts=4,map=cap*2,args=16,vertices=cap*24,primitives=cap*2,
                    indices=cap*6,mesh_counts=cap,prefix=cap,output=cap*6)
