@@ -14,9 +14,8 @@ shared uint errors[32];
 shared uint live;
 void main() {
     uint lane = gl_LocalInvocationIndex;
+    uint err = 0u;
     if (lane == 0u) {
-        // DkDrawIndexedIndirectData at byte 32; compact args at byte 0.
-        for (uint i = 8u; i < 16u; ++i) args[i] = 0u;
         live = p.has_task == 1u ? args[3] : p.direct_groups;
         if (p.capacity > 8192u || live > p.capacity ||
             p.vertices == 0u || p.vertices > 256u ||
@@ -24,7 +23,7 @@ void main() {
             p.topology == 0u || p.topology > 3u || p.has_task > 1u ||
             p.primitive_mode > 1u || (p.has_task == 1u && args[4] != 0u)) {
             live = 0u;
-            args[13] = 1u;
+            err = 1u;
         }
     }
     barrier();
@@ -40,11 +39,13 @@ void main() {
     errors[lane] = bad;
     barrier();
     if (lane == 0u) {
-        uint base = 0u, err = args[13];
-        for (uint i = 0u; i < 32u; ++i) {
+        uint base = 0u;
+        for (uint i = 0u; i < min(live, 32u); ++i) {
             uint n = totals[i]; totals[i] = base; base += n;
             err |= errors[i];
         }
+        // Publish the draw record once, including reserved words.
+        args[10] = args[11] = args[12] = args[15] = 0u;
         args[13] = err;
         args[8] = err == 0u ? base : 0u;
         args[9] = err == 0u ? 1u : 0u;

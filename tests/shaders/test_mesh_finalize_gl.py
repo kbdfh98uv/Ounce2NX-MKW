@@ -27,7 +27,8 @@ class Finalize(unittest.TestCase):
         gl.run(self.prefix,dict(params=0,counts=0,prefix=1,args=4),b,1)
         gl.run(self.scatter,dict(params=0,counts=0,prefix=1,source=2,output=3,args=4),b,max(live,1))
         gl.glFinish(); got=gl.read(b['args'],16)
-        self.assertEqual(got[:5],args[:5])
+        self.assertEqual(got[:8],args[:8])
+        self.assertEqual(got[15],0)
         if error or live>cap or any(n>np for n in counts[:live]):
             self.assertEqual(got[8:15],[0,0,0,0,0,1,0]); self.assertEqual(gl.read(b['output'],cap*stride),[sentinel]*(cap*stride))
         elif bad:
@@ -46,6 +47,14 @@ class Finalize(unittest.TestCase):
         for _ in range(20):
             n=rng.randint(1,256); self.run_case([rng.randint(0,9) for _ in range(n)],23,9,3,rng.randrange(2),True,rng.randint(0,n))
         self.run_case([i%4 for i in range(8192)],8,3,3,1,True)
+    def test_reduction_boundaries(self):
+        for live in (0,1,2,31,32,33,63,64,65):
+            counts=[(i+1)%4 for i in range(live+1)]
+            with self.subTest(live=live):
+                self.run_case(counts,8,3,3,1,True,live)
+                if live:
+                    counts[live-1]=4
+                    self.run_case(counts,8,3,3,1,True,live)
     def test_reject_invalid_or_empty(self):
         self.run_case([0,0,0],8,3,3,0,True,0)
         self.run_case([1,2,3],8,3,3,0,True,3,1)
