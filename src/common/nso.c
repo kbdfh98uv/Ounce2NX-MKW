@@ -1,5 +1,8 @@
 #include "o2n/nso.h"
 
+#include <limits.h>
+#include <stdlib.h>
+
 #include "o2n/codec.h"
 #include "o2n/util.h"
 
@@ -69,13 +72,20 @@ int o2n_nso_parse(const uint8_t *hdr, size_t hdrlen, uint64_t file_size, O2nNsoH
     return 0;
 }
 
+int o2n_nso_read_header(FILE *file, uint64_t file_size, O2nNsoHeader *out, char *err, size_t errsz)
+{
+    uint8_t hdr[O2N_NSO_HEADER_SIZE];
+    size_t n = fread(hdr, 1, sizeof(hdr), file);
+    return o2n_nso_parse(hdr, n, file_size, out, err, errsz);
+}
+
 uint64_t o2n_nso_image_size(const O2nNsoHeader *h)
 {
     uint64_t end = (uint64_t)h->seg[2].mem_off + h->seg[2].size + h->bss_size;
     return O2N_ALIGN_UP(end, 0x1000);
 }
 
-int o2n_nso_load(const O2nNsoHeader *h, const uint8_t *file, size_t filelen, uint8_t *dst,
+int o2n_nso_load(const O2nNsoHeader *h, FILE *file, uint64_t file_size, uint8_t *dst,
                  size_t dstcap, char *err, size_t errsz)
 {
     static const char *const names[3] = {"text", "ro", "data"};
@@ -83,23 +93,48 @@ int o2n_nso_load(const O2nNsoHeader *h, const uint8_t *file, size_t filelen, uin
         return fail(err, errsz, "destination too small (0x%llx < 0x%llx)", dstcap,
                     o2n_nso_image_size(h));
     }
+    size_t scratch_size = 0;
     for (int i = 0; i < 3; i++) {
         const O2nNsoSegment *s = &h->seg[i];
-        if ((uint64_t)s->file_off + s->file_size > filelen) {
+        if ((uint64_t)s->file_off + s->file_size > file_size) {
             return fail(err, errsz, "segment %llu truncated", i, 0);
         }
+#if LONG_MAX < UINT32_MAX
+        if (s->file_size && s->file_off > LONG_MAX) {
+            return fail(err, errsz, "segment %llu file offset cannot be represented", i, 0);
+        }
+#endif
+        if (s->compressed && s->file_size > scratch_size) {
+            scratch_size = s->file_size;
+        }
+    }
+    uint8_t *scratch = scratch_size ? malloc(scratch_size) : NULL;
+    if (scratch_size && !scratch) {
+        return fail(err, errsz, "cannot allocate %llu bytes for compressed NSO segment",
+                    scratch_size, 0);
+    }
+
+    int rc = 0;
+    for (int i = 0; i < 3; i++) {
+        const O2nNsoSegment *s = &h->seg[i];
         uint8_t *out = dst + s->mem_off;
+        uint8_t *stored = s->compressed ? scratch : out;
+        if (s->file_size && (fseek(file, (long)s->file_off, SEEK_SET) != 0 ||
+                             fread(stored, 1, s->file_size, file) != s->file_size)) {
+            rc = fail(err, errsz, "cannot read segment %llu at file offset 0x%llx", i,
+                      s->file_off);
+            break;
+        }
         if (s->compressed) {
-            long n = o2n_lz4_decompress(file + s->file_off, s->file_size, out, s->size);
+            long n = s->file_size ? o2n_lz4_decompress(scratch, s->file_size, out, s->size) : 0;
             if (n != (long)s->size) {
                 if (err && errsz) {
                     o2n_snprintf(err, errsz, "%s: LZ4 decoded %ld of %u bytes", names[i], n,
                                  s->size);
                 }
-                return -1;
+                rc = -1;
+                break;
             }
-        } else {
-            o2n_memcpy(out, file + s->file_off, s->size);
         }
         if (s->hashed) {
             uint8_t digest[32];
@@ -108,11 +143,13 @@ int o2n_nso_load(const O2nNsoHeader *h, const uint8_t *file, size_t filelen, uin
                 if (err && errsz) {
                     o2n_snprintf(err, errsz, "%s: SHA-256 mismatch", names[i]);
                 }
-                return -1;
+                rc = -1;
+                break;
             }
         }
     }
-    return 0;
+    free(scratch);
+    return rc;
 }
 
 void o2n_build_id_hex(const uint8_t module_id[32], char out[33])

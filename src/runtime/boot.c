@@ -116,28 +116,35 @@ static const char *const k_stop_names[] = {"none",       "exit",    "break",
                                            "retry loop", "unimplemented", "out of memory",
                                            "GPU driver out of memory"};
 
-static uint8_t *read_file(const char *path, size_t *len, size_t limit)
+static FILE *open_file(const char *path, uint64_t *len)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
         return NULL;
     }
     struct stat sb;
-    if (fstat(fileno(f), &sb) != 0 || sb.st_size <= 0) {
+    if (fstat(fileno(f), &sb) != 0 || sb.st_size < 0) {
         fclose(f);
         return NULL;
     }
-    size_t want = (size_t)sb.st_size;
-    if (limit && want > limit) {
-        want = limit;
+    *len = (uint64_t)sb.st_size;
+    return f;
+}
+
+static uint8_t *read_file(const char *path, size_t *len)
+{
+    uint64_t size;
+    FILE *f = open_file(path, &size);
+    if (!f) {
+        return NULL;
     }
-    uint8_t *buf = malloc(want);
-    if (buf && fread(buf, 1, want, f) != want) {
+    uint8_t *buf = size && size <= SIZE_MAX ? malloc((size_t)size) : NULL;
+    if (buf && fread(buf, 1, (size_t)size, f) != size) {
         free(buf);
         buf = NULL;
     }
     fclose(f);
-    *len = (size_t)sb.st_size; /* full size, even when only a prefix was read */
+    *len = (size_t)size;
     return buf;
 }
 
@@ -1351,7 +1358,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     {
         size_t len;
         snprintf(path, sizeof(path), "%s/main.npdm", g_b.dump.exefs);
-        uint8_t *data = read_file(path, &len, 0);
+        uint8_t *data = read_file(path, &len);
         if (!data) {
             FAIL("cannot read %s", path);
         }
@@ -1376,16 +1383,16 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     /* 3. Module headers and layout. */
     boot_step("module headers and layout");
     for (uint32_t k = 0; k < g_b.dump.module_count; k++) {
-        size_t len;
+        uint64_t len;
         snprintf(path, sizeof(path), "%s/%s", g_b.dump.exefs, g_b.dump.modules[k]);
-        uint8_t *hdr = read_file(path, &len, O2N_NSO_HEADER_SIZE);
-        if (!hdr) {
+        FILE *file = open_file(path, &len);
+        if (!file) {
             FAIL("cannot read %s", path);
         }
         O2nNsoHeader h;
         char perr[128];
-        int prc = o2n_nso_parse(hdr, O2N_NSO_HEADER_SIZE, len, &h, perr, sizeof(perr));
-        free(hdr);
+        int prc = o2n_nso_read_header(file, len, &h, perr, sizeof(perr));
+        fclose(file);
         if (prc != 0) {
             FAIL("%s: %s", g_b.dump.modules[k], perr);
         }
@@ -1413,17 +1420,17 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     uint64_t patch_words = 0;
     for (uint32_t m = 0; m < g_b.lay.count; m++) {
         O2nModuleLayout *ml = &g_b.lay.mod[m];
-        size_t len;
+        uint64_t len;
         u64 t0 = armGetSystemTick();
         snprintf(path, sizeof(path), "%s/%s", g_b.dump.exefs, ml->name);
-        uint8_t *file = read_file(path, &len, 0);
+        FILE *file = open_file(path, &len);
         if (!file) {
             FAIL("cannot read %s", path);
         }
         char perr[128];
         int lrc = o2n_nso_load(&ml->hdr, file, len, (uint8_t *)(uintptr_t)(g_b.src + ml->offset),
                                ml->size, perr, sizeof(perr));
-        free(file);
+        fclose(file);
         if (lrc != 0) {
             FAIL("%s: %s", ml->name, perr);
         }

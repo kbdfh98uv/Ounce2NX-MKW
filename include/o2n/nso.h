@@ -5,6 +5,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #define O2N_NSO_HEADER_SIZE 0x100
 
@@ -33,13 +34,16 @@ typedef struct {
 int o2n_nso_parse(const uint8_t *hdr, size_t hdrlen, uint64_t file_size, O2nNsoHeader *out,
                   char *err, size_t errsz);
 
+/* Reads and validates the header from the start of an open NSO file. */
+int o2n_nso_read_header(FILE *file, uint64_t file_size, O2nNsoHeader *out, char *err, size_t errsz);
+
 /* Bytes the module occupies once mapped: image plus BSS, page aligned. */
 uint64_t o2n_nso_image_size(const O2nNsoHeader *h);
 
-/* Decompresses every segment of a fully read NSO file into dst (which must be
- * zeroed and at least o2n_nso_image_size() bytes) and checks the per-segment
- * SHA-256 when the header asks for it. */
-int o2n_nso_load(const O2nNsoHeader *h, const uint8_t *file, size_t filelen, uint8_t *dst,
+/* Loads the segments of a parsed NSO into a zeroed image and checks requested
+ * SHA-256 hashes. Reads uncompressed data into dst and uses one temporary
+ * buffer sized to the largest compressed segment. */
+int o2n_nso_load(const O2nNsoHeader *h, FILE *file, uint64_t file_size, uint8_t *dst,
                  size_t dstcap, char *err, size_t errsz);
 
 void o2n_build_id_hex(const uint8_t module_id[32], char out[33]);

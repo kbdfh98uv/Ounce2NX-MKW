@@ -1381,7 +1381,12 @@ static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in)
     uint32_t n = (uint32_t)f->num & 0xFFFF;
     uint64_t *r = f->x;
     const char *note = "";
-    __atomic_fetch_add(&g_o2n_gate_stats.svc_calls, 1, __ATOMIC_RELAXED);
+    if (__atomic_fetch_add(&g_o2n_gate_stats.svc_calls, 1, __ATOMIC_RELAXED) == 0 &&
+        g_o2n_gate.module_count) {
+        char where[48];
+        o2n_gate_describe(site_of(f), where, sizeof(where));
+        O2N_INFO("guest execution: first SVC 0x%02x (%s) at %s", n, svc_name(n), where);
+    }
     if (n < 0x100) {
         __atomic_fetch_add(&g_o2n_gate_stats.svc_by_num[n], 1, __ATOMIC_RELAXED);
     }
