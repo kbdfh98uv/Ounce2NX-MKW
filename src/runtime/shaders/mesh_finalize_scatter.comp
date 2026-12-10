@@ -17,18 +17,24 @@ void main() {
     uint stride = p.primitives * p.topology;
     uint n = counts[g] * p.topology, src = g * stride, dst = offsets[g];
     uint vertex_base = g * p.vertices;
+    bool invalid = false;
     for (uint i = gl_LocalInvocationIndex; i < n; i += gl_WorkGroupSize.x) {
         uint v = source_indices[src + i];
         // Prefix bounded the meshlet domain. Unsigned underflow from a
         // vertex below the base is far above this meshlet's vertex count.
         if (v - vertex_base >= p.vertices) {
-            atomicOr(args[13], 2u);
-            atomicExchange(args[8], 0u);
+            invalid = true;
         } else {
             // In primitive mode, the index is a unique source corner ID.
             // A vertex-pulling adapter can retrieve both original vertex and
             // primitive attributes without copying expanded vertex records.
             draw_indices[dst + i] = p.primitive_mode == 0u ? v : src + i;
         }
+    }
+    // Publish each lane's failure once, even if it owns many bad corners.
+    // All lanes only set the same error bit and clear the same index count.
+    if (invalid) {
+        atomicOr(args[13], 2u);
+        atomicExchange(args[8], 0u);
     }
 }

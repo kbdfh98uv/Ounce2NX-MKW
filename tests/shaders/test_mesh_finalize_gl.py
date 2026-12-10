@@ -85,6 +85,15 @@ class Finalize(unittest.TestCase):
         # For vertices=8, meshlet 1 may use 8..15 and meshlet 2 may use 16..23.
         for mode in (0,1):
             self.run_case([2,2,2],8,2,3,mode,True,3,bad={6:7,7:16,14:0xffffffff})
+    def test_dense_invalid_scatter_still_writes_later_valid_corners(self):
+        nv, np, top = 8, 255, 3
+        stride = np * top
+        # Consecutive bad indices in each lane's strided loop, then valid
+        # ones. Both meshlets must finish writing without enabling the draw.
+        bad = {g*stride + i: 0xffffffff
+               for g in range(2) for i in range(stride) if i % 96 < 64}
+        for mode in (0, 1):
+            self.run_case([np, np], nv, np, top, mode, bad=bad)
     def test_reject_invalid_or_empty(self):
         self.run_case([0,0,0],8,3,3,0,True,0)
         self.run_case([1,2,3],8,3,3,0,True,3,1)
