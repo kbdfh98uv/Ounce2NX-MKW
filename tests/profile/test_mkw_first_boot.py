@@ -1,0 +1,94 @@
+"""Host-only preflight tests; no original game content or boot claim."""
+import pathlib
+import struct
+import tempfile
+import unittest
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+from test_mkw_identity import make_fixture
+import mkw_first_boot as boot
+
+
+def pack(path, rows):
+    index = bytearray()
+    blobs = bytearray()
+    off = 16 + 16 * len(rows)
+    for key, stage in sorted(rows):
+        dk = bytearray(512)
+        struct.pack_into("<6I", dk, 0, boot.shpack.DKSH_MAGIC, 24, 256, 256, 24, 1)
+        struct.pack_into("<I", dk, 24, boot.DKSH_TYPES[stage])
+        b = bytes([boot.shpack.DK_STAGE[stage]]) + bytes(7) + dk
+        index += struct.pack("<QII", key, off, len(b))
+        blobs += b
+        off += len(b)
+    path.write_bytes(boot.shpack.MAGIC + struct.pack("<II", len(rows), 0) + index + blobs)
+
+
+class FirstBoot(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = pathlib.Path(self.tmp.name)
+        self.profile, self.exefs = make_fixture(self.root)
+        self.local = self.profile / "local.ini"
+        self.local.write_text("exefs = " + str(self.exefs) + "\n")
+        version = self.profile / "versions" / "917504" / "version.ini"
+        with version.open("a") as f:
+            f.write("memory = lazy_required\nlazy_heap_mib = 9728\nlazy_chunk_kib = 64\n")
+        self.pack = self.root / "shaders.pack"
+        self.inventory = self.root / "shaders.tsv"
+        self.inventory.write_text("key\tstage\n0000000000000001\tvs\n0000000000000002\tps\n0000000000000003\tcs\n")
+
+    def configure_pack(self, rows):
+        pack(self.pack, rows)
+        self.local.write_text("exefs = " + str(self.exefs) + "\nshader_pack = " + str(self.pack) + "\n")
+
+    def test_loader_without_pack(self):
+        report = boot.preflight(self.profile)
+        self.assertEqual(report["matching_modules"], 5)
+        self.assertEqual(report["mode"], "loader-only")
+        self.assertFalse(report["hardware_boot_verified"])
+        self.assertFalse(report["graphics_inventory_covered"])
+
+    def test_partial_pixel_only_pack(self):
+        self.configure_pack([(2, "ps")])
+        report = boot.preflight(self.profile, inventory=self.inventory)
+        self.assertEqual(report["pack_stages"], {"ps": 1})
+        self.assertEqual(report["inventory_missing"], 2)
+        with self.assertRaisesRegex(ValueError, "graphics probe"):
+            boot.preflight(self.profile, inventory=self.inventory, graphics=True)
+
+    def test_inventory_coverage(self):
+        self.configure_pack([(1, "vs"), (2, "ps"), (3, "cs")])
+        self.assertTrue(boot.preflight(self.profile, inventory=self.inventory, graphics=True)["graphics_inventory_covered"])
+
+    def test_fix_precedence_and_missing_part(self):
+        self.configure_pack([(1, "vs"), (2, "ps"), (3, "cs")])
+        pack(self.root / "shaders.fix.pack", [(2, "cs")])
+        self.assertEqual(boot.pack_inventory(self.pack)["0000000000000002"], "cs")
+        pack(self.root / "shaders.2.pack", [(4, "vs")])
+        with self.assertRaisesRegex(ValueError, "noncontiguous"):
+            boot.pack_inventory(self.pack)
+
+    def test_corrupt_module_type_and_span(self):
+        self.configure_pack([(2, "ps")])
+        raw = bytearray(self.pack.read_bytes())
+        struct.pack_into("<I", raw, 32+8+24, 0)
+        self.pack.write_bytes(raw)
+        with self.assertRaisesRegex(ValueError, "DKSH stage"):
+            boot.pack_inventory(self.pack)
+        struct.pack_into("<I", raw, 24, 0xffffffff)
+        self.pack.write_bytes(raw)
+        with self.assertRaisesRegex(ValueError, "entry span"):
+            boot.pack_inventory(self.pack)
+
+    def test_missing_local_config(self):
+        self.local.unlink()
+        with self.assertRaises(ValueError):
+            boot.preflight(self.profile, self.exefs)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
