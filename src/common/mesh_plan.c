@@ -53,7 +53,11 @@ bool o2n_mesh_plan(const O2nMeshLimits *l, uint32_t tasks, uint32_t budget, O2nM
         hi = (uint32_t)(available / bytes_per_task);
     if (!hi) return false;
     if (layout(l, hi, budget, out)) return true;
-    --hi; /* already rejected; retain the largest valid smaller layout */
+    /* Alignment sometimes rules out only the largest candidate. Probe
+     * its predecessor before searching much smaller candidates. */
+    if (--hi == 0) return false;
+    if (layout(l, hi, budget, out)) return true;
+    --hi; /* both larger candidates were rejected */
     while (lo <= hi) {
         uint32_t mid = lo + (hi - lo) / 2;
         O2nMeshBatch candidate;
