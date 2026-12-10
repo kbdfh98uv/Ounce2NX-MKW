@@ -318,6 +318,7 @@ enum {
 };
 
 static uint64_t g_called;
+_Static_assert(H_IMPLEMENTED <= 64, "first-call bits are a uint64_t");
 
 static bool first_call(uint32_t idx)
 {
@@ -823,7 +824,13 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
     {"_ZN2nn3hid9StartJcmsERKNS0_10JcmsHandleE", FN(o2n_s2_jcms_start)},
     {"_ZN2nn3hid12GetJcmsStateEPNS0_9JcmsStateERKNS0_10JcmsHandleE", FN(o2n_s2_jcms_state)},
     {"_ZN2nn3hid16InitializeNmouseEPvmii", FN(o2n_s2_nmouse_initialize)},
+    {"_ZN2nn3hid16InitializeNmouseEPvmiiNS0_17NmousePointerTypeE",
+     FN(o2n_s2_nmouse_initialize_typed)},
     {"_ZN2nn3hid14FinalizeNmouseEv", FN(o2n_s2_nmouse_finalize)},
+    {"_ZN2nn3hid22SetNmousePointerRangesEii", FN(o2n_s2_nmouse_set_ranges)},
+    {"_ZN2nn3hid22GetNmousePointerRangesEPiS1_", FN(o2n_s2_nmouse_get_ranges)},
+    {"_ZN2nn3hid28SetNmousePointerMovementAreaEiiii", FN(o2n_s2_nmouse_movement_area)},
+    {"_ZN2nn3hid28GetStandardMouseNmouseHandleEPNS0_12NmouseHandleE", FN(o2n_s2_nmouse_standard)},
     {"_ZN2nn3hid26SetMergedNmouseSourceTypesENS_4util10BitFlagSetILi32ENS0_10NmouseTypeEEE",
      FN(o2n_s2_nmouse_sources)},
     {"_ZN2nn3hid21GetMergedNmouseHandleEPNS0_12NmouseHandleE", FN(o2n_s2_nmouse_merged)},
@@ -875,4 +882,4 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
 
 const uint32_t g_o2n_gfx_hook_count = O2N_ARRAY_SIZE(g_o2n_gfx_hooks);
 
-_Static_assert(O2N_ARRAY_SIZE(g_o2n_gfx_hooks) <= 64, "first-call bits are a uint64_t");
+_Static_assert(O2N_ARRAY_SIZE(g_o2n_gfx_hooks) <= O2N_GFX_MAX_HOOKS, "boot hook storage too small");

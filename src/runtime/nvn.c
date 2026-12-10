@@ -2361,6 +2361,15 @@ static void nvnDeviceGetInteger(const NvnDev *d, int what, int *out)
     if (!o2n_nvn_device_info((uint32_t)what, &v)) {
         O2N_ERR("NVN: nvnDeviceGetInteger item 0x%x has no answer here; returning 0", what);
         v = 0;
+    } else if ((unsigned)what < 2) {
+        static bool logged[2];
+        if (!__atomic_exchange_n(&logged[what], true, __ATOMIC_RELAXED)) {
+            char caller[48];
+            o2n_gate_describe((uint64_t)(uintptr_t)__builtin_return_address(0), caller,
+                              sizeof(caller));
+            O2N_INFO("NVN: nvnDeviceGetInteger API %s -> %d from %s",
+                     what == 0 ? "major" : "minor", v, caller);
+        }
     } else {
         O2N_DEBUG("NVN: nvnDeviceGetInteger 0x%x -> %d", what, v);
     }

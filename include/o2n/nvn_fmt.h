@@ -61,4 +61,6 @@ bool o2n_nvn_device_info(uint32_t item, int32_t *out);
 /* The API version the runtime reports (items 0 and 1). */
 #define O2N_NVN_API_MAJOR 231
 #define O2N_NVN_API_MINOR_DEFAULT 30
+/* Selects the API minor for a loaded Switch 2 SDK by its full NSO build ID. */
+int32_t o2n_nvn_sdk_api_minor(const uint8_t sdk_id[32]);
 void o2n_nvn_set_api_minor(int32_t minor);

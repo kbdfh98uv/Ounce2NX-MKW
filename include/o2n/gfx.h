@@ -74,6 +74,7 @@ typedef struct {
 extern O2nGfxRuntime g_o2n_gfx;
 
 /* The SDK functions the runtime replaces (gfx.c). */
+#define O2N_GFX_MAX_HOOKS 80
 extern const O2nHookDef g_o2n_gfx_hooks[];
 extern const uint32_t g_o2n_gfx_hook_count;
 

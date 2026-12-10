@@ -182,18 +182,57 @@ void o2n_s2_jcms_state(void *out, const uint32_t *handle)
     }
 }
 
+/* SDK 21 initializes and queries the pointer ranges even with no mouse.
+   Publish the two dimensions together for reads on other game threads. */
+static uint64_t g_nmouse_ranges;
+
+void o2n_s2_nmouse_set_ranges(int w, int h)
+{
+    uint64_t ranges = (uint32_t)w | ((uint64_t)(uint32_t)h << 32);
+    __atomic_store_n(&g_nmouse_ranges, ranges, __ATOMIC_RELAXED);
+}
+
+void o2n_s2_nmouse_get_ranges(int *w, int *h)
+{
+    uint64_t ranges = __atomic_load_n(&g_nmouse_ranges, __ATOMIC_RELAXED);
+    *w = (int32_t)ranges;
+    *h = (int32_t)(ranges >> 32);
+}
+
 void o2n_s2_nmouse_initialize(void *work, size_t size, int w, int h)
 {
     (void)work;
     (void)size;
-    (void)w;
-    (void)h;
+    o2n_s2_nmouse_set_ranges(w, h);
     FIRST("nn::hid::InitializeNmouse: no Joy-Con 2 mouse pointer on a Switch 1");
+}
+
+void o2n_s2_nmouse_initialize_typed(void *work, size_t size, int w, int h, uint32_t type)
+{
+    (void)type;
+    o2n_s2_nmouse_initialize(work, size, w, h);
 }
 
 void o2n_s2_nmouse_finalize(void)
 {
-    FIRST("nn::hid::FinalizeNmouse: nothing to release");
+    o2n_s2_nmouse_set_ranges(0, 0);
+    FIRST("nn::hid::FinalizeNmouse: pointer ranges cleared");
+}
+
+void o2n_s2_nmouse_movement_area(int x, int y, int w, int h)
+{
+    (void)x;
+    (void)y;
+    (void)w;
+    (void)h;
+    FIRST("nn::hid::SetNmousePointerMovementArea: no pointer device");
+}
+
+bool o2n_s2_nmouse_standard(uint64_t *out)
+{
+    (void)out;
+    FIRST("nn::hid::GetStandardMouseNmouseHandle: no pointer device");
+    return false;
 }
 
 void o2n_s2_nmouse_sources(uint32_t types)
