@@ -56,7 +56,7 @@ class RasterTest(unittest.TestCase):
         except (OSError,RuntimeError) as e:raise unittest.SkipTest(str(e))
     @classmethod
     def tearDownClass(cls):cls.gl.close()
-    def pipeline(self,primitive,indirect=False):
+    def pipeline(self,primitive,indirect=False,flat_alpha=False):
         gl=self.gl;t=isbe.layout(*fixture(kind=6));m,_=mesh(primitive)
         # Tasks 100 and 103 are holes; tasks 101 and 102 emit 2 and 1
         # children. Every rendered rectangle depends on both payload and ID.
@@ -80,9 +80,19 @@ class RasterTest(unittest.TestCase):
             shared_memory[{out+160}u+lane]=floatBitsToUint(y);
         }}
         if(lane==0u){{shared_memory[{pr}u]=2u<<24u;shared_memory[{pr+1}u]=0x00020100u;shared_memory[{pr+2}u]=0x00000302u;}}'''
-        if primitive:code+=f'\nif(lane==0u){{uint mat=shared_memory[{inp+3}u]+40u*child;shared_memory[{pb}u]=mat;shared_memory[{pb+1}u]=mat+11u;}}'
+        if flat_alpha:
+            # Synthetic words only: prove that zero and float 2.0 stay
+            # distinguishable through export, corner indexing and flat linkage.
+            code+=f'\nif(lane==0u){{shared_memory[{pb}u]=0x40000000u;shared_memory[{pb+1}u]=0u;}}'
+        elif primitive:
+            code+=f'\nif(lane==0u){{uint mat=shared_memory[{inp+3}u]+40u*child;shared_memory[{pb}u]=mat;shared_memory[{pb+1}u]=mat+11u;}}'
         ms,mc=w.wrap(body(m,code),m,refl(m));ps,lk=link(primitive)
-        ps+='layout(location=0) out vec4 color;\nvoid main(){color=vec4(uv,'+('float(mat)/255.0' if primitive else '0.5')+',1.0);}\n'
+        if flat_alpha:
+            ps=ps.replace('flat in uint mat','flat in float mat')
+            lk['inputs'][1]['type']='float'
+        blue='float(mat)/255.0' if primitive and not flat_alpha else '0.5'
+        alpha='mat*0.5' if flat_alpha else '1.0'
+        ps+=f'layout(location=0) out vec4 color;\nvoid main(){{color=vec4(uv,{blue},{alpha});}}\n'
         vs,vc=v.generate(mc,ps,lk);p=gl.graphics(vs,ps)
         cap=8;s=0xdeadbeef
         sizes=dict(payload=128,counts=4,map=cap*2,args=16,vertices=cap*24,primitives=cap*2,
@@ -130,6 +140,9 @@ class RasterTest(unittest.TestCase):
         self.assertEqual(gl.read(b['indices'],18),raw)
         self.assertEqual(gl.read(b['output'],19),(list(range(18)) if primitive else raw)+[s])
 
+        if flat_alpha:
+            self.assertEqual(gl.read(b['primitives'],6),[0x40000000,0]*3)
+
         # Independent CPU image oracle. The exact shared diagonal is covered
         # but either adjacent triangle's material is acceptable on that edge.
         image=gl.pixels()
@@ -145,8 +158,11 @@ class RasterTest(unittest.TestCase):
                 x0,y0,mat=rect;dx,dy=x-x0,y-y0
                 self.assertLessEqual(abs(rgba[0]-round((dx+.5)*255/20)),1,where)
                 self.assertLessEqual(abs(rgba[1]-round((dy+.5)*255/20)),1,where)
-                self.assertEqual(rgba[3],255,where)
-                blues=(127,128) if not primitive else ((mat,mat+11) if dx==dy else (mat+11*(dy>dx),))
+                if flat_alpha:
+                    self.assertIn(rgba[3],(0,255) if dx==dy else (255 if dy<dx else 0,),where)
+                else:
+                    self.assertEqual(rgba[3],255,where)
+                blues=(127,128) if not primitive or flat_alpha else ((mat,mat+11) if dx==dy else (mat+11*(dy>dx),))
                 self.assertIn(rgba[2],blues,where)
 
         if indirect:
@@ -170,6 +186,7 @@ class RasterTest(unittest.TestCase):
         gl.draw(p,vc,b);self.assertEqual(gl.pixels(),bytes(64*64*4));self.assertEqual(gl.read(b['args'],16)[8],0)
     def test_vertex_only(self):self.pipeline(False)
     def test_primitive_flat(self):self.pipeline(True)
+    def test_flat_float_alpha_word_survives_raster(self):self.pipeline(True,flat_alpha=True)
     def test_indirect_input_through_raster(self):
         for primitive in (False,True):
             with self.subTest(primitive=primitive):self.pipeline(primitive,indirect=True)
