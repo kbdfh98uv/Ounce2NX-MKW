@@ -5,7 +5,7 @@ This directory contains the versioned Ounce2NX profile identity for Mario Kart W
 - profile.ini stores the Ounce2NX application title ID. Keep it unchanged after installing or creating save data.
 - versions/917504/version.ini pins the five full 32-byte NSO Build IDs for main, rtld, sdk, subsdk0 and subsdk1.
 - versions/917504/nvn_sdk.inc selects NVN2 231.39 for that SDK's full Build ID.
-- No game-specific patches, assembly caves or replacement shaders are enabled yet.
+- The exact 917504 profile has an eight-word offline USB camera compatibility patch. It omits the optional unsupported camera context and creates a real local SDK notification event, retaining the failure path. No visual-quality patch, assembly cave or replacement shader is enabled.
 
 ## Verify a local dump
 
@@ -110,3 +110,7 @@ python3 -I scripts/sdftp.py --via /path/to/sd push-pack games/mario-kart-world
 ~~~
 
 For this probe, look for `nn::chat::Initialize`, the queue beyond slot 4 and the first guest shader or draw. If it stalls again, retrieve `last.log` with its thread backtraces and pool diagnostics. See the [second physical boot report](../../docs/mkw/second-boot-2026-12-10.md).
+
+## Offline camera profile update after the fourth run
+
+For the verified 917504 dump and runtime `cc7d76e91f9d65fa`, close the title and update only the game.ini with `python3 -I scripts/sdftp.py --via /path/to/sd push-ini games/mario-kart-world`. The existing NSP, ExeFS, RomFS and shader pack are reused. Keep the original binaries unchanged. See [the fourth boot report](../../docs/mkw/fourth-boot-2026-12-10.md).

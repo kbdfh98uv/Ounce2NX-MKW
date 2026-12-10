@@ -228,7 +228,7 @@ Performance patches come after correctness and must preserve simulation timing.
 
 The next concrete actions, based on current evidence, are:
 
-1. Stage the corrected runtime with `push-nsp` and reuse the existing conventional pack and RomFS. Capture native camera image resolution, the worker's next checkpoint, the first guest draw and any remaining pool-address error.
+1. Update the exact 917504 profile's game.ini with `push-ini`, reusing the fourth run's runtime, shader pack and RomFS. Verify the eight camera profile words, SDK local event construction, worker progress, first guest draw and remaining pool-address error. See [fourth physical boot](fourth-boot-2026-12-10.md).
 2. Trace the exact readiness field in verified MAIN if the wait persists. Use the enhanced pool diagnostics to identify the caller of any invalid pool-address request.
 3. Complete the conventional pack from the full RomFS extraction. Validate the 30 HMMA candidates against numerical reference outputs and verify bank 24 bindings on hardware.
 4. Continue toward menu and a complete offline race. Validate the remaining paired Mesh/Task cases and actual game replay when the path reaches them.
