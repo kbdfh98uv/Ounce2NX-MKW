@@ -21,6 +21,11 @@ typedef struct {
  * On failure output is untouched. stage argument must equal the manifest stage. */
 bool o2n_mb_resolve(const uint8_t *plan,size_t len,unsigned stage,const O2nMbStage *state,
                     const O2nMbPrivate *priv,O2nMbBinds *out);
+/* Use separately placed shader constants and per-draw scratch extents. All
+ * other banks come from priv; the same binding validation still applies. */
+bool o2n_mb_resolve_placed(const uint8_t *plan,size_t len,unsigned stage,const O2nMbStage *state,
+                           const O2nMbPrivate *priv,const O2nMbExtent *c1,
+                           const O2nMbExtent aux[O2N_MB_AUX],O2nMbBinds *out);
 /* Replay capture. Invalid nonempty buffer spans poison the slot, not stale data.
  * Handle kinds: combined texture, image, separate texture, separate sampler.
  * Like existing NVN replay, handles retain their low 32 bits. */

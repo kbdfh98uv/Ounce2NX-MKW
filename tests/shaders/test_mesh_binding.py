@@ -51,6 +51,8 @@ class Binding(unittest.TestCase):
         cls.tmp=tempfile.TemporaryDirectory();lib=pathlib.Path(cls.tmp.name)/'mb.so'
         subprocess.run(['cc','-std=c99','-Wall','-Wextra','-Werror','-O2','-shared','-fPIC','-Iinclude','src/common/mesh_binding.c','-o',str(lib)],cwd=ROOT,check=True)
         cls.lib=C.CDLL(str(lib));cls.lib.o2n_mb_resolve.argtypes=[C.c_char_p,C.c_size_t,U,C.POINTER(State),C.POINTER(Private),C.POINTER(Binds)];cls.lib.o2n_mb_resolve.restype=C.c_bool
+        cls.lib.o2n_mb_resolve_placed.argtypes=[C.c_char_p,C.c_size_t,U,C.POINTER(State),C.POINTER(Private),C.POINTER(Ext),C.POINTER(Ext),C.POINTER(Binds)]
+        cls.lib.o2n_mb_resolve_placed.restype=C.c_bool
         cls.lib.o2n_mb_c0.argtypes=[U,C.POINTER(State),U,C.POINTER(U)];cls.lib.o2n_mb_c0.restype=C.c_bool
         cls.lib.o2n_mb_record_buffer.argtypes=[C.POINTER(State),C.c_bool,U,C.c_uint64,C.c_uint64];cls.lib.o2n_mb_record_buffer.restype=C.c_bool
         cls.lib.o2n_mb_record_handle.argtypes=[C.POINTER(State),U,U,C.c_uint64];cls.lib.o2n_mb_record_handle.restype=C.c_bool
@@ -72,6 +74,23 @@ class Binding(unittest.TestCase):
             self.assertFalse(self.resolve(b,13-stage,s,p,o));a.append(o)
         dirty=(U*4)();self.lib.o2n_mb_diff(C.byref(a[0]),C.byref(a[1]),dirty);self.assertTrue(all(dirty))
         self.lib.o2n_mb_diff(C.byref(a[0]),C.byref(a[0]),dirty);self.assertEqual(list(dirty),[0]*4)
+    def test_placed_resources_override_only_c1_and_scratch(self):
+        r,c,src=fixture_plan('ms');plan=bytearray(m.compile_bindings(r,c,src))
+        # Append a guest c1 UBO in the free highest slot.
+        plan[9]+=1;plan+=bytes((0,5,2,0,0,0,0,0));plan=bytes(plan)
+        s,priv=state(0x1000);_,placed=state(0x80000)
+        expected=Private.from_buffer_copy(priv);expected.c1=placed.c1;expected.aux=placed.aux
+        a,b=Binds(),Binds()
+        self.assertTrue(self.resolve(plan,7,s,expected,a))
+        def resolve():
+            return self.lib.o2n_mb_resolve_placed(plan,len(plan),7,C.byref(s),C.byref(priv),C.byref(placed.c1),placed.aux,C.byref(b))
+        self.assertTrue(resolve());self.assertEqual(bytes(a),bytes(b))
+        self.assertEqual(b.ubo[5].addr,placed.c1.addr)
+        self.assertEqual(b.ubo[c['bindings']['params']].addr,placed.aux[0].addr)
+        self.assertEqual(b.ubo[0].addr,priv.support.addr)
+        placed.aux[0].addr+=1
+        self.assertFalse(resolve());self.assertEqual(bytes(a),bytes(b))
+
     def test_orphan_c0_declaration(self):
         i=isbe.layout(*fixture(kind=6));r=refl(i)
         r.update(key='test-ts',original_key='0'*16,textures=[],images=[])

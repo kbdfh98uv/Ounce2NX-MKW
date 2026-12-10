@@ -64,12 +64,6 @@ static O2nMbExtent region(O2nMbExtent a,uint32_t off,uint32_t size) {
 }
 static void ubo(O2nMbBinds *b,unsigned slot,O2nMbExtent e) {b->ubo[slot]=e;b->mask[0]|=1u<<slot;}
 static void ssbo(O2nMbBinds *b,unsigned slot,O2nMbExtent e) {b->ssbo[slot]=e;b->mask[1]|=1u<<slot;}
-static bool stage(const O2nMeResident *r,unsigned st,const O2nMbStage *state,
-                  const O2nMbPrivate *priv,const O2nMbExtent aux[9],O2nMbBinds *out) {
-    if(!state||!priv||r->plan_bytes<12)return false;
-    O2nMbPrivate x=*priv;x.c1=r->c1;memcpy(x.aux,aux,sizeof x.aux);
-    return o2n_mb_resolve(r->plan,r->plan_bytes,st,state,&x,out);
-}
 static bool compute(O2nMeStream *s,const O2nMeResident *r,const O2nMbBinds *b) {
     if(!o2n_mb_bind_compute(s->cb,&s->bindings,b))return false;
     if(s->compute!=&r->shader){const DkShader *sh=&r->shader;dkCmdBufBindShaders(s->cb,DkStageFlag_Compute,&sh,1);s->compute=sh;}
@@ -126,8 +120,10 @@ static bool batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
         region(d->arena,b.indices,corners*4),region(d->arena,b.mesh_counts,cap*4)};
     O2nMbExtent offsets=region(d->arena,b.prefix,cap*4),indices=region(d->arena,b.draw_indices,corners*4);
     O2nMbBinds tbind,mbind;
-    if((task&&!stage(ts,O2N_MB_TASK,d->task_state,d->task_private,aux,&tbind))||
-       !stage(ms,O2N_MB_MESH,d->mesh_state,d->mesh_private,aux,&mbind))return false;
+    if((task&&!o2n_mb_resolve_placed(ts->plan,ts->plan_bytes,O2N_MB_TASK,
+                                   d->task_state,d->task_private,&ts->c1,aux,&tbind))||
+       !o2n_mb_resolve_placed(ms->plan,ms->plan_bytes,O2N_MB_MESH,
+                             d->mesh_state,d->mesh_private,&ms->c1,aux,&mbind))return false;
     /* Entry Full orders reuse of the scratch and earlier graphics consumers.
      * The caller still owns all other NVN resource hazards. */
     if(s->observe&&!s->observe(s->observe_ctx,s->cb,O2N_ME_TOUCH_COMPUTE,false))return false;

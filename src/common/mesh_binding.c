@@ -19,9 +19,11 @@ static bool extent(O2nMbExtent e,unsigned kind) {
                         e.addr<=UINT64_MAX-((e.size+255u)&~255u)));
 }
 static unsigned rd16(const uint8_t *p) { return p[0]|((unsigned)p[1]<<8); }
-bool o2n_mb_resolve(const uint8_t *p,size_t len,unsigned stage,const O2nMbStage *s,const O2nMbPrivate *v,O2nMbBinds *out) {
+bool o2n_mb_resolve_placed(const uint8_t *p,size_t len,unsigned stage,const O2nMbStage *s,
+                           const O2nMbPrivate *v,const O2nMbExtent *c1,
+                           const O2nMbExtent aux[O2N_MB_AUX],O2nMbBinds *out) {
     static const unsigned limits[]={6,16,32,8};
-    if(!p||!s||!v||!out||!base(stage)||len<12||memcmp(p,"O2NMRB01",8)||p[8]!=stage||p[10]||p[11]||len!=12u+8u*p[9]) return false;
+    if(!p||!s||!v||!c1||!aux||!out||!base(stage)||len<12||memcmp(p,"O2NMRB01",8)||p[8]!=stage||p[10]||p[11]||len!=12u+8u*p[9]) return false;
     O2nMbBinds x={0};
     for(unsigned i=0;i<p[9];i++) {
         const uint8_t *r=p+12+8*i; unsigned k=r[0],d=r[1],src=r[2],a=rd16(r+4),b=rd16(r+6);
@@ -33,12 +35,12 @@ bool o2n_mb_resolve(const uint8_t *p,size_t len,unsigned stage,const O2nMbStage 
             switch(src) {
             case SUPPORT: if(k||a||d) return false; e=v->support; break;
             case C0: if(k||a||v->c0.size<O2N_MB_C0_BYTES) return false; e=v->c0; break;
-            case C1: if(k||a) return false; e=v->c1; break;
+            case C1: if(k||a) return false; e=*c1; break;
             case C2: if(k||a||v->c2.size<O2N_MB_C2_BYTES) return false; e=v->c2; break;
             case PUSH: if(k||a||v->push.size<0x800) return false; e=v->push; break;
             case UBO: if(k||a>=16) return false; e=s->ubo[a]; break;
             case SSBO: if(k!=1||a>=slots(stage)) return false; e=s->ssbo[a]; break;
-            case SCRATCH: if(a>=O2N_MB_AUX||k!=(a!=0)) return false; e=v->aux[a]; break;
+            case SCRATCH: if(a>=O2N_MB_AUX||k!=(a!=0)) return false; e=aux[a]; break;
             default: return false;
             }
             if(!extent(e,k)) return false;
@@ -56,6 +58,9 @@ bool o2n_mb_resolve(const uint8_t *p,size_t len,unsigned stage,const O2nMbStage 
         }
     }
     *out=x;return true;
+}
+bool o2n_mb_resolve(const uint8_t *p,size_t len,unsigned stage,const O2nMbStage *s,const O2nMbPrivate *v,O2nMbBinds *out) {
+    return v&&o2n_mb_resolve_placed(p,len,stage,s,v,&v->c1,v->aux,out);
 }
 bool o2n_mb_record_buffer(O2nMbStage *s,bool storage,unsigned slot,uint64_t addr,uint64_t size) {
     if(!s||slot>=16) return false;
