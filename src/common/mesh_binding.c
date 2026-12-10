@@ -264,11 +264,11 @@ bool o2n_mb_banks(O2nMbBankCache *c,unsigned stage,unsigned mask,const O2nMbStag
         if(!bank_upload(upload,ctx,push->bytes,sizeof push->bytes,&c->push_extent))return false;
         c->push=push;c->push_rev=pr;c->valid|=O2N_MB_BANK_PUSH;
     }
-    O2nMbPrivate x=*out;
-    x.c0=(mask&O2N_MB_BANK_C0)?c->c0:(O2nMbExtent){0};
-    x.c2=(mask&O2N_MB_BANK_C2)?c->c2:(O2nMbExtent){0};
-    x.push=(mask&O2N_MB_BANK_PUSH)?c->push_extent:(O2nMbExtent){0};
-    *out=x;return true;
+    /* All uploads succeeded. Commit just the banks owned by this call. */
+    out->c0=(mask&O2N_MB_BANK_C0)?c->c0:(O2nMbExtent){0};
+    out->c2=(mask&O2N_MB_BANK_C2)?c->c2:(O2nMbExtent){0};
+    out->push=(mask&O2N_MB_BANK_PUSH)?c->push_extent:(O2nMbExtent){0};
+    return true;
 }
 
 static bool activation_extent(O2nMbExtent e,bool uniform,O2nMbMappedFn fn,void *ctx) {

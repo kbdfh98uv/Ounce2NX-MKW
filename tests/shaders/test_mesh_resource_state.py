@@ -87,6 +87,20 @@ int main(void) {
     assert(o2n_mb_banks(&ca,6,1,&a,&ra,5,NULL,0,upload,&p,&pa)&&p.calls==5);
     assert(o2n_mb_banks(&ca,6,0,&a,&ra,5,NULL,0,upload,&p,&pa)&&p.calls==5);
     assert(!pa.c0.addr&&!pa.c2.addr&&!pa.push.addr);
+    /* Fail after the first upload. Only the cache may change. */
+    pa.c1=(O2nMbExtent){0x910000,256,0};
+    pa.aux[8]=(O2nMbExtent){0x920000,64,0};
+    old=pa;
+    memset(&ca,0,sizeof ca);
+    ra.c0=1;
+    p.limit=O2N_MB_C0_BYTES;p.used=p.calls=0;
+    assert(!o2n_mb_banks(&ca,6,3,&a,&ra,0,NULL,0,upload,&p,&pa));
+    assert(p.calls==1&&!memcmp(&pa,&old,sizeof pa));
+    p.limit=32768;
+    assert(o2n_mb_banks(&ca,6,3,&a,&ra,0,NULL,0,upload,&p,&pa));
+    assert(p.calls==2&&pa.c0.addr==0x100000&&pa.c2.addr==0x100000+O2N_MB_C0_BYTES);
+    old.c0=pa.c0;old.c2=pa.c2;
+    assert(!memcmp(&pa,&old,sizeof pa));
     return 0;
 }
 '''
