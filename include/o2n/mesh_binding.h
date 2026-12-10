@@ -26,6 +26,11 @@ bool o2n_mb_resolve(const uint8_t *plan,size_t len,unsigned stage,const O2nMbSta
 bool o2n_mb_resolve_placed(const uint8_t *plan,size_t len,unsigned stage,const O2nMbStage *state,
                            const O2nMbPrivate *priv,const O2nMbExtent *c1,
                            const O2nMbExtent aux[O2N_MB_AUX],O2nMbBinds *out);
+/* Single-use draw output. Discard it on failure; on success only slots
+ * selected by the masks have values. Pass it directly to the binding emitter. */
+bool o2n_mb_resolve_draw(const uint8_t *plan,size_t len,unsigned stage,const O2nMbStage *state,
+                         const O2nMbPrivate *priv,const O2nMbExtent *c1,
+                         const O2nMbExtent aux[O2N_MB_AUX],O2nMbBinds *out);
 /* Replay capture. Invalid nonempty buffer spans poison the slot, not stale data.
  * Handle kinds: combined texture, image, separate texture, separate sampler.
  * Like existing NVN replay, handles retain their low 32 bits. */

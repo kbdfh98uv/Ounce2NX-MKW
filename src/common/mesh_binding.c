@@ -19,16 +19,16 @@ static bool extent(O2nMbExtent e,unsigned kind) {
                         e.addr<=UINT64_MAX-((e.size+255u)&~255u)));
 }
 static unsigned rd16(const uint8_t *p) { return p[0]|((unsigned)p[1]<<8); }
-bool o2n_mb_resolve_placed(const uint8_t *p,size_t len,unsigned stage,const O2nMbStage *s,
+bool o2n_mb_resolve_draw(const uint8_t *p,size_t len,unsigned stage,const O2nMbStage *s,
                            const O2nMbPrivate *v,const O2nMbExtent *c1,
                            const O2nMbExtent aux[O2N_MB_AUX],O2nMbBinds *out) {
     static const unsigned limits[]={6,16,32,8};
     if(!p||!s||!v||!c1||!aux||!out||!base(stage)||len<12||memcmp(p,"O2NMRB01",8)||p[8]!=stage||p[10]||p[11]||len!=12u+8u*p[9]) return false;
-    O2nMbBinds x={0};
+    memset(out->mask,0,sizeof out->mask);
     for(unsigned i=0;i<p[9];i++) {
         const uint8_t *r=p+12+8*i; unsigned k=r[0],d=r[1],src=r[2],a=rd16(r+4),b=rd16(r+6);
-        if(k>=4||d>=limits[k]||r[3]||(x.mask[k]&(1u<<d))) return false;
-        x.mask[k]|=1u<<d;
+        if(k>=4||d>=limits[k]||r[3]||(out->mask[k]&(1u<<d))) return false;
+        out->mask[k]|=1u<<d;
         if(k<2) {
             O2nMbExtent e={0};
             if(b) return false;
@@ -44,7 +44,7 @@ bool o2n_mb_resolve_placed(const uint8_t *p,size_t len,unsigned stage,const O2nM
             default: return false;
             }
             if(!extent(e,k)) return false;
-            (k?x.ssbo:x.ubo)[d]=e;
+            (k?out->ssbo:out->ubo)[d]=e;
         } else {
             uint32_t h=0,t=0;
             if(src==IMG && a<8 && !b) h=s->img[a];
@@ -54,9 +54,16 @@ bool o2n_mb_resolve_placed(const uint8_t *p,size_t len,unsigned stage,const O2nM
                 else if(src==C2IMM) { if(b>=4096) return false; h|=(uint32_t)b<<20; }
                 else { if(!word(s,b,&t)) return false; if(src==C2ID) { if(t>=4096) return false; t<<=20; } h|=t; }
             } else return false;
-            (k==2?x.tex:x.img)[d]=h;
+            (k==2?out->tex:out->img)[d]=h;
         }
     }
+    return true;
+}
+bool o2n_mb_resolve_placed(const uint8_t *p,size_t len,unsigned stage,const O2nMbStage *s,
+                           const O2nMbPrivate *v,const O2nMbExtent *c1,
+                           const O2nMbExtent aux[O2N_MB_AUX],O2nMbBinds *out) {
+    O2nMbBinds x={0};
+    if(!out||!o2n_mb_resolve_draw(p,len,stage,s,v,c1,aux,&x))return false;
     *out=x;return true;
 }
 bool o2n_mb_resolve(const uint8_t *p,size_t len,unsigned stage,const O2nMbStage *s,const O2nMbPrivate *v,O2nMbBinds *out) {

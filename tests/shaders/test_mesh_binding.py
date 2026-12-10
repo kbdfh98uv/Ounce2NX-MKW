@@ -53,6 +53,8 @@ class Binding(unittest.TestCase):
         cls.lib=C.CDLL(str(lib));cls.lib.o2n_mb_resolve.argtypes=[C.c_char_p,C.c_size_t,U,C.POINTER(State),C.POINTER(Private),C.POINTER(Binds)];cls.lib.o2n_mb_resolve.restype=C.c_bool
         cls.lib.o2n_mb_resolve_placed.argtypes=[C.c_char_p,C.c_size_t,U,C.POINTER(State),C.POINTER(Private),C.POINTER(Ext),C.POINTER(Ext),C.POINTER(Binds)]
         cls.lib.o2n_mb_resolve_placed.restype=C.c_bool
+        cls.lib.o2n_mb_resolve_draw.argtypes=cls.lib.o2n_mb_resolve_placed.argtypes
+        cls.lib.o2n_mb_resolve_draw.restype=C.c_bool
         cls.lib.o2n_mb_c0.argtypes=[U,C.POINTER(State),U,C.POINTER(U)];cls.lib.o2n_mb_c0.restype=C.c_bool
         cls.lib.o2n_mb_record_buffer.argtypes=[C.POINTER(State),C.c_bool,U,C.c_uint64,C.c_uint64];cls.lib.o2n_mb_record_buffer.restype=C.c_bool
         cls.lib.o2n_mb_record_handle.argtypes=[C.POINTER(State),U,U,C.c_uint64];cls.lib.o2n_mb_record_handle.restype=C.c_bool
@@ -90,6 +92,27 @@ class Binding(unittest.TestCase):
         self.assertEqual(b.ubo[0].addr,priv.support.addr)
         placed.aux[0].addr+=1
         self.assertFalse(resolve());self.assertEqual(bytes(a),bytes(b))
+
+
+    def test_draw_matches_active_slots_without_touching_inactive_slots(self):
+        for st in ('ts','ms'):
+            r,c,src=fixture_plan(st);plan=m.compile_bindings(r,c,src)
+            stage=m.BASE[st][0];s,p=state(0x1000);expected=Binds();draw=Binds()
+            self.assertTrue(self.resolve(plan,stage,s,p,expected))
+            C.memset(C.byref(draw),0xa5,C.sizeof(draw))
+            def draw_resolve():
+                return self.lib.o2n_mb_resolve_draw(plan,len(plan),stage,C.byref(s),C.byref(p),C.byref(p.c1),p.aux,C.byref(draw))
+            self.assertTrue(draw_resolve())
+            self.assertEqual(list(draw.mask),list(expected.mask))
+            for k,field in enumerate(('ubo','ssbo','tex','img')):
+                a,b=getattr(expected,field),getattr(draw,field)
+                for j,value in enumerate(b):
+                    if expected.mask[k]&(1<<j):
+                        self.assertEqual(bytes(value) if k<2 else value,bytes(a[j]) if k<2 else a[j])
+                    else:
+                        self.assertEqual(bytes(value) if k<2 else value,b'\xa5'*16 if k<2 else 0xa5a5a5a5)
+            p.aux[0].addr+=1
+            self.assertFalse(draw_resolve())
 
     def test_orphan_c0_declaration(self):
         i=isbe.layout(*fixture(kind=6));r=refl(i)

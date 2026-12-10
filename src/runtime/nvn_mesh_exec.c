@@ -130,9 +130,9 @@ static bool batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
         region(d->arena,b.indices,corners*4),region(d->arena,b.mesh_counts,cap*4)};
     O2nMbExtent offsets=region(d->arena,b.prefix,cap*4),indices=region(d->arena,b.draw_indices,corners*4);
     O2nMbBinds tbind,mbind;
-    if((task&&!o2n_mb_resolve_placed(ts->plan,ts->plan_bytes,O2N_MB_TASK,
+    if((task&&!o2n_mb_resolve_draw(ts->plan,ts->plan_bytes,O2N_MB_TASK,
                                    d->task_state,d->task_private,&ts->c1,aux,&tbind))||
-       !o2n_mb_resolve_placed(ms->plan,ms->plan_bytes,O2N_MB_MESH,
+       !o2n_mb_resolve_draw(ms->plan,ms->plan_bytes,O2N_MB_MESH,
                              d->mesh_state,d->mesh_private,&ms->c1,aux,&mbind))return false;
     /* Entry Full orders reuse of the scratch and earlier graphics consumers.
      * The caller still owns all other NVN resource hazards. */
