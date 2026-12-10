@@ -223,6 +223,17 @@ class MeshPack(unittest.TestCase):
         self.assertFalse(fit(draw,p.modules,4096))
         self.assertEqual(len(reads),before)
 
+    def test_receipt_hash_includes_padding_in_both_formats(self):
+        for indirect in (None,'count-first-u32-reference'):
+            with self.subTest(indirect=indirect), tempfile.TemporaryDirectory() as tmp:
+                f=Fixture(pathlib.Path(tmp));f.spec['indirect_abi']=indirect;f.save()
+                receipt=f.build()
+                data=(f.p/'out/shaders.mesh.pack').read_bytes()
+                self.assertEqual(receipt['file_bytes'],len(data))
+                self.assertEqual(receipt['pack_sha256'],hashlib.sha256(data).hexdigest())
+                self.assertTrue(len(data)>mp.align(receipt['index_bytes'])>receipt['index_bytes'])
+                self.assertEqual(data[:8],b'O2NMSPK1' if indirect is None else b'O2NMSPK2')
+
     def test_builder_reuses_code_across_constant_variants(self):
         with tempfile.TemporaryDirectory() as tmp:
             b=mp.Builder(self.fx.uam,pathlib.Path(tmp));source=b'layout(local_size_x = 32) in;'

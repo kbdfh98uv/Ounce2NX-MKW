@@ -165,14 +165,21 @@ def write_pack(out,build,modules,programs,helpers,indirect=None):
     if at>MAX_FILE:raise ValueError('pack exceeds 256 MiB cap')
     cs=max(m['scratch'] for m in modules if m['role']!=VERTEX);vs=max(m['scratch'] for m in modules if m['role']==VERTEX)
     hdr=struct.pack('<8s10I32s',MAGIC if indirect is None else b'O2NMSPK2',len(modules),len(programs),n,at,*helpers,cs,vs,0 if indirect is None else indirect,build)
+    pack_hash=hashlib.sha256()
     with out.open('xb') as f:
+        def write(data):
+            f.write(data)
+            pack_hash.update(data)
+
         index=b''.join(records)+b''.join(programs)
-        f.write(hdr);f.write(sha(hdr+index));f.write(index)
+        write(hdr);write(sha(hdr+index));write(index)
         for m in modules:
-            f.write(bytes(-f.tell()%256))
-            for part in m['parts']:f.write(part)
+            padding=-f.tell()%256
+            if padding:write(bytes(padding))
+            for part in m['parts']:
+                if part:write(part)
         assert f.tell()==at
-    return n,at,cs,vs
+    return n,at,cs,vs,pack_hash.hexdigest()
 
 def file_sha(path):
     h=hashlib.sha256()
@@ -240,8 +247,8 @@ def build(manifest,capture,glsl,wrapped,uam,dest):
             fields=[limits[k] for k in ('children','payload_bytes','vertices','primitives','topology','vertex_stride','primitive_stride')]
             programs[key]=struct.pack('<3Q12I32s32s',*key,ti,mi,vi,*fields,vc['primitive_mode'],0,psha,phash)
             evidence.append(dict(task=p['task'],mesh=p['mesh'],pixel_key=p['pixel_key'],pixel_sha256=psha.hex(),pixel_entry_sha256=phash.hex(),evidence=p['evidence'],modules=[ti,mi,vi]))
-        out=stage/'shaders.mesh.pack';n,size,cs,vs=write_pack(out,buildid,b.modules,[programs[k] for k in sorted(programs)],helpers,indirect)
-        receipt=dict(schema=1,indirect_abi=spec.get('indirect_abi'),runtime_ready=False,main_build_id=buildid.hex(),pack_sha256=file_sha(out),file_bytes=size,index_bytes=n,
+        out=stage/'shaders.mesh.pack';n,size,cs,vs,pack_sha=write_pack(out,buildid,b.modules,[programs[k] for k in sorted(programs)],helpers,indirect)
+        receipt=dict(schema=1,indirect_abi=spec.get('indirect_abi'),runtime_ready=False,main_build_id=buildid.hex(),pack_sha256=pack_sha,file_bytes=size,index_bytes=n,
                      compiler_sha256=b.compiler_sha,compiled_sources=len(b.compiled),unique_modules=len(b.modules),program_count=len(programs),cs_scratch=cs,vs_scratch=vs,
                      programs=evidence,modules=[{k:(v.hex() if isinstance(v,bytes) else v) for k,v in m.items() if k!='parts'} for m in b.modules],
                      gates=['actual original program/link evidence must be reviewed','UAM physical bindings and GLSL-to-external-pixel compilation correspondence not verified','runtime loader/arena/queue and hardware certification pending'])
