@@ -29,3 +29,32 @@ Packaging requires the normal Ounce2NX toolchain and the user's own keyset. A su
 ## Evidence boundary
 
 The five IDs were transcribed from the sanitized local inventory report. The host workflow at https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48183542745 passed six synthetic tests of the verifier; those fixtures are not original game files. Actual local-dump verification, shader compilation, console execution and gameplay remain pending.
+
+
+## First Real Boot: guarded experimental loader probe
+
+The version 917504 profile now explicitly requires lazy heap setup (9728 MiB virtual reservation, 64 KiB chunks); failure stops boot instead of falling back to the real heap. No assertion of physical RAM capacity. Mesh replay is not enabled. No visual-quality patch is assumed effective.
+
+Use the existing local toolchain on Linux/WSL and your own verified dump. The existing local.ini must select the original ExeFS. Keep its sibling RomFS and your own keyset local. Run:
+
+~~~bash
+source scripts/env.sh
+python3 -I scripts/mkw_first_boot.py
+make mkw-first-boot
+~~~
+
+The new read-only preflight requires all five actual NSO IDs, the matching Product.180 marker, distinct title ID, selected numeric version and the guarded memory configuration. It optionally validates conventional pack headers, bounds, DKSH types, part ordering and fix precedence without loading the whole pack. Loader-only mode permits an absent or incomplete pack; no usable image is expected. The existing 16-entry isolated pixel pack is not a full conventional pack. For a graphics probe, add `--graphics --inventory <private-extract>/shaders.tsv` to the preflight command; this checks coverage of the provided inventory only, not completeness of original extraction or semantic correctness.
+
+For the full conventional shader build (in parallel):
+
+~~~bash
+make shader-tools
+external/shader-venv/bin/python3 -I tools/shaders/o2n_shextract.py --expect-main d00e4f399e411d0613aa8d26b1c02fef0 <exefs> <romfs> <private-extract>
+python3 -I tools/shaders/o2n_shbuild.py --profile games/mario-kart-world --pack <private-pack>/shaders.pack <private-extract> <private-work>
+~~~
+
+Retain failed.txt and extraction counters privately; review the actual NDSR member. Do not discard errors or substitute the isolated mesh fragment pack for the complete conventional pack.
+
+For packed RomFS use the existing build, host verify and staged transfer workflow in [packed RomFS implementation](../../docs/mkw/research/ounce2nx/romfs-implementation.md). Do not install or launch from incomplete transfer. Existing local movie_pack is incompatible with packed mode. After building the title and transferring the verified game modules, game.ini and assets, install the separate experimental title; launch at stock clocks and collect logs/last.log (and crash report if any) with `sdftp.py pull-logs --game games/mario-kart-world`. First acceptance is a real loader/game-entry trace, not a black-screen success. Keep Mesh activation disabled. No private data, keyset, original pack or raw logs in GitHub.
+
+This milestone is currently source/host-preflight work only; actual dump verification, package generation, SD transfer and physical boot require the private local data and hardware. Do not mark these complete based on synthetic tests.
