@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 struct tag_DkMemBlock { uint8_t *bytes; uint32_t size,flags; uint64_t gpu; };
 static uint8_t code_data[16384];static struct tag_DkMemBlock code={code_data,sizeof code_data,DkMemBlockFlags_Code,0x40000000};
@@ -84,6 +85,31 @@ void dkCmdBufDispatchCompute(DkCmdBuf c,uint32_t x,uint32_t y,uint32_t z){assert
 void dkCmdBufDispatchComputeIndirect(DkCmdBuf c,DkGpuAddr a){assert(c==cb);bool initial=indirect_test&&(!task||current==&resident[program.task].shader);assert(a==arena.addr+batch.args+(initial?64u:0u));event(dispatch(true,0));}
 void dkCmdBufBindIdxBuffer(DkCmdBuf c,DkIdxFormat f,DkGpuAddr a){assert(c==cb&&f==DkIdxFormat_Uint32);index_addr=a;}
 void dkCmdBufDrawIndexedIndirect(DkCmdBuf c,DkPrimitive p,DkGpuAddr a){assert(c==cb&&p==DkPrimitive_Triangles&&a==arena.addr+batch.args+32&&index_addr==arena.addr+batch.draw_indices);assert(graphics[0]==&resident[program.vertex].shader&&graphics[1]);check(vbuf[0],arena.addr+batch.vertices,batch.mesh_capacity*program.limits.vertices*program.limits.vertex_stride);if(program.primitive_mode){check(vbuf[1],arena.addr+batch.indices,batch.mesh_capacity*program.limits.primitives*program.limits.topology*4);check(vbuf[2],arena.addr+batch.primitives,batch.mesh_capacity*program.limits.primitives*program.limits.primitive_stride);}event('D');}
+/* Optional CPU benchmark. Fixtures and assertions are the same as the
+   regression tests. No allocation, file reads, wall waits or GPU execution
+   belong in the timed region; all selected shaders are already warm. */
+static void bench_encoder(O2nMeModules *m,O2nMeStream *stream,O2nMeDraw *draw,unsigned variant,unsigned iterations){
+    task=draw->task_key!=0;indirect_test=(variant&2)!=0;
+    draw->first_task=0;draw->tasks=indirect_test?0:3;
+    assert(o2n_mp_find(&pack,draw->task_key,draw->mesh_key,draw->pixel_key,&program));
+    assert(o2n_mesh_plan(&program.limits,indirect_test?O2N_MESH_MAX_BATCH_TASKS:draw->tasks,
+        arena.size-(indirect_test?O2N_MI_PARAMS:0),&batch));
+    if(indirect_test)dynamic_param=(O2nMbExtent){arena.addr+batch.bytes,O2N_MI_PARAMS,0};
+    const char *trace=indirect_test?(task?"FIFTPCFMPXPSFD":"FIFMPXPSFD"):(task?"FTPCFMPXPSFD":"FMPXPSFD");
+    unsigned r0=0,a0=0,i0=0,u0=0,b0=0;
+    clock_t start=0;uint32_t n;
+    for(unsigned i=0;i<=iterations;i++){
+        event_count=0;
+        if(indirect_test)assert(o2n_me_indirect(m,stream,draw,input));
+        else assert(o2n_me_batch(m,stream,draw,&n)&&n==batch.tasks);
+        assert(!strcmp(events,trace));
+        if(!i){r0=reads;a0=allocs;i0=shader_inits;u0=uploads;b0=bind_calls;start=clock();}
+    }
+    clock_t end=clock();
+    assert(start!=(clock_t)-1&&end!=(clock_t)-1&&end>=start);
+    assert(reads==r0&&allocs==a0&&shader_inits==i0&&uploads==u0+iterations);
+    printf("%.6f %u %s\n",1e9*(double)(end-start)/CLOCKS_PER_SEC/iterations,bind_calls-b0,events);
+}
 static uint8_t *read_file(const char *path,uint32_t *n){FILE*f=fopen(path,"rb");assert(f);assert(!fseek(f,0,SEEK_END));long len=ftell(f);assert(len>0&&len<INT32_MAX);rewind(f);uint8_t*b=malloc((size_t)len);assert(b&&fread(b,1,(size_t)len,f)==(size_t)len);fclose(f);*n=(uint32_t)len;return b;}
 static void expect(O2nMeModules*m,O2nMeStream*s,O2nMeDraw*d){
     uint32_t n=0;task=d->task_key!=0;first_task=d->first_task;
@@ -223,7 +249,7 @@ static void sync_tests(O2nMeModules*m,O2nMeStream*s,O2nMeDraw*d) {
     assert(o2n_ma_discard(&a));memset(resident,0,sizeof resident_store);o2n_me_invalidate(s);assert(o2n_ma_fini(&a));
 }
 int main(int argc,char**argv){
-    assert(argc==9);file=read_file(argv[1],&file_bytes);uint32_t epn,edn;uint8_t*ep=read_file(argv[2],&epn),*ed=read_file(argv[3],&edn);
+    assert(argc==9||argc==10);file=read_file(argv[1],&file_bytes);uint32_t epn,edn;uint8_t*ep=read_file(argv[2],&epn),*ed=read_file(argv[3],&edn);
     uint32_t evn;uint8_t*ev=read_file(argv[4],&evn);
     uint64_t tk=strtoull(argv[5],0,16),mk=strtoull(argv[6],0,16),dk=strtoull(argv[7],0,16);
     unsigned mode=(unsigned)strtoul(argv[8],0,10);uint8_t build[32];memcpy(build,file+48,32);
@@ -235,7 +261,14 @@ int main(int argc,char**argv){
     assert(o2n_mp_find(&pack,0,dk,12,&program));assert(o2n_me_pixel(&direct,&program,&pixel,0,ed,edn));
     O2nMbStage state={0};O2nMbPrivate priv={0};O2nMeDraw draw={tk,mk,11,100,256,512,arena,&state,&state,&priv,&priv,&p};
     unsigned before=reads;uint32_t n=99;
-    if(mode==10||mode==11){
+    if(mode>=13&&mode<=16){
+        assert(argc==10);
+        unsigned long iterations=strtoul(argv[9],NULL,10);
+        assert(iterations>=1&&iterations<=10000000);
+        if(mode&1){draw.task_key=0;draw.mesh_key=dk;draw.pixel_key=12;draw.pixel=&direct;draw.task_state=NULL;draw.task_private=NULL;}
+        bench_encoder(&modules,&stream,&draw,mode-13,(unsigned)iterations);
+    }
+    else if(mode==10||mode==11){
         assert(o2n_mp_find(&pack,tk,mk,11,&program));
         const O2nMeResident *r=o2n_me_module(&modules,program.task);
         if(mode==10)assert(!r&&!allocs&&!uploads&&!shader_inits);

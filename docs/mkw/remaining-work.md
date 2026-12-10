@@ -253,3 +253,12 @@ The second direct rectangle variant is also included, giving 12 nonempty checks 
 Physical first nonempty geometry milestone: original direct tuple passed 1 and 2 rectangles against CPU and raster oracle. Full-capacity case stopped at a diagnostic index-domain mismatch; v0.1.3 corrects the bound without changing production shaders, and adds a regression. Remaining nonempty cases still open.
 
 Physical v0.1.3 passed 100/100 including all 12 nonempty rectangle cases. v0.1.4 adds four remaining direct tuples (24 new nonempty cases) with distinct resources and geometry oracles; physical results pending. Paired nonempty fixtures on Switch and actual game resource ABI remain open. The synthetic host raster test in `tests/shaders/test_mesh_vertex_gl.py` checks task payload routing across zero-, one- and two-child tasks, both index modes and the entire 64×64 output. This does not validate the original paired shader binaries or Switch execution.
+
+### Host command-encoding benchmark
+
+On a Linux PC, set `O2N_DEKO_INCLUDE` to the directory containing
+`deko3d.h`, then run `python3 tests/shaders/bench_mesh_exec.py`. It reports
+median CPU nanoseconds per warm draw, raw samples, binding counts and command
+traces for direct and indirect draws, with and without a task shader. Use the
+same machine, toolchain and draw count when comparing checkouts. The workload
+uses synthetic shaders and a mock driver: it measures neither GPU time nor FPS.
