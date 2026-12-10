@@ -41,3 +41,7 @@ The upstream snapshots report results on PC/Mac; none establishes gameplay, memo
 [PACGA evidence](pacga.md): native compatibility mix, actual SDK context-use observations, full current C scan and successful host apply on all five local 1.8.0 NSOs. Physical validation remains pending.
 
 - [Key local research index (2026-12-08)](local-research-2026-12-08.md): private archive fingerprint, shader census and incomplete CPU research, with explicit limitations.
+
+## Physical MKW evidence
+
+[2026-12-10 first physical guest execution](../first-boot-2026-12-10.md) supersedes the earlier pending-boot status: local identity, packed RomFS, lazy heap and initial guest execution were demonstrated on Switch V1. Current failure is a null-pointer data abort in MAIN; no gameplay yet. Historical source studies retain their original scope.

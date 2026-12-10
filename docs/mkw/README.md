@@ -2,11 +2,13 @@
 
 ## First boot status (2026-12-10)
 
-The private audit recorded five matching NSOs and 15 verified segment hashes. The owner reported 124/124 cases on stock Switch V1 in the standalone Direct Mesh harness, including nonempty fixtures for all six direct tuples. The 16 paired Task+Mesh tuples still need physical runs with nonempty output. The real executable has yet to run on Switch V1. [Private-input and hardware evidence](remaining-work.md)
+**Physical guest execution achieved.** Owner-provided local preflight, transfer transcript and console log establish five verified NSOs / 15 segment hashes, successful NSP generation and install, a 23,500,548,960-byte packed RomFS (six SHA-256-verified parts), runtime instruction/lazy-memory/GPU self-tests, original RTLD execution (first QueryMemory SVC), original MAIN initialization, guest RomFS reads, and NVN device initialization. See [first physical boot report](first-boot-2026-12-10.md).
 
-Follow the [first-boot commands](../../games/mario-kart-world/README.md#first-real-boot-guarded-experimental-loader-probe) to build the runtime and stage the verified ExeFS, packed image and experimental title together. A `guest execution: first SVC` log line is evidence of guest execution. Gameplay and frame rate require a separate physical result.
+The current blocker is a data abort at `main+0x69c020`, LR `main+0xe5bf80`, FAR `0x20`, with X9 zero. The producer of the null pointer is not identified. The loader-only run had no conventional shader pack; no useful game image, menu, race or FPS is demonstrated. Diagnose the actual failure first, with shader work in parallel.
 
-## Initial status snapshot (2026-12-08)
+The independent standalone Direct Mesh harness passed 124/124 cases on Switch V1; 16 paired nonempty Task+Mesh tuples remain pending. This does not certify game Mesh replay. Follow the [first-boot commands](../../games/mario-kart-world/README.md#first-real-boot-guarded-experimental-loader-probe) and [remaining work](remaining-work.md).
+
+## Initial status snapshot (2026-12-08; historical, superseded above)
 
 Upstream baseline: Ounce2NX v0.1.3, commit 77a4656. Fork implementations include packed RomFS, mandatory lazy mode and kernel telemetry, BAHS/NDSR extraction work, native CASP lowering and PACGA compatibility lowering. The actual five local NSOs are reported to pass the current C classifier and host apply with zero recognized unsupported instructions; see [PACGA evidence](research/pacga.md).
 
@@ -77,7 +79,7 @@ Next, use the existing build, shader extraction/build and transfer workflow in [
 
 Switch V1, 4 GB physical memory, stock clocks first; record actual available application memory. Overclock is optional and must be reported separately. Try low render resolution (upstream supports 704x396, 576x324 and 448x252), texture caps and 30 FPS only when settings actually affect the game. A race must start, accept steering/acceleration, render useful gameplay, play through to results and avoid a crash or OOM. Report FPS, frametime, peak committed CPU/GPU memory if measurable, resolution, clocks, runtime commit and shader status. Repeat at least once if time permits. Missing telemetry is explicitly unknown. Open-world and full mode coverage are follow-up work.
 
-## Initial evidence ledger (2026-12-08)
+## Initial evidence ledger (2026-12-08; historical, see current report above)
 
 | Item | Status |
 | --- | --- |
@@ -99,8 +101,8 @@ Mesh/task follow-up: [Meshlet Native Compatibility](research/shaders/Meshlet-Nat
 
 ## Mesh hardware certification handoff
 
-A standalone synthetic Maxwell diagnostic now links the production mesh encoder and arena. See [build/run and evidence](research/shaders/mesh-hardware-certification.md). It does not change the rolling game boot blocker, enable NVN mesh replay, or establish hardware compatibility. The [Switch cross-build](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933) passed and uploaded an artifact; physical Switch execution remains pending.
+A standalone synthetic Maxwell diagnostic now links the production mesh encoder and arena. See [build/run and evidence](research/shaders/mesh-hardware-certification.md). It does not change the rolling game boot blocker, enable NVN mesh replay, or establish hardware compatibility. The [Switch cross-build](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933) passed and uploaded an artifact; the later standalone Direct Mesh physical result is 124/124; paired nonempty cases and game activation remain pending.
 
 ## Real MKW mesh pack handoff
 
-[Targeted real-pack workflow](research/shaders/mesh-real-pack.md): retains original BAHS variation evidence and checks exact pixel compilation provenance. Owner's census points to one Drive shader archive; actual archive and original main NSO are still needed. No real game pack or activation claimed.
+[Targeted real-pack workflow](research/shaders/mesh-real-pack.md): retains original BAHS variation evidence and checks exact pixel compilation provenance. Owner's census points to one Drive shader archive; the later private offline pack has been built, but full conventional coverage, physical shader validation and activation remain pending.

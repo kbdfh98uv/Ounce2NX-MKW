@@ -21,3 +21,7 @@ texture_size = 512
 ```
 
 Disable video capture in settings. Render and texture settings only affect paths actually supported by the engine; a 512 cap does not trim virtual terrain. Use genuine 30 FPS game timing, not merely a presentation cap. Start with stock clocks. No new heap or swap implementation. P03/P04 remain open until physical high-water, sparse mapping and actual race data are collected.
+
+## Actual hardware result — 2026-12-10
+
+The required 9,728 MiB virtual reservation with 64 KiB chunks succeeded. Fault/resume, commit/release, reclaim and own-memory reclaim tests passed. Sampled kernel used/free MiB: 129/3155 before load, 217/3067 after module mapping and heap setup, 273/3011 at guest entry, 288/2996 at stop (3,285 MiB reported total). Guest requested 8,170 MiB heap; 249 chunks, about 15 MiB upper-bound coverage at stop. Runtime heap high-water 41,604 KiB; final kernel system resource 356/32,768 KiB. These are early-run samples, not gameplay fit or exact instantaneous peaks. Sparse GPU pool and GPU readback self-tests passed; terrain, shader residency and racing workload remain untested. See [physical report](../../first-boot-2026-12-10.md).

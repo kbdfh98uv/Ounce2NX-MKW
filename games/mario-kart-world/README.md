@@ -28,7 +28,7 @@ Packaging requires the normal Ounce2NX toolchain and the user's own keyset. A su
 
 ## Evidence boundary
 
-The five IDs were transcribed from the sanitized local inventory report. The host workflow at https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48183542745 passed six synthetic tests of the verifier; those fixtures are not original game files. Actual local-dump verification, shader compilation, console execution and gameplay remain pending.
+The five IDs were transcribed from the sanitized local inventory report. The host workflow at https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48183542745 passed six synthetic tests of the verifier; those fixtures are not original game files. Actual local deep preflight and physical guest execution subsequently passed; see [hardware report](../../docs/mkw/first-boot-2026-12-10.md). Full shader pack and gameplay remain pending.
 
 
 ## First Real Boot: guarded experimental loader probe
@@ -77,6 +77,6 @@ python3 -I scripts/sdftp.py --via /path/to/sd pull-logs --game games/mario-kart-
 
 `guest execution: first SVC` identifies the first observed system call from guest code by module and offset. If the call is never reached, `last.log` provides the last completed boot checkpoint.
 
-This milestone is currently source/host-preflight work only; actual dump verification, package generation, SD transfer and physical boot require the private local data and hardware. Do not mark these complete based on synthetic tests.
+The owner completed actual dump verification, package generation, SHA-256-verified SD transfer and physical guest execution on 2026-12-10. The first SVC and original MAIN initialization were observed, followed by a data abort at `main+0x69c020`. See the [hardware report](../../docs/mkw/first-boot-2026-12-10.md). Reuse the verified packed image for a runtime-only correction if the image format and profile are unchanged; no need to rebuild or recopy the entire RomFS. No playable build is claimed.
 
 For the ExeFS-only audit, run `python3 -I scripts/mkw_exefs_audit.py <exefs>`.

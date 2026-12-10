@@ -14,7 +14,7 @@
 </div>
 
 > [!IMPORTANT]
-> **Mario Kart World is not playable in this fork yet.** A version-locked 1.8.0 identity profile is now committed, but it still needs verification against the original local dump. There is no verified boot, installed playable build, gameplay demonstration or measured frame rate. This repository contains experimental compatibility code and research, not a ready-to-play port.
+> **First physical guest execution verified (2026-12-10); Mario Kart World is not playable yet.** The owner installed the experimental 1.8.0 title on Switch V1. Original RTLD and MAIN code executed, read the packed RomFS and entered graphics initialization before a data abort at `main+0x69c020`. No menu, useful game image, race or measured FPS yet. See the [sanitized hardware report](docs/mkw/first-boot-2026-12-10.md).
 
 ## What is Ounce2NX-MK?
 
@@ -28,17 +28,17 @@ No game data is distributed. The project requires a user's own legally obtained 
 
 | Component | Implementation | Evidence |
 | --- | --- | --- |
-| ARM64 CASP family | Implemented: all eight forms | [Host model tests](docs/mkw/research/casp.md); hardware pending |
-| ARM64 PACGA | Native compatibility mix implemented | [Actual NSO scan](docs/mkw/research/pacga.md): 58 SDK sites, zero recognized unsupported words across five modules; hardware pending |
-| Large RomFS | Optional packed image backend | [Portable tests](docs/mkw/research/ounce2nx/romfs-implementation.md); console pending |
-| Memory management | Lazy heap guard and physical telemetry added | [Partial integration](docs/mkw/research/ounce2nx/memory-implementation.md); terrain residency unresolved |
-| Shader extraction | BAHS reader, SARC traversal, stage census | [Synthetic host tests](docs/mkw/research/shaders/BAHS-implementation.md); [Local census](docs/mkw/research/local-inventory-180.md): 11,565 all-stage unique keys; [NDSR reader integrated](docs/mkw/research/shaders/NDSR-implementation.md), real pack pending |
-| Ampere → Maxwell | Existing offline translator retained | [Research](docs/mkw/research/shaders/README.md); MKW compilation pending |
+| ARM64 CASP family | Implemented: all eight forms | [Host model tests](docs/mkw/research/casp.md); runtime instruction self-test passed on console; exhaustive CASP contention pending |
+| ARM64 PACGA | Native compatibility mix implemented | [Actual NSO scan](docs/mkw/research/pacga.md): 58 SDK sites, zero recognized unsupported words across five modules; runtime self-test passed, actual PACGA context semantics pending |
+| Large RomFS | Optional packed image backend | [Portable tests](docs/mkw/research/ounce2nx/romfs-implementation.md); actual 6-part image mounted and guest reads succeeded |
+| Memory management | Lazy heap guard and physical telemetry added | [Early hardware evidence](docs/mkw/first-boot-2026-12-10.md): lazy heap and reclaim self-tests passed; 288 MiB sampled used at stop; race residency unresolved |
+| Shader extraction | BAHS reader, SARC traversal, stage census | [Synthetic host tests](docs/mkw/research/shaders/BAHS-implementation.md); [Local census](docs/mkw/research/local-inventory-180.md): 11,565 all-stage unique keys; [NDSR reader integrated](docs/mkw/research/shaders/NDSR-implementation.md), actual NDSR extraction/translation demonstrated; full conventional pack pending |
+| Ampere → Maxwell | Existing offline translator retained | [Research](docs/mkw/research/shaders/README.md); partial offline MKW compilation demonstrated; full pack and GPU fidelity pending |
 | Mesh / task shaders | Synthetic task-to-pixel pipeline, bounded fenced arena, revisioned resource banks, lazy conventional state restoration Maxwell synchronization policy and opt-in GPU-sanitized indirect records; NVN2 replay/service integration at source level, actual mesh drawing disabled | [Meshlet Native Compatibility](docs/mkw/research/shaders/Meshlet-Native-Compatibility.md) |
-| MKW 1.8.0 profile | Versioned identity profile committed; real-dump verification pending | [Profile and verifier](games/mario-kart-world/README.md); [six synthetic CI tests](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48183542745) |
-| Boot, gameplay and performance | Not verified | No Switch 1 measurement |
+| MKW 1.8.0 profile | Versioned identity profile; actual local deep preflight passed (5 modules, 15 segments) | [Profile and verifier](games/mario-kart-world/README.md); [six synthetic CI tests](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48183542745) |
+| Boot, gameplay and performance | Guest execution verified; initialization crash; gameplay not verified | [Physical log summary](docs/mkw/first-boot-2026-12-10.md); no FPS result |
 
-**Current focus:** run the committed profile verifier against the original 1.8.0 ExeFS/RomFS, then validate the integrated NDSR reader on the actual package. The profile's five full Build IDs come from the [sanitized local inventory report](docs/mkw/research/local-inventory-180.md); CI tests only synthetic fixtures. The full Switch runtime cross-build and standalone synthetic Mesh NRO cross-build have passed, but physical console execution, shader compilation and gameplay remain untested.
+**Current focus:** diagnose the null-pointer load at `main+0x69c020` after the guest NVN device initializes. Trace the object's producer and actual SDK/NVN2 ABI; do not bypass the fault. In parallel, complete the private conventional shader pack. Direct Mesh standalone fixtures passed 124/124; 16 paired nonempty Task+Mesh tuples and game activation remain pending. [Remaining work](docs/mkw/remaining-work.md).
 
 See the [development guide](docs/mkw/README.md) and [fork change history](docs/mkw/changelog.md) for the evidence behind these entries.
 
@@ -69,8 +69,8 @@ The current memory work is not a guarantee that MKW fits in 4 GB. The current sh
 This section is for developers, not an installation guide for a playable MKW release.
 
 ```bash
-git clone https://github.com/kbdfh98uv/Ounce2NX-MK.git
-cd Ounce2NX-MK
+git clone https://github.com/kbdfh98uv/Ounce2NX-MKW.git
+cd Ounce2NX-MKW
 ```
 
 Use Linux or WSL2 and follow the [toolchain setup](docs/building.md). For contributors with their own verified dump, see the [local analysis workflow](docs/mkw/research/shaders/BAHS-implementation.md).
@@ -94,6 +94,7 @@ These checks do not establish a successful Switch cross-build or a playable race
 
 | Start here | What you will find |
 | --- | --- |
+| [First physical boot report](docs/mkw/first-boot-2026-12-10.md) | Verified milestones, crash triage, reproduction and limits |
 | [Development guide](docs/mkw/README.md) | Current blocker, repository layout, acceptance criteria |
 | [Fork change history](docs/mkw/changelog.md) | Changes specific to this fork |
 | [Research library](docs/mkw/research/README.md) | Source comparisons and technical findings |

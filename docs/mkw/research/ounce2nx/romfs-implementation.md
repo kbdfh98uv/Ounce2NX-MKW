@@ -1,6 +1,6 @@
 # Packed RomFS implementation — 2026-12-07
 
-Implementation commit 8b097f8026a2dfdbcdbc296ed8045659d570c806. P01 has a code-level solution in packed mode; **not closed on hardware**. P02 has no measured Switch memory result yet.
+Implementation commit 8b097f8026a2dfdbcdbc296ed8045659d570c806. P01 packed mode has now passed actual image mount and initial guest reads on Switch V1 (2026-12-10). P02 has initial memory telemetry, but complete asset streaming, race memory and performance are not certified. See [physical report](../../first-boot-2026-12-10.md).
 
 ## Contract
 
@@ -50,4 +50,8 @@ python3 -I scripts/sdftp.py --via /path/to/card push-romfs-image games/mario-kar
 
 The command checks dump module identity against profile, numeric image version and incompatible options. It verifies the local image and performs full SHA-256 checks for every transferred file in a sibling staging directory, then renames to romfs/.o2n-packed. It refuses to replace an existing active packed image or movies.pack, and refuses unexpected staging files. Keep the game closed; if the card backend cannot rename folders use manual copy and verify before launch. Existing push-romfs refuses to upload loose assets over active packed mode. Does not delete old loose assets or existing active data. GUI automation not integrated yet.
 
-LocalCard temporary-directory smoke test passed: copied and verified synthetic 600-byte image, staging disappeared, final manifest verification passed, repeat publish refused, wrong version refused. FTP/MTP and real SD remain untested.
+LocalCard temporary-directory smoke test passed: copied and verified synthetic 600-byte image, staging disappeared, final manifest verification passed, repeat publish refused, wrong version refused. FTP/MTP remain untested; actual FAT32 SD transfer and initial physical guest reads subsequently passed.
+
+## Actual hardware result — 2026-12-10
+
+The owner built 206,202 files and 124 directories (including root), 23,500,548,960 bytes, six parts (five 4,294,901,760-byte parts and one 2,026,040,160-byte part). Host verification and all SD copy SHA-256 checks passed. The runtime mounted the image with no loose walk and guest IStorage reads returned success for the header, metadata and a file-region read. This verifies early serving, not exhaustive cross-boundary, concurrent, failure or race asset tests. See [report](../../first-boot-2026-12-10.md).

@@ -1,10 +1,10 @@
 # Mario Kart World 1.8.0 — remaining work and acceptance checklist
 
-**Status snapshot:** 2026-12-08  
+**Status snapshot:** 2026-12-10  
 **Target:** Mario Kart World 1.8.0 on stock Nintendo Switch V1 (Maxwell GPU, Cortex-A57, 4 GB physical RAM).  
 **Primary acceptance goal:** complete one race from menu to results without a crash or out-of-memory failure. A stable 30 FPS is a target, not a demonstrated result.
 
-This is the consolidated engineering backlog. It deliberately separates **implemented**, **host-tested**, **cross-built**, **console-tested**, and **gameplay-verified** work. A parser test, synthetic GPU test, successful NRO link, or host-side scan must never be described as proof that MKW runs.
+This is the consolidated engineering backlog. It deliberately separates **implemented**, **host-tested**, **cross-built**, **console-tested**, and **gameplay-verified** work. A parser test, synthetic GPU test, successful NRO link, or host-side scan must never be described as proof of game execution. The first physical guest run is now documented separately from gameplay.
 
 ## Status vocabulary
 
@@ -25,7 +25,7 @@ The checkboxes below are open work items, not claims that every listed feature i
 - scripts/verify_mkw_identity.py checks the profile table, all five local NSO headers, the main.npdm program ID (to prevent reusing the game's own ID), and the Product.180 marker in the sibling RomFS. It does not infer the update version from the source directory name.
 - The [MKW profile identity workflow](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48183542745) passed public-tree validation and six synthetic host tests. These fixtures verify the checker logic; they do not validate the original game files.
 - The earlier Mesh certification helper collision was fixed by renaming u32 to read_le32 in commit [4b57363](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/4b57363c133316d8f3ef35105305d8774cd2ca6e). The follow-up [Mesh certification workflow](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933) completed successfully and uploaded the standalone synthetic NRO artifact.
-- No actual MKW boot, menu, race, memory fit or FPS result on Switch V1 has been demonstrated. The profile currently has no game-specific patches or compiled MKW shader pack.
+- Actual deep local preflight and first physical guest execution passed: see [hardware report](first-boot-2026-12-10.md). Original MAIN reached graphics initialization, then data-aborted at `main+0x69c020` (FAR `0x20`, X9 zero). No usable game image, menu, race, gameplay memory fit or FPS result. Conventional shader pack absent in this run.
 
 Relevant implementation/evidence: [project status](README.md), [local 1.8.0 inventory](research/local-inventory-180.md), [identity reference](research/identity.md), [profile verifier](../../scripts/verify_mkw_identity.py), [memory implementation](research/ounce2nx/memory-implementation.md), [packed RomFS](research/ounce2nx/romfs-implementation.md), [Mesh hardware certification](research/shaders/mesh-hardware-certification.md).
 
@@ -38,9 +38,9 @@ Relevant implementation/evidence: [project status](README.md), [local 1.8.0 inve
 - [x] Pin all five full 32-byte NSO Build IDs: main, rtld, sdk, subsdk0 and subsdk1, based on the sanitized local inventory report.
 - [x] Add scripts/verify_mkw_identity.py to compare profile metadata, the five NSO headers, main.npdm's program ID and the Product.180 RomFS marker.
 - [x] Add six synthetic host tests and a dedicated CI workflow; public-tree check and all six tests pass.
-- [ ] Run the verifier against the original local 1.8.0 ExeFS and its sibling RomFS; retain the sanitized output.
-- [ ] Confirm the local ExeFS/RomFS pair is the intended dump and the five full Build IDs match it.
-- [ ] Build and package the profile through the normal project scripts; install it on the target console and retain sanitized build/install logs.
+- [x] Run the verifier against the original local 1.8.0 ExeFS and its sibling RomFS; retain the sanitized output.
+- [x] Confirm the local ExeFS/RomFS pair is the intended dump and the five full Build IDs match it.
+- [x] Build and package the profile through the normal project scripts; install it on the target console and retain sanitized build/install logs.
 - [ ] Review every future game-specific patch against the exact module Build ID, offset convention, expected original instruction, replacement instruction, reason, provenance and test evidence.
 - [ ] Keep local configuration, game dumps, extracted code, generated title data and proprietary assets out of the public repository.
 
@@ -51,10 +51,11 @@ Relevant implementation/evidence: [project status](README.md), [local 1.8.0 inve
 - [x] CI built the complete game runtime (`o2n-game.nso` and `o2n-game.npdm`) on commit `2ae0a5a`.
 - [x] Rename the colliding `u32` helper to `read_le32` in commit `4b57363`.
 - [x] Follow-up CI built the standalone Mesh certification NRO and published the mesh-cert-switch-v1 artifact (run 48181454933).
-- [ ] Run runtime self-tests on physical Switch V1 and retain logs.
-- [ ] Verify title launch, runtime entry, loader, module mapping, relocations, and transition into the game's entry point.
-- [ ] Capture the first real boot failure with module, operation, result code, and relevant bounded diagnostics.
-- [ ] Verify crash reporting, log retrieval, and clean failure paths when a required feature is unavailable.
+- [x] Run runtime self-tests on physical Switch V1 and retain logs.
+- [x] Verify title launch, runtime entry, loader, module mapping, relocations, and transition into the game's entry point.
+- [x] Capture the first real boot failure with module, operation, result code, and relevant bounded diagnostics.
+- [x] Capture crash diagnostics and retrieve the console log for this failure.
+- [ ] Verify clean failure paths for other missing required features.
 - [ ] Re-run the full CI and host test suite after each change; distinguish a runtime build from a game boot.
 
 **Acceptance:** the actual 1.8.0 title reaches the game's entry point on stock Switch V1 with no unresolved loader or patch failure.
@@ -78,12 +79,13 @@ Implemented work includes CASP and PACGA compatibility lowering, but host eviden
 
 ## RomFS and asset streaming
 
-The local inventory reports 206,202 files, 123 directories, and 23,483,877,087 bytes (21.871 GiB). The packed-image writer/reader path has portable tests; physical SD/runtime behavior is not certified.
+The local inventory reports 206,202 files, 123 directories, and 23,483,877,087 bytes (21.871 GiB). The actual image has 206,202 files, 124 directories including root, 23,500,548,960 bytes including layout/metadata and six parts. Host and SD SHA-256 verification passed, and console guest reads succeeded. Full access-pattern and race validation remain open.
 
-- [ ] Cross-build the packed RomFS runtime path as part of the full Switch runtime (the latest runtime CI build includes these sources, but no console mount/read result exists).
-- [ ] Build a packed image from the verified 1.8.0 RomFS and run the full host verifier.
-- [ ] Transfer the multi-part image to the actual SD card using the staging/verification workflow.
-- [ ] Mount the image on Switch V1 and read files at the beginning, middle, end, and across part boundaries.
+- [x] Cross-build the packed RomFS runtime path; physical mount and successful guest reads observed.
+- [x] Build a packed image from the verified 1.8.0 RomFS and run the full host verifier.
+- [x] Transfer the multi-part image to the actual SD card using the staging/verification workflow.
+- [x] Mount the actual packed image on Switch V1; successful guest reads include header and high logical offsets.
+- [ ] Explicitly certify beginning/middle/end and cross-part reads, including race assets.
 - [ ] Test large files, short reads, EOF, zero-length files, missing files, and malformed/mismatched manifests.
 - [ ] Exercise simultaneous read requests and repeated open/close cycles; verify handles and buffers remain valid.
 - [ ] Measure SD throughput, latency, peak resident memory, and metadata allocation on hardware.
@@ -97,13 +99,15 @@ The local inventory reports 206,202 files, 123 directories, and 23,483,877,087 b
 
 The current lazy heap configuration is a foundation, not proof that a Switch 1 can hold MKW. The configured 9,728 MiB virtual reservation is not 9,728 MiB of physical RAM.
 
-- [ ] Run lazy heap setup, fault/commit, reclaim, and remap self-tests on Switch V1.
-- [ ] Record kernel memory totals/free/used, system-resource usage, guest committed pages, runtime heap, GPU pools, shader code, queue scratch, and staging separately.
+- [x] Run lazy heap setup, fault/commit, reclaim, and remap self-tests on Switch V1.
+- [x] Record early boot/failure kernel, system-resource, lazy heap, runtime heap and GPU telemetry (no shader pack).
+- [ ] Extend accounting to real shader residency and game workload staging.
 - [ ] Measure peaks at boot, menu, course loading, race, results, and repeated transitions. Current periodic samples are not exact instantaneous peaks.
 - [ ] Verify that reclaim never frees guest pages or GPU resources still in use.
 - [ ] Test allocation failure and recovery paths under real memory pressure.
 - [ ] Determine the actual MKW terrain/tile, texture, mip, render-target, command, shader-code, and queue-scratch working sets.
-- [ ] Validate sparse GPU virtual-pool mapping, page sizes, remapping, depth storage, readback, and CPU/GPU cache coherency on Maxwell hardware.
+- [x] Run built-in sparse GPU virtual-pool, remapping, depth and readback self-tests on physical Maxwell.
+- [ ] Validate real game mappings, resource lifetime and cache coherency during gameplay.
 - [ ] Establish explicit budgets and safe eviction rules for textures, terrain tiles, transient geometry, shader code, and staging.
 - [ ] Implement asset streaming/LOD or residency changes only from measured evidence and verified game behavior.
 - [ ] Do not use SD swap, arbitrary live-buffer eviction, unsafe synchronization shortcuts, or misleading memory clamps as substitutes for a real memory plan.
@@ -222,11 +226,11 @@ Performance patches come after correctness and must preserve simulation timing.
 
 The next concrete actions, based on current evidence, are:
 
-1. Run scripts/verify_mkw_identity.py against the actual local 1.8.0 ExeFS/RomFS and retain the sanitized report.
-2. Run the synthetic Mesh certification NRO on physical Switch V1 and record the result; do not enable real game Mesh/Task replay based on CI alone.
-3. Validate the actual NDSR container and reconcile the shader inventory.
-4. Build the conventional shader pack and begin console validation of the runtime, packed RomFS and memory foundations.
-5. Capture the first actual MKW boot, then work from the earliest reproducible blocker.
+1. Investigate `main+0x69c020` and its producer/caller chain in the exact verified MAIN; determine why X9 is null, including SDK/NVN2 ABI and service-result hypotheses.
+2. Implement and host-test a semantics-preserving correction; add bounded diagnostics if the cause remains uncertain. Do not skip the fault or return fabricated success.
+3. Cross-build a new runtime, regenerate the small experimental NSP and run the next physical probe using the existing verified SD image if compatible.
+4. In parallel, finish conventional shader extraction/compilation, bank 24 binding and HMMA numerical validation; keep shader binaries private.
+5. Continue toward menu and a complete offline race; paired Mesh/Task fixtures and game activation remain separate gates.
 
 Update this document when evidence changes. A checkbox is closed only when its acceptance evidence exists in the repository or in a referenced sanitized hardware report.
 
@@ -273,3 +277,7 @@ Actual agl SARC supplied and NDSR blocker fixed: bounded opaque data tag 9/a pai
 - Downloaded and verified public source/compiler artifacts from run 48547216199. Actual portable translator selftests PASS. Patched local extractor blob 04c0939e81140049f4e34ce59284e5d3a92107d8 matches main. Exact extraction CLI on supplied ExeFS main and agl SARC produced 3,964 keys (494 VS, 3,329 PS, 141 CS), 3,836 conventional programs; 36 NDSR keys (30 CS/3 VS/3 PS). The rest of the RomFS remains unavailable here.
 - Actual offline NDSR translation 36/36. All six graphics modules compiled; conventional pack writer drops five bank-24 constant bindings, so compilation is not usable graphics certification. Actual 30 CS contain the same generated HMMA.16816 helper and 144/192/240/288 call sites. Three baseline UAM compiles reported 141,056–141,569 temporaries, beyond the 65,472 TGSI guard. Interrupted remaining baseline compiles are not counted as failures or successes.
 - One representative 288-call compute: experimental vectorized helper reduces TGSI temporaries from 141,539 to 73,211 (still rejected); lane-relative fixed-eight-iteration loop compiles to valid DKSH (361,984 bytes, 102 GPRs, 2,048 bytes/warp scratch, 16 KiB shared, local size 128). The loop preserves per-component FMA order, original dedicated shared scratch stores and two fences in source; numerical equivalence on GPU and actual Ampere HMMA semantics still require independent tests. Added opt-in strict-fingerprint helper tool and synthetic regressions; default translator, UAM, runtime and production packs unchanged. This candidate is not an activation receipt. Next shader gates: test remaining 29 compute candidates and physical numerical fidelity, trace bank 24 ABI instead of dropping bindings, then full conventional pack with private RomFS. No full game boot or FPS result.
+
+## Physical first boot — 2026-12-10
+
+See [sanitized report](first-boot-2026-12-10.md). Guest execution and initial packed RomFS reads are closed as observed milestones, not full boot-to-menu or gameplay certification. Initial crash triage is the rolling runtime priority.
