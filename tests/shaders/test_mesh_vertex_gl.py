@@ -45,8 +45,8 @@ class Raster(GL):
         self.glBindBuffer(0x8893,b['output']);self.glBindBuffer(0x8f3f,b['args'])
         self.glDrawElementsIndirect(4,0x1405,P(32));self.glFinish()
         assert self.glGetError()==0
-    def pixel(self,x,y):
-        data=(C.c_ubyte*4)();self.glReadPixels(x,y,1,1,0x1908,0x1401,data);return list(data)
+    def pixels(self):
+        data=(C.c_ubyte*(64*64*4))();self.glReadPixels(0,0,64,64,0x1908,0x1401,data);return bytes(data)
 
 
 class RasterTest(unittest.TestCase):
@@ -58,46 +58,78 @@ class RasterTest(unittest.TestCase):
     def tearDownClass(cls):cls.gl.close()
     def pipeline(self,primitive):
         gl=self.gl;t=isbe.layout(*fixture(kind=6));m,_=mesh(primitive)
-        ts,tc=w.wrap(body(t,'if (gl_LocalInvocationIndex==0u) shared_memory[5]=shared_memory[0]==100u?0u:1u;'),t,refl(t))
-        out=m['stage_memory'][2]//4;pr=m['stage_memory'][3]//4;pb=m['primitive_base']//4
+        # Tasks 100 and 103 are holes; tasks 101 and 102 emit 2 and 1
+        # children. Every rendered rectangle depends on both payload and ID.
+        ts,tc=w.wrap(body(t,'''if (gl_LocalInvocationIndex==0u) {
+            uint id=shared_memory[0];
+            shared_memory[5]=id==101u?2u:(id==102u?1u:0u);
+            shared_memory[6]=id==101u?8u:36u;
+            shared_memory[7]=id==101u?17u:169u;
+        }'''),t,refl(t))
+        inp=m['stage_memory'][1]//4;out=m['stage_memory'][2]//4;pr=m['stage_memory'][3]//4;pb=m['primitive_base']//4
         code=f'''uint lane=gl_LocalInvocationIndex;
+        uint child=shared_memory[{inp}u];
         if (lane<4u) {{
             float x = (lane==1u || lane==2u)?1.0:0.0;
             float y = lane>=2u?1.0:0.0;
-            shared_memory[{out}u+lane]=floatBitsToUint(x*1.5-0.75);
-            shared_memory[{out+32}u+lane]=floatBitsToUint(y*1.5-0.75);
+            shared_memory[{out}u+lane]=floatBitsToUint((8.0+28.0*float(child)+20.0*x)/32.0-1.0);
+            shared_memory[{out+32}u+lane]=floatBitsToUint((float(shared_memory[{inp+2}u])+20.0*y)/32.0-1.0);
             shared_memory[{out+64}u+lane]=0u;
             shared_memory[{out+96}u+lane]=floatBitsToUint(1.0);
             shared_memory[{out+128}u+lane]=floatBitsToUint(x);
             shared_memory[{out+160}u+lane]=floatBitsToUint(y);
         }}
         if(lane==0u){{shared_memory[{pr}u]=2u<<24u;shared_memory[{pr+1}u]=0x00020100u;shared_memory[{pr+2}u]=0x00000302u;}}'''
-        if primitive:code+=f'\nif(lane==0u){{shared_memory[{pb}u]=17u;shared_memory[{pb+1}u]=231u;}}'
+        if primitive:code+=f'\nif(lane==0u){{uint mat=shared_memory[{inp+3}u]+40u*child;shared_memory[{pb}u]=mat;shared_memory[{pb+1}u]=mat+11u;}}'
         ms,mc=w.wrap(body(m,code),m,refl(m));ps,lk=link(primitive)
         ps+='layout(location=0) out vec4 color;\nvoid main(){color=vec4(uv,'+('float(mat)/255.0' if primitive else '0.5')+',1.0);}\n'
         vs,vc=v.generate(mc,ps,lk);p=gl.graphics(vs,ps)
-        cap=2;s=0xdeadbeef
-        b={k:gl.buf([s]*n) for k,n in dict(payload=64,counts=2,map=4,args=16,vertices=48,primitives=4,indices=12,mesh_counts=2,prefix=2,output=12).items()}
-        b['source_indices']=b['indices'];b['params']=gl.buf([2,100,1,cap])
-        gl.run(gl.compile(ts),tc['bindings'],b,2)
+        cap=8;s=0xdeadbeef
+        sizes=dict(payload=128,counts=4,map=cap*2,args=16,vertices=cap*24,primitives=cap*2,
+                   indices=cap*6,mesh_counts=cap,prefix=cap,output=cap*6)
+        b={k:gl.buf([s]*n) for k,n in sizes.items()}
+        b['source_indices']=b['indices'];b['params']=gl.buf([4,100,2,cap])
+        gl.run(gl.compile(ts),tc['bindings'],b,4)
         gl.run(gl.compile((ROOT/'src/runtime/shaders/mesh_compact.comp').read_text()),dict(params=0,counts=0,map=1,args=2),b,1)
         gl.run(gl.compile(ms),mc['bindings'],b,indirect=b['args'])
-        b['params']=gl.buf([cap,0,4,2,3,1,vc['primitive_mode'],0]);b['counts']=b['mesh_counts'];b['source']=b['indices']
+        b['params']=gl.buf([cap,0,4,2,3,1,vc['primitive_mode'],0]);b['task_counts']=b['counts'];b['counts']=b['mesh_counts'];b['source']=b['indices']
         fp=gl.compile((ROOT/'src/runtime/shaders/mesh_finalize_prefix.comp').read_text());fs=gl.compile((ROOT/'src/runtime/shaders/mesh_finalize_scatter.comp').read_text())
         gl.run(fp,dict(params=0,counts=0,prefix=1,args=4),b,1)
         gl.run(fs,dict(params=0,counts=0,prefix=1,source=2,output=3,args=4),b,indirect=b['args'])
         # No count or geometry readback between dispatch and rasterization.
         gl.draw(p,vc,b)
-        self.assertEqual(gl.read(b['args'],16)[8:15],[6,1,0,0,0,0,1])
-        self.assertEqual(gl.read(b['output'],6),list(range(6)) if primitive else [0,1,2,0,2,3])
-        for x,y,blue in ((44,20,17 if primitive else 128),(20,44,231 if primitive else 128)):
-            got=gl.pixel(x,y);want=[round((x+.5-8)/48*255),round((y+.5-8)/48*255),blue,255]
-            self.assertTrue(all(abs(a-b)<=1 for a,b in zip(got,want)),(got,want))
-        self.assertEqual(gl.pixel(2,2),[0,0,0,0])
-        # A rejected meshlet must yield no pixels on the following indirect draw.
-        b['counts']=gl.buf([0xffffffff,s]);gl.run(fp,dict(params=0,counts=0,prefix=1,args=4),b,1)
+        self.assertEqual(gl.read(b['task_counts'],4),[0,2,1,0])
+        self.assertEqual(gl.read(b['map'],6),[101,0,101,1,102,0])
+        self.assertEqual(gl.read(b['mesh_counts'],cap),[2,2,2]+[s]*(cap-3))
+        self.assertEqual(gl.read(b['args'],16)[8:15],[18,1,0,0,0,0,3])
+        raw=[4*g+i for g in range(3) for i in (0,1,2,0,2,3)]
+        self.assertEqual(gl.read(b['indices'],18),raw)
+        self.assertEqual(gl.read(b['output'],19),(list(range(18)) if primitive else raw)+[s])
+
+        # Independent CPU image oracle. The exact shared diagonal is covered
+        # but either adjacent triangle's material is acceptable on that edge.
+        image=gl.pixels()
+        rects=((8,8,17),(36,8,57),(8,36,169))
+        for y in range(64):
+            for x in range(64):
+                at=4*(64*y+x);rgba=image[at:at+4]
+                rect=next((r for r in rects if r[0]<=x<r[0]+20 and r[1]<=y<r[1]+20),None)
+                where=(x,y,rgba)
+                if rect is None:
+                    self.assertEqual(rgba,bytes(4),where)
+                    continue
+                x0,y0,mat=rect;dx,dy=x-x0,y-y0
+                self.assertLessEqual(abs(rgba[0]-round((dx+.5)*255/20)),1,where)
+                self.assertLessEqual(abs(rgba[1]-round((dy+.5)*255/20)),1,where)
+                self.assertEqual(rgba[3],255,where)
+                blues=(127,128) if not primitive else ((mat,mat+11) if dx==dy else (mat+11*(dy>dx),))
+                self.assertIn(rgba[2],blues,where)
+
+        # A rejected meshlet must yield no pixels on a following indirect
+        # draw even when prior output and the remaining counts are nonzero.
+        b['counts']=gl.buf([0xffffffff,2,2]+[s]*(cap-3));gl.run(fp,dict(params=0,counts=0,prefix=1,args=4),b,1)
         gl.run(fs,dict(params=0,counts=0,prefix=1,source=2,output=3,args=4),b,indirect=b['args'])
-        gl.draw(p,vc,b);self.assertEqual(gl.pixel(44,20),[0,0,0,0]);self.assertEqual(gl.read(b['args'],16)[8],0)
+        gl.draw(p,vc,b);self.assertEqual(gl.pixels(),bytes(64*64*4));self.assertEqual(gl.read(b['args'],16)[8],0)
     def test_vertex_only(self):self.pipeline(False)
     def test_primitive_flat(self):self.pipeline(True)
 
