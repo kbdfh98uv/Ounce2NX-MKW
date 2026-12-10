@@ -55,5 +55,46 @@ class Probe(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.records(b'O2NMRB01'+bytes((7,1,0,0)))
 
+class ProbeGL(unittest.TestCase):
+    def test_same_output_before_after_tap(self):
+        from test_mesh_wrap_gl import GL
+        try:
+            gl=GL()
+        except (OSError,RuntimeError) as exc:
+            self.skipTest(str(exc))
+        try:
+            c,k=fixture(nv=128,np=64,payload=0)
+            c[0x5e]=0
+            info=isbe.layout(c,k)
+            out=info['stage_memory'][2]//4
+            pr=info['stage_memory'][3]//4
+            pb=info['primitive_base']//4
+            code=f'''uint lane=gl_LocalInvocationIndex;
+if(lane<4u) for(uint x=0u;x<7u;x++) shared_memory[{out}u+x*32u+lane]=lane*10u+x;
+if(lane==0u) {{
+    shared_memory[{pr}u]=2u<<24u;
+    shared_memory[{pr+1}u]=0x01020100u;
+    shared_memory[{pr+2}u]=0x00000203u;
+    shared_memory[{pb}u]=0x40000000u;
+    shared_memory[{pb+1}u]=0x3f800000u;
+    shared_memory[{pb+32}u]=7u;
+    shared_memory[{pb+33}u]=9u;
+}}'''
+            src,co=w.wrap(body(info,code),info,refl(info))
+            aux={'params':0,'vertices':5,'primitives':6,'indices':7,'mesh_counts':8}
+            rows=[(int(key!='params'),slot,7,0,aux[key],0) for key,slot in co['bindings'].items()]
+            entry=dict(kind='disk',contract=co,layout=info,bindings=rows)
+            tap,slot=p.instrument(src,rows,(info['shared']+15)//16*4)
+            a=p.run_case(gl,gl.compile(src),entry,b'',1)
+            b=p.run_case(gl,gl.compile(tap),entry,b'',1,dump_slot=slot)
+            self.assertEqual(a['count'],2)
+            self.assertEqual(a['indices'],[0,1,2,1,3,2])
+            self.assertEqual(a['primitives'],[0x40000000,7,0x3f800000,9])
+            self.assertEqual(a['vertices'],[10*i+j for i in range(4) for j in range(7)])
+            self.assertTrue(b['shared_matches_export'])
+            self.assertEqual(a,{k:b[k] for k in a})
+        finally:
+            gl.close()
+
 if __name__=='__main__':
     unittest.main(verbosity=2)
