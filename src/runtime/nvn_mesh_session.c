@@ -8,21 +8,23 @@ static void quarantine(O2nMnGpu *s) {
 bool o2n_mng_prepare(O2nMnGpu *s,const O2nMnPack *p,DkDevice dev,O2nMaMake make,
                      const O2nMaConfig *cfg,size_t cpu_cap) {
     if(!s||s->arena.dev||!p||!p->file||!p->pack.index)return false;
-    uint32_t largest=0;
+    uint32_t largest=0;size_t plans=0;
     for(uint32_t i=0;i<p->pack.modules;i++) {
         O2nMpModule m;if(!o2n_mp_module(&p->pack,i,&m))return false;
         uint32_t bytes=m.dksh+m.bind+m.c1;if(bytes>largest)largest=bytes;
+        plans+=m.bind;
     }
     size_t resident=(size_t)p->pack.modules*sizeof(O2nMeResident);
-    if(!largest||resident>cpu_cap||largest>cpu_cap-resident)return false;
+    if(!largest||resident>cpu_cap||plans>cpu_cap-resident||largest>cpu_cap-resident-plans)return false;
     if(!o2n_ma_init(&s->arena,dev,make,cfg))return false;
-    s->modules.slots=calloc(p->pack.modules,sizeof(O2nMeResident));
+    s->modules.slots=calloc(1,resident+plans);
     s->modules.staging=malloc(largest);
     if(!s->modules.slots||!s->modules.staging){
         free(s->modules.slots);free(s->modules.staging);memset(s,0,sizeof *s);return false;
     }
     s->modules.pack=&p->pack;s->modules.count=p->pack.modules;s->modules.staging_bytes=largest;
-    s->cpu_bytes=resident+largest;o2n_ma_attach(&s->arena,&s->modules);return true;
+    s->modules.plans=(uint8_t *)s->modules.slots+resident;s->modules.plans_bytes=plans;
+    s->cpu_bytes=resident+plans+largest;o2n_ma_attach(&s->arena,&s->modules);return true;
 }
 bool o2n_mng_begin(O2nMnGpu *s,DkQueue q,DkCmdBuf cb) {
     if(!s||!s->arena.dev||!q||!cb)return false;

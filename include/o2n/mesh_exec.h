@@ -12,7 +12,7 @@ typedef bool (*O2nMeUpload)(void *ctx,const void *data,uint32_t bytes,O2nMbExten
 typedef struct {
     DkShader shader;
     O2nMbExtent c1;
-    uint8_t plan[508];
+    const uint8_t *plan;
     uint32_t plan_bytes;
     uint16_t bank_mask,aux_mask; /* verified manifest; computed once at residency */
     bool ready;
@@ -27,9 +27,12 @@ typedef struct {
     O2nMeUpload upload;
     void *ctx;
     O2nMeUpload upload_static; /* permanent guest c1, not a transient ring page */
+    uint8_t *plans; /* exclusive, fixed backing for resident binding plans */
+    size_t plans_bytes,plans_used;
 } O2nMeModules;
 /* Slots must be zero initialized, exclusive to this pack and stable until
- * GPU retirement. Upload must copy data immediately into immutable aligned
+ * GPU retirement. Plan storage must be separate from the staging buffer and
+ * remain live for the same duration. Upload must copy data immediately into immutable aligned
  * GPU storage; allocation failures may consume provider capacity. Code blocks
  * must be Code|CpuUncached (or otherwise CPU/GPU coherent) with a writable
  * CPU mapping and no overlapping allocations. Neither provider may emit

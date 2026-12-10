@@ -17,6 +17,8 @@ const O2nMeResident *o2n_me_module(O2nMeModules *m,uint32_t id) {
     O2nMeResident *r=m->slots+id;
     if(r->ready)return r;
     if(!o2n_mp_module(m->pack,id,&desc))return NULL;
+    if(desc.bind&&(!m->plans||m->plans_used>m->plans_bytes||
+       desc.bind>m->plans_bytes-m->plans_used))return NULL;
     if(!m->staging||((uintptr_t)m->staging&3u)||!m->alloc_code||!m->upload||
        !o2n_mp_load(m->pack,id,m->staging,m->staging_bytes))return NULL;
     const uint8_t *b=m->staging;
@@ -37,7 +39,11 @@ const O2nMeResident *o2n_me_module(O2nMeModules *m,uint32_t id) {
     DkShaderMaker maker;dkShaderMakerDefaults(&maker,block,off);maker.control=b;
     dkShaderInitialize(&r->shader,&maker);
     if(!dkShaderIsValid(&r->shader)||dkShaderGetStage(&r->shader)!=(desc.role==O2N_MP_VERTEX?DkStage_Vertex:DkStage_Compute))return NULL;
-    if(desc.bind)memcpy(r->plan,b+desc.dksh,desc.bind);
+    if(desc.bind){
+        uint8_t *plan=m->plans+m->plans_used;
+        memcpy(plan,b+desc.dksh,desc.bind);
+        r->plan=plan;m->plans_used+=desc.bind;
+    }
     r->bank_mask=banks;r->aux_mask=aux;
     r->plan_bytes=desc.bind;r->c1=c1;if(desc.c1)r->c1.size=desc.c1;r->ready=true;
     return r;

@@ -145,7 +145,15 @@ static void arena_tests(O2nMeModules*m,O2nMeStream*s,O2nMeDraw*d,unsigned mode){
 static void session_tests(const char *path,const uint8_t build[32],O2nMeDraw*d,unsigned mode){
     O2nMnPack f={0};O2nMnGpu s={0};O2nMaConfig cfg=config();DkDevice dev=(DkDevice)(uintptr_t)1;DkQueue q=(DkQueue)(uintptr_t)2,q2=(DkQueue)(uintptr_t)3;
     assert(o2n_mn_open(&f,path,build));assert(!o2n_mng_prepare(&s,&f,dev,mock_make,&cfg,1));
-    assert(o2n_mng_prepare(&s,&f,dev,mock_make,&cfg,65536)&&!made&&s.cpu_bytes<=65536);
+    size_t plans=0,largest=0;
+    for(uint32_t i=0;i<f.pack.modules;i++){
+        O2nMpModule m;assert(o2n_mp_module(&f.pack,i,&m));plans+=m.bind;
+        size_t bytes=m.dksh+m.bind+m.c1;if(bytes>largest)largest=bytes;
+    }
+    size_t budget=sizeof(O2nMeResident)*f.pack.modules+plans+largest;
+    assert(!o2n_mng_prepare(&s,&f,dev,mock_make,&cfg,budget-1)&&!made&&!s.arena.dev);
+    assert(o2n_mng_prepare(&s,&f,dev,mock_make,&cfg,budget)&&!made&&s.cpu_bytes==budget);
+    assert(s.modules.plans_bytes==plans&&!s.modules.plans_used);
     resident=s.modules.slots;assert(o2n_mng_begin(&s,q,cb)&&o2n_mng_begin(&s,q,cb)&&!o2n_mng_begin(&s,q2,cb));
     uint32_t n=99;
     /* Over batch cap with an otherwise valid first/count pair. No load or emit. */
@@ -164,10 +172,14 @@ static void session_tests(const char *path,const uint8_t build[32],O2nMeDraw*d,u
     s.arena.geom.size=arena_bytes;
     d->tasks=3;expect_arena(&s.arena,&s.modules,&s.stream,d);
     unsigned si=shader_inits,ma=made;assert(si==6&&ma==4);
+    size_t used=s.modules.plans_used;
+    assert(used==s.modules.slots[selected.task].plan_bytes+s.modules.slots[selected.mesh].plan_bytes);
+    assert(used>0&&used<plans);
     /* Exercise the actual service-facing batch entry with exact parameter range. */
     uint32_t at=s.arena.pages[s.arena.active].used;
     param=(O2nMbExtent){dkMemBlockGetGpuAddr(s.arena.ring)+at,512,0};event_count=0;
     assert(o2n_mng_batch(&s,d,&n)&&n==3&&!strcmp(events,"FTPCFMPXPSFD")&&shader_inits==si&&made==ma);
+    assert(s.modules.plans_used==used);
     assert(o2n_mng_seal(&s,q,cb)&&!o2n_mng_begin(&s,q,cb)&&!o2n_mng_fini(&s));
     if(mode==7){
         assert(!o2n_mng_submitted(&s,q,false)&&s.state==O2N_MNG_FAULT&&!o2n_mng_fini(&s)&&!destroyed);
@@ -212,7 +224,8 @@ int main(int argc,char**argv){
     uint64_t tk=strtoull(argv[5],0,16),mk=strtoull(argv[6],0,16),dk=strtoull(argv[7],0,16);
     unsigned mode=(unsigned)strtoul(argv[8],0,10);uint8_t build[32];memcpy(build,file+48,32);
     uint32_t ix;assert(o2n_mp_probe(read_at,0,file_bytes,build,&ix));void*idx=malloc(ix);assert(idx&&o2n_mp_open(&pack,read_at,0,file_bytes,build,idx,ix));
-    uint32_t stage[1024];O2nMeModules modules={&pack,resident,pack.modules,stage,sizeof stage,alloc_code,upload,0,upload};
+    uint32_t stage[1024];uint8_t plans[O2N_MP_MAX_MODULES*508u];
+    O2nMeModules modules={&pack,resident,pack.modules,stage,sizeof stage,alloc_code,upload,0,upload,plans,sizeof plans,0};
     O2nMeStream stream={.cb=cb};DkShader pixel={0};pixel._storage[0]=1;pixel._storage[1]=DkStage_Fragment;
     O2nMePixel p,direct;assert(o2n_mp_find(&pack,tk,mk,11,&program));assert(o2n_me_pixel(&p,&program,&pixel,0,ep,epn));assert(!o2n_me_pixel(&p,&program,&pixel,1,ep,epn));
     assert(o2n_mp_find(&pack,0,dk,12,&program));assert(o2n_me_pixel(&direct,&program,&pixel,0,ed,edn));
@@ -277,8 +290,12 @@ int main(int argc,char**argv){
     }else{
         assert(o2n_mp_find(&pack,tk,mk,11,&program));O2nMpModule m;assert(o2n_mp_module(&pack,program.task,&m));
         file[m.off+256]^=1;assert(!o2n_me_module(&modules,program.task)&&!resident[program.task].ready&&!allocs);file[m.off+256]^=1;
-        fail_init=1;assert(!o2n_me_module(&modules,program.task)&&!resident[program.task].ready);fail_init=0;
-        assert(o2n_me_module(&modules,program.task)&&resident[program.task].ready);unsigned r=reads;assert(o2n_me_module(&modules,program.task)&&reads==r);
+        size_t max_plans=modules.plans_bytes;modules.plans_bytes=m.bind-1;
+        unsigned r0=reads;
+        assert(!o2n_me_module(&modules,program.task)&&reads==r0&&!allocs&&!uploads&&!modules.plans_used);
+        modules.plans_bytes=max_plans;
+        fail_init=1;assert(!o2n_me_module(&modules,program.task)&&!resident[program.task].ready&&!modules.plans_used);fail_init=0;
+        assert(o2n_me_module(&modules,program.task)&&resident[program.task].ready&&modules.plans_used==m.bind);unsigned r=reads;assert(o2n_me_module(&modules,program.task)&&reads==r);
         fail_upload=1;assert(!o2n_me_batch(&modules,&stream,&draw,&n)&&!n&&!event_count);
     }
     free(idx);free(file);free(ep);free(ed);free(ev);return 0;
