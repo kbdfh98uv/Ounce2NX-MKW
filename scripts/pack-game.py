@@ -16,8 +16,9 @@ Commands:
         write a new profile with a freshly generated title ID
         (default folder: games/<folder>)
   pack <profile folder or .ini>
-        build build/games/<name>.nsp (needs 'make' and O2N_KEYS); with
-        O2N_OUTPUT set, <O2N_OUTPUT>/titles/<name>.nsp instead
+        build build/games/<name>.nsp (needs the runtime and O2N_KEYS); with
+        O2N_RUNTIME_NSO set, use that prebuilt runtime NSO. With O2N_OUTPUT
+        set, write <O2N_OUTPUT>/titles/<name>.nsp instead.
 
 Profile keys:
   name             home-screen name (required)
@@ -309,9 +310,15 @@ def cmd_pack(args):
     tid = prof["title_id"]
     check_title_id(tid, prof.get("exefs"), prof["local_ini"])
     check_dump(args[0], prof)
-    nso = os.path.join(REPO, "build", "o2n-game.nso")
-    if not os.path.isfile(nso):
-        die("%s is missing; run 'make' first" % nso)
+    nso = os.path.expanduser(os.environ.get("O2N_RUNTIME_NSO") or
+                             os.path.join(REPO, "build", "o2n-game.nso"))
+    try:
+        with open(nso, "rb") as f:
+            if f.read(4) != b"NSO0" or os.fstat(f.fileno()).st_size <= 0x100:
+                die("%s is not a runtime NSO" % nso)
+    except OSError as e:
+        die("cannot read runtime NSO %s: %s; build it with 'make -C app FRONT=game'" %
+            (nso, e.strerror))
     npdmtool = host_tool("npdmtool")
     nacptool = host_tool("nacptool")
     hac = os.environ.get("O2N_HACBREWPACK") or host_tool("hacbrewpack", devkitpro=False)

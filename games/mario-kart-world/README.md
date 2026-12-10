@@ -35,13 +35,14 @@ The five IDs were transcribed from the sanitized local inventory report. The hos
 
 The version 917504 profile now explicitly requires lazy heap setup (9728 MiB virtual reservation, 64 KiB chunks); failure stops boot instead of falling back to the real heap. No assertion of physical RAM capacity. Mesh replay is not enabled. No visual-quality patch is assumed effective.
 
-Use the existing local toolchain on Linux/WSL and your own verified dump. The existing local.ini must select the original ExeFS. Keep its sibling RomFS and your own keyset local. Run:
+On Linux or WSL, set `exefs` in the ignored `local.ini` to the original ExeFS directory with its sibling `romfs/`. Use your own console keyset locally. Build the runtime and experimental title with:
 
 ~~~bash
 source scripts/env.sh
-python3 -I scripts/mkw_first_boot.py
 make mkw-first-boot
 ~~~
+
+`make mkw-first-boot` verifies all 15 NSO segment hashes and the Switch 2 NPDM, builds just the game runtime and packages the experimental title. To reuse the CI artifact for the same commit, verify it with `sha256sum -c SHA256SUMS` in the artifact directory and run `O2N_RUNTIME_NSO=/absolute/path/to/o2n-game.nso make mkw-first-boot` from the checkout. Packaging uses `npdmtool`, `nacptool` and `hacbrewpack`; build the latter with `scripts/build-hacbrewpack.sh` if needed.
 
 The new read-only preflight requires all five actual NSO IDs, the matching Product.180 marker, distinct title ID, selected numeric version and the guarded memory configuration. It optionally validates conventional pack headers, bounds, DKSH types, part ordering and fix precedence without loading the whole pack. Loader-only mode permits an absent or incomplete pack; no usable image is expected. The existing 16-entry isolated pixel pack is not a full conventional pack. For a graphics probe, add `--graphics --inventory <private-extract>/shaders.tsv` to the preflight command; this checks coverage of the provided inventory only, not completeness of original extraction or semantic correctness.
 
@@ -55,8 +56,23 @@ python3 -I tools/shaders/o2n_shbuild.py --profile games/mario-kart-world --pack 
 
 Retain failed.txt and extraction counters privately; review the actual NDSR member. Do not discard errors or substitute the isolated mesh fragment pack for the complete conventional pack.
 
-For packed RomFS use the existing build, host verify and staged transfer workflow in [packed RomFS implementation](../../docs/mkw/research/ounce2nx/romfs-implementation.md). Do not install or launch from incomplete transfer. Existing local movie_pack is incompatible with packed mode. After building the title and transferring the verified game modules, game.ini and assets, install the separate experimental title; launch at stock clocks and collect logs/last.log (and crash report if any) with `sdftp.py pull-logs --game games/mario-kart-world`. First acceptance is a real loader/game-entry trace, not a black-screen success. Keep Mesh activation disabled. No private data, keyset, original pack or raw logs in GitHub.
+Build the packed image from the same sibling RomFS, then stage the assets and the experimental title in a single transfer. Keep the title closed during transfer.
+
+~~~bash
+python3 -I tools/host/o2n_romfs_image.py build /absolute/path/to/romfs private/mkw-packed --version 917504
+python3 -I scripts/sdftp.py --via /path/to/sd push-mkw-first-boot private/mkw-packed
+~~~
+
+The transfer verifies the local ExeFS and RomFS image, checks the SD copy of the image, prepares the game with system clocks and boot logging, and copies the installer last. It accepts an existing identical packed image on retry. See the [packed RomFS format and transfer](../../docs/mkw/research/ounce2nx/romfs-implementation.md).
+
+Install the experimental NSP from `switch/ounce2nx/install/` and launch it once. Collect the resulting log and any crash report privately:
+
+~~~bash
+python3 -I scripts/sdftp.py --via /path/to/sd pull-logs --game games/mario-kart-world
+~~~
+
+`guest execution: first SVC` identifies the first observed system call from guest code by module and offset. If the call is never reached, `last.log` provides the last completed boot checkpoint.
 
 This milestone is currently source/host-preflight work only; actual dump verification, package generation, SD transfer and physical boot require the private local data and hardware. Do not mark these complete based on synthetic tests.
 
-The guarded make target now performs the deeper ExeFS audit before packaging. It verifies all 15 original NSO segment hashes, validates the runtime's segment layout constraints and the full Switch 2 NPDM structure. For the ExeFS-only audit, run `python3 -I scripts/mkw_exefs_audit.py <exefs>`; this does not verify the sibling RomFS or create an NSP. The new boot checkpoints distinguish thread creation from accepted thread start. Public runtime binaries and their hashes are available from the `MKW first boot runtime` workflow; they still need local title packaging and verified asset transfer.
+For the ExeFS-only audit, run `python3 -I scripts/mkw_exefs_audit.py <exefs>`.

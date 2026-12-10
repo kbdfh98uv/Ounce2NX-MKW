@@ -103,15 +103,13 @@ def expected_inventory(path):
 
 def preflight(profile, exefs=None, inventory=None, graphics=False, deep=False):
     profile = pathlib.Path(profile).resolve()
-    exefs = pathlib.Path(exefs or o2n_profile.local_exefs(str(profile)) or ".").expanduser().resolve()
-    report = identity.verify_profile_identity(profile, exefs)
-    deep_report = None
-    if deep:
-        from mkw_exefs_audit import audit
-        deep_report = audit(exefs)
     values = identity._profile_values(profile)
     configured = values.get("exefs", [])
-    if len(configured) != 1 or pathlib.Path(configured[0]).expanduser().resolve() != exefs:
+    if len(configured) != 1 or not configured[0]:
+        raise ValueError("set exefs in the MKW profile's private local.ini")
+    selected = pathlib.Path(configured[0]).expanduser().resolve()
+    exefs = pathlib.Path(exefs).expanduser().resolve() if exefs is not None else selected
+    if selected != exefs:
         raise ValueError("local.ini must select the verified ExeFS before packaging")
     if o2n_profile.chosen_version(str(profile)) != identity.VERSION:
         raise ValueError("selected profile version is not 917504")
@@ -119,6 +117,11 @@ def preflight(profile, exefs=None, inventory=None, graphics=False, deep=False):
         raise ValueError("first boot requires the guarded lazy heap profile")
     if values.get("movie_pack"):
         raise ValueError("first boot packed RomFS mode cannot use movie_pack")
+    report = identity.verify_profile_identity(profile, exefs)
+    deep_report = None
+    if deep:
+        from mkw_exefs_audit import audit
+        deep_report = audit(exefs)
     packs = values.get("shader_pack", [])
     if len(packs) > 1:
         raise ValueError("ambiguous local shader_pack")

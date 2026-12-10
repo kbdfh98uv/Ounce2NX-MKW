@@ -86,7 +86,7 @@ class FirstBoot(unittest.TestCase):
 
     def test_missing_local_config(self):
         self.local.unlink()
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, 'private local.ini'):
             boot.preflight(self.profile, self.exefs)
 
 

@@ -51,9 +51,10 @@ clean:
 	rm -rf build
 
 # Experimental MKW loader probe: fail before packaging if the local dump
-# is not the verified 1.8.0 profile. Never installs or enables mesh replay.
+# is not the verified 1.8.0 profile. O2N_RUNTIME_NSO selects a prebuilt runtime.
 mkw-preflight:
 	python3 -I scripts/mkw_first_boot.py --deep
 
 mkw-first-boot: mkw-preflight
-	$(MAKE) game PROFILE=games/mario-kart-world
+	@if [ -z "$$O2N_RUNTIME_NSO" ]; then $(MAKE) -C app FRONT=game; fi
+	python3 -I scripts/pack-game.py pack games/mario-kart-world

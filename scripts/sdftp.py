@@ -109,6 +109,8 @@ Commands:
                                     since an MTP copy sends a whole file
   push-romfs-image <profile> <directory>
                                     publish verified packed RomFS instead of loose assets
+  push-mkw-first-boot <directory>    stage MKW 1.8.0 ExeFS and packed RomFS, enable
+                                    boot diagnostics and copy the experimental NSP last
   stage-romfs <profile> <card folder | usb | URI> [--full] [--tmp DIR]
                                     the same as --via <...> push-romfs
   rm <remote>                       delete one file under /switch/ounce2nx
@@ -294,32 +296,57 @@ def cmd_push_romfs(card, args):
     push_romfs(card, prof, full)
 
 
-def publish_romfs_image(card, directory, folder, version):
-    """Publish only after full verification; never replace an active image."""
+def verify_romfs_image(directory, version):
     sys.path.insert(0, os.path.join(REPO, "tools", "host"))
     import o2n_romfs_image as image
-    directory = Path(directory)
     image.verify(directory)
     m = json.loads((directory / "manifest.json").read_text())
-    if m["version"] != version or folder in (".", ".."):
-        raise o2n_card.CardError("packed RomFS version or folder mismatch")
-    top = "%s/games/%s" % (ROOT, folder)
-    sub = "updates/%d" % version if version else "base"
-    dest = "%s/%s/romfs" % (top, sub)
-    stage = "%s/%s/romfs-packed-staging" % (top, sub)
+    if m["version"] != version:
+        raise o2n_card.CardError("packed RomFS version mismatch")
+    return [str(i) for i in range(len(m["parts"]))] + ["manifest.json", "ready"]
+
+
+def publish_verified_romfs_image(card, directory, names, update, *, reuse_existing=False):
+    """Publish checked parts; on retry verify and keep an identical active image."""
+    dest = update + "/romfs"
+    stage = update + "/romfs-packed-staging"
     final = dest + "/.o2n-packed"
-    if card.exists(final) or card.exists(top + "/movies.pack"):
-        raise o2n_card.CardError("active packed RomFS or movies.pack exists; not replacing it")
-    names = [str(i) for i in range(len(m["parts"]))] + ["manifest.json", "ready"]
+    if card.exists(final):
+        if not reuse_existing:
+            raise o2n_card.CardError("active packed RomFS exists; not replacing it")
+        if set(card.list(final)) != set(names) or not all(
+            card.same(str(directory / name), 0, (directory / name).stat().st_size,
+                      final + "/" + name, full=True) for name in names
+        ):
+            raise o2n_card.CardError("active packed RomFS differs from the verified local image")
+        print("Packed RomFS already verified: " + final)
+        return
+    expected = set(names)
+    partial = {posixpath.basename(card.part_of(stage + "/" + name)) for name in names}
+    if set(card.list(stage)) - expected - partial:
+        raise o2n_card.CardError("unexpected files in packed staging; not publishing")
     for name in names:
         card.put(str(directory / name), stage + "/" + name, full=True)
-    if set(card.list(stage)) != set(names):
+    if set(card.list(stage)) != expected:
         raise o2n_card.CardError("unexpected files in packed staging; not publishing")
     card.mkdirs(dest)
     if card.exists(final):
         raise o2n_card.CardError("packed image appeared during copy; not replacing it")
     card.rename(stage, final)
     print("Packed RomFS published: " + final)
+
+
+def publish_romfs_image(card, directory, folder, version):
+    """Publish only after full verification; never replace an active image."""
+    if folder in (".", ".."):
+        raise o2n_card.CardError("packed RomFS folder mismatch")
+    top = "%s/games/%s" % (ROOT, folder)
+    if card.exists(top + "/movies.pack"):
+        raise o2n_card.CardError("movies.pack exists; packed RomFS cannot use it")
+    directory = Path(directory)
+    names = verify_romfs_image(directory, version)
+    sub = "updates/%d" % version if version else "base"
+    publish_verified_romfs_image(card, directory, names, top + "/" + sub)
 
 
 def cmd_push_romfs_image(card, args):
@@ -1150,7 +1177,7 @@ def push_ini(card, profile):
     card.put_bytes(text, "%s/games/%s/game.ini" % (ROOT, folder))
 
 
-def ini_text(profile):
+def ini_text(profile, *, handheld_clocks=None):
     """The game.ini the console gets from the profile: (folder, bytes)."""
     prof = read_profile(profile)
     options, patches = read_patches(profile)
@@ -1215,11 +1242,11 @@ def ini_text(profile):
         info += "# RomFS paths the runtime leaves out (include/o2n/config.h).\n"
         info += "".join("romfs_hide = %s\n" % v for v in hide)
         print("game.ini: romfs_hide %s" % ", ".join(hide))
-    clocks = prof.get("handheld_clocks") or o2n_profile.CLOCKS[0]
+    clocks = handheld_clocks or prof.get("handheld_clocks") or o2n_profile.CLOCKS[0]
     if clocks != o2n_profile.CLOCKS[0]:
         # Only when it is not the default: a game.ini without the line asks
         # for the retail maximum, as before the choice.
-        info += ("# The clocks the runtime asks for in handheld mode, from local.ini\n"
+        info += ("# The clocks the runtime asks for in handheld mode\n"
                  "# (docs/profile.md).\nhandheld_clocks = %s\n" % clocks)
         print("game.ini: handheld_clocks = %s" % clocks)
     lang = read_language(profile)
@@ -1483,6 +1510,58 @@ def cmd_push_game(card, args):
         push_movies(card, prof)
     card.put(nsp, "%s/install/%s.nsp" % (ROOT, safe), full=True)
     push_settings_app(card)
+
+
+def cmd_push_mkw_first_boot(card, args):
+    if len(args) != 1:
+        die("usage: push-mkw-first-boot <packed RomFS directory>")
+    from mkw_first_boot import PROFILE, preflight
+    from o2n_mesh_activate import NAME as mesh_receipt
+    from verify_mkw_identity import EXPECTED_MODULE_IDS
+
+    profile = str(PROFILE)
+    prof = read_profile(profile)
+    nsp, safe = nsp_of(profile)
+    exefs = Path(local_path(prof, "exefs")).expanduser().resolve()
+    packed = Path(args[0]).expanduser()
+    version = prof["version"]
+    extra_modules = set(MODULES) - EXPECTED_MODULE_IDS.keys() - {"main.npdm"}
+    try:
+        preflight(PROFILE, exefs, deep=True)
+        if extra_modules.intersection(path.name.lower() for path in exefs.iterdir()):
+            raise ValueError("ExeFS contains modules outside the verified MKW 1.8.0 set")
+        if read_romfs_hide(profile, prof):
+            raise ValueError("packed RomFS cannot use romfs_hide")
+        names = verify_romfs_image(packed, version)
+        folder, info = ini_text(profile, handheld_clocks="system")
+        check_swap_targets(profile)
+    except (OSError, ValueError, KeyError, TypeError, struct.error) as e:
+        die("MKW first boot: %s" % e)
+
+    top = "%s/games/%s" % (ROOT, folder)
+    game_names = {name.lower() for name in card.list(top)}
+    if mesh_receipt in game_names:
+        die("MKW first boot: move %s/%s outside the game folder to disable experimental Mesh, then retry"
+            % (top, mesh_receipt))
+    if MOVIES_NAME in game_names:
+        die("MKW first boot: move %s/%s outside the game folder before staging packed RomFS"
+            % (top, MOVIES_NAME))
+
+    update = "%s/updates/%d" % (top, version)
+    if not card.exists(update) and card.exists(update + PARKED):
+        update += PARKED
+    card_modules = card.list(update + "/exefs")
+    if extra_modules.intersection(name.lower() for name in card_modules):
+        die("MKW first boot: the card's ExeFS contains modules outside the verified set")
+    publish_verified_romfs_image(card, packed, names, update, reuse_existing=True)
+    park_updates(card, profile, prof)
+    push_exefs(card, str(exefs), folder, version)
+    if prof.get("shader_pack"):
+        push_pack(card, prof)
+    card.put_bytes(info, top + "/game.ini")
+    prepare_boot_settings(card, top + "/settings.ini")
+    card.put(nsp, "%s/install/%s.nsp" % (ROOT, safe), full=True)
+    print("MKW 1.8.0 first-boot files staged; install the experimental NSP and collect last.log.")
 
 
 def push_pack(card, prof):
@@ -1827,6 +1906,32 @@ SETTINGS_KEYS = ("log_level", "svc_trace", "ipc_trace", "boot_stop", "retry_stop
                  "draw_dump_sticks")
 
 
+def prepare_boot_settings(card, remote):
+    """Enable game entry and boot logging without replacing unrelated settings."""
+    data = card.read(remote) or b""
+    lines = data.decode("utf-8", "replace").split("\n")
+    if not lines[-1]:
+        lines.pop()
+    level, stop = "off", "run"
+    for line in lines:
+        # o2n_config_load skips whole-line comments; an inline suffix makes
+        # the value invalid. The last valid assignment takes precedence.
+        key, _, value = line.split("\0", 1)[0].partition("=")
+        key = key.lstrip(" \t").rstrip(" \t\r\n")
+        value = value.lstrip(" \t").rstrip(" \t\r\n")
+        if key == "log_level" and value in ("off", "error", "info", "debug", "trace"):
+            level = value
+        elif key == "boot_stop" and value in ("selftest", "map", "run"):
+            stop = value
+    edits = []
+    if level in ("off", "error"):
+        edits.append(("log_level", None, "info"))
+    if stop != "run":
+        edits.append(("boot_stop", None, "run"))
+    if edits:
+        write_settings(card, remote, lines, edits)
+
+
 def cmd_set(card, args):
     if len(args) < 2 or any("=" not in a for a in args[1:]):
         die("usage: set <profile> <key>=<value> ... (option.<name>=on|off for an option)")
@@ -1852,6 +1957,10 @@ def cmd_set(card, args):
             die("%s: not a setting (%s, or option.<name>)" % (key, ", ".join(SETTINGS_KEYS)))
     data = card.read(remote) or b""
     lines = data.decode("utf-8", "replace").splitlines()
+    write_settings(card, remote, lines, edits)
+
+
+def write_settings(card, remote, lines, edits):
     for key, name, value in edits:
         if name:
             pat = re.compile(r"\s*option\s*=\s*%s\s" % re.escape(name))
@@ -2018,6 +2127,7 @@ COMMANDS = {"ls": cmd_ls, "push-game": cmd_push_game, "push-nsp": cmd_push_nsp,
             "push-settings": cmd_push_settings,
             "push-exefs": cmd_push_exefs, "push-romfs": cmd_push_romfs, "rm": cmd_rm,
             "push-romfs-image": cmd_push_romfs_image,
+            "push-mkw-first-boot": cmd_push_mkw_first_boot,
             "rm-game": cmd_rm_game,
             "pull-logs": cmd_pull_logs, "pull-modules": cmd_pull_modules,
             "write-ini": cmd_write_ini,
