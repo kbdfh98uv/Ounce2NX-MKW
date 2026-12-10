@@ -201,6 +201,24 @@ def ndsr(d, is_ctl, stage):
                 pending = at if st == 'vs' else None
                 at += 16
             else:
+                # MKW 1.8.0 agl_ndsr.pck has a pair of adjacent raw-data
+                # descriptors (tags 9/a), preceding the compute records.
+                # Treat them as opaque spans, not shaders. Require the pair,
+                # contiguous payloads, and bounds; do not infer their meaning.
+                if cl & 0xf == 9:
+                    if at+16 > min(limit,c):
+                        raise ValueError('truncated NDSR 9/a data pair')
+                    c2, cl2 = struct.unpack_from('<II', d, at+8)
+                    n1, n2 = cl >> 4, cl2 >> 4
+                    if (cl2 & 0xf != 0xa or not n1 or not n2 or c < at+16
+                            or n1 > len(d)-c or c2 != c+n1
+                            or c2 > len(d) or n2 > len(d)-c2
+                            or (c2+0x48 <= len(d) and is_ctl(d[c2:c2+0x48]))):
+                        raise ValueError('invalid NDSR 9/a data pair')
+                    limit = min(limit,c)
+                    pending = None
+                    at += 16
+                    continue
                 # Known constant-data tags 0xb and 0xc (e.g. 0x50c).
                 # A broken shader pointer must not silently become a data slot.
                 if cl & 0xf not in (0xb, 0xc) or not cl >> 4 or (cl >> 4) > len(d)-c:
