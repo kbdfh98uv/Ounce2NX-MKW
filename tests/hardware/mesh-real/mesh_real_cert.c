@@ -985,7 +985,7 @@ int main(void) {
     logfile = fopen(DIR "mesh-real-cert.log", "w");
     note("Real-shader certification: isolated MKW 1.8.0 subset on stock Maxwell;");
     note("zeroed inputs, structural and equality checks only, no gameplay claim.");
-    note("diagnostic v0.1.5: collect bounded semantic mismatches across six direct tuples");
+    note("diagnostic v0.1.6: circle record flat value and two-axis wire oracle");
     consoleUpdate(NULL);
     bool complete = run(false);
     if (complete)complete=run(true);
