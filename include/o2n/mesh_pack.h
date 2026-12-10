@@ -42,6 +42,9 @@ bool o2n_mp_open(O2nMpPack *out,O2nMpRead read,void *ctx,uint32_t file_bytes,con
 bool o2n_mp_module(const O2nMpPack *p,uint32_t id,O2nMpModule *out);
 /* Optional v2 helper; v1 never executes a guest indirect draw. */
 uint32_t o2n_mp_indirect(const O2nMpPack *p);
+/* Selected program and helper scratch only; no module decode or GPU work.
+ * Pass a program from this pack and O2N_MP_NONE for a direct draw. */
+bool o2n_mp_scratch_fits(const O2nMpPack *p,const O2nMpProgram *program,uint32_t indirect,uint32_t budget);
 /* Pure resident-index binary search; no I/O, no allocations. task_key=0 for direct mesh. */
 bool o2n_mp_find(const O2nMpPack *p,uint64_t task,uint64_t mesh,uint64_t pixel,O2nMpProgram *out);
 /* Sequential program record access (0..programs-1), same record shape as find. */

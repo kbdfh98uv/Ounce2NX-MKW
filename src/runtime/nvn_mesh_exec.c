@@ -100,14 +100,8 @@ static bool batch_ordered(O2nMeModules *m,O2nMeStream *s,const O2nMeDraw *d,
     if(exact&&b.tasks!=d->tasks)return false;
     const bool task=p.task!=O2N_MP_NONE;
     uint32_t indirect=source?o2n_mp_indirect(m->pack):O2N_MP_NONE;
-    if(source){O2nMpModule h;if(indirect==O2N_MP_NONE||!o2n_mp_module(m->pack,indirect,&h)||h.role!=O2N_MP_INDIRECT||h.scratch>d->queue_scratch)return false;}
-    /* Check selected scratch requirements up front; do not reject unrelated
-     * large modules or allocate a partial set for a known undersized queue. */
-    const uint32_t ids[]={p.mesh,p.vertex,m->pack->prefix,m->pack->scatter,p.task,m->pack->compact};
-    for(unsigned i=0;i<(task?6u:4u);i++){
-        O2nMpModule desc;
-        if(!o2n_mp_module(m->pack,ids[i],&desc)||desc.scratch>d->queue_scratch)return false;
-    }
+    /* Reject an undersized queue before loading any of the selected shaders. */
+    if((source&&indirect==O2N_MP_NONE)||!o2n_mp_scratch_fits(m->pack,&p,indirect,d->queue_scratch))return false;
     const O2nMeResident *ts=task?o2n_me_module(m,p.task):NULL;
     const O2nMeResident *ms=o2n_me_module(m,p.mesh),*vs=o2n_me_module(m,p.vertex);
     const O2nMeResident *compact=task?o2n_me_module(m,m->pack->compact):NULL;

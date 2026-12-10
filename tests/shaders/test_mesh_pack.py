@@ -88,6 +88,7 @@ class MeshPack(unittest.TestCase):
         subprocess.run(['cc','-std=c99','-Wall','-Wextra','-Werror','-O2','-shared','-fPIC','-Iinclude','src/common/mesh_pack.c','src/common/mesh_plan.c','src/common/codec.c','src/common/util.c','-o',str(so)],cwd=ROOT,check=True)
         cls.lib=C.CDLL(str(so));cls.lib.o2n_mp_probe.argtypes=[READ,C.c_void_p,U,C.c_char_p,C.POINTER(U)];cls.lib.o2n_mp_probe.restype=C.c_bool
         cls.lib.o2n_mp_open.argtypes=[C.POINTER(Pack),READ,C.c_void_p,U,C.c_char_p,C.c_void_p,C.c_size_t];cls.lib.o2n_mp_open.restype=C.c_bool
+        cls.lib.o2n_mp_scratch_fits.argtypes=[C.POINTER(Pack),C.POINTER(Program),U,U];cls.lib.o2n_mp_scratch_fits.restype=C.c_bool
         cls.lib.o2n_mp_find.argtypes=[C.POINTER(Pack),Q,Q,Q,C.POINTER(Program)];cls.lib.o2n_mp_find.restype=C.c_bool
         cls.lib.o2n_mp_program.argtypes=[C.POINTER(Pack),U,C.POINTER(Program)];cls.lib.o2n_mp_program.restype=C.c_bool
         cls.lib.o2n_mp_module.argtypes=[C.POINTER(Pack),U,C.POINTER(Module)];cls.lib.o2n_mp_module.restype=C.c_bool
@@ -185,6 +186,43 @@ class MeshPack(unittest.TestCase):
             f.spec['programs'][0]['pixel_key']='000000000000abcd';f.save()
             with self.assertRaisesRegex(ValueError,'pixel key absent'):f.build()
             self.assertFalse((f.p/'out').exists())
+    def test_scratch_fit_checks_only_selected_modules(self):
+        def fixture_pack(path, ceilings):
+            data=bytearray(path.read_bytes())
+            n,_,index_size=struct.unpack_from('<III',data,8)
+            for row in range(mp.HEADER,mp.HEADER+n*mp.MODULE,mp.MODULE):
+                role,off,dksh,bind,c1=struct.unpack_from('<5I',data,row)
+                if role not in ceilings:continue
+                scratch=ceilings[role]
+                struct.pack_into('<I',data,row+20,scratch)
+                control=struct.unpack_from('<I',data,off+16)[0]
+                struct.pack_into('<I',data,off+control+20,scratch)
+                data[row+32:row+64]=hashlib.sha256(data[off:off+dksh+bind+c1]).digest()
+            struct.pack_into('<I',data,36,max(ceilings.values()))
+            data[80:112]=hashlib.sha256(data[:80]+data[112:index_size]).digest()
+            return data
+
+        with tempfile.TemporaryDirectory() as tmp:
+            f=Fixture(pathlib.Path(tmp));f.spec['indirect_abi']='count-first-u32-reference'
+            f.save();f.build()
+            b=fixture_pack(f.p/'out/shaders.mesh.pack',{1:2048,7:4096})
+        ok,p,ix,rd,reads=self.reader(b);self.assertTrue(ok);before=len(reads)
+        task,mesh,direct=(int(f.stems[k].split('-')[1],16) for k in ('ts','ms','direct'))
+        draw,paired=Program(),Program()
+        self.assertTrue(self.lib.o2n_mp_find(C.byref(p),0,direct,12,C.byref(draw)))
+        self.assertTrue(self.lib.o2n_mp_find(C.byref(p),task,mesh,11,C.byref(paired)))
+        fit=lambda program,helper,budget:self.lib.o2n_mp_scratch_fits(C.byref(p),C.byref(program),helper,budget)
+        helper=struct.unpack_from('<I',b,44)[0]
+        self.assertTrue(fit(draw,mp.NONE,512))
+        self.assertFalse(fit(draw,mp.NONE,511))
+        self.assertFalse(fit(paired,mp.NONE,2047))
+        self.assertTrue(fit(paired,mp.NONE,2048))
+        self.assertFalse(fit(draw,helper,4095))
+        self.assertTrue(fit(draw,helper,4096))
+        self.assertFalse(fit(draw,p.prefix,4096))
+        self.assertFalse(fit(draw,p.modules,4096))
+        self.assertEqual(len(reads),before)
+
     def test_large_index_no_reads_on_lookup(self):
         # Independent synthetic directory, 512 sorted program tuples referencing the same modules.
         d=self.data;ok,p,ix,rd,_=self.reader(d);self.assertTrue(ok)

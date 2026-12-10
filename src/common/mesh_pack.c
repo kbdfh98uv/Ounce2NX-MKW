@@ -22,11 +22,28 @@ bool o2n_mp_probe(O2nMpRead read,void *ctx,uint32_t bytes,const uint8_t build[32
     if(!read||!index_bytes||bytes<sizeof h||!read(ctx,0,h,sizeof h)||!header(h,bytes,build)) return false;
     *index_bytes=u32(h+16);return true;
 }
+static const uint8_t *module_row(const O2nMpPack *p,uint32_t id) {
+    if(!p||!p->index||id>=p->modules)return NULL;
+    return p->index+O2N_MP_HEADER+id*O2N_MP_MODULE;
+}
 bool o2n_mp_module(const O2nMpPack *p,uint32_t id,O2nMpModule *out) {
-    if(!p||!p->index||!out||id>=p->modules) return false;
-    const uint8_t *q=p->index+O2N_MP_HEADER+id*O2N_MP_MODULE;
+    const uint8_t *q=module_row(p,id);
+    if(!q||!out)return false;
     O2nMpModule m={u32(q),u32(q+4),u32(q+8),u32(q+12),u32(q+16),u32(q+20),u32(q+24),u32(q+28),{0}};
     memcpy(m.digest,q+32,32);*out=m;return true;
+}
+bool o2n_mp_scratch_fits(const O2nMpPack *p,const O2nMpProgram *program,uint32_t indirect,uint32_t budget) {
+    if(!p||!p->index||!program)return false;
+    const uint32_t ids[]={program->mesh,program->vertex,p->prefix,p->scatter,program->task,p->compact};
+    for(unsigned i=0;i<(program->task==O2N_MP_NONE?4u:6u);i++){
+        const uint8_t *q=module_row(p,ids[i]);
+        if(!q||u32(q+20)>budget)return false;
+    }
+    if(indirect!=O2N_MP_NONE){
+        const uint8_t *q=module_row(p,indirect);
+        if(!q||u32(q)!=O2N_MP_INDIRECT||u32(q+20)>budget)return false;
+    }
+    return true;
 }
 uint32_t o2n_mp_indirect(const O2nMpPack *p) {
     if(!p||!p->index||memcmp(p->index,O2N_MP_MAGIC_INDIRECT,8))return O2N_MP_NONE;
