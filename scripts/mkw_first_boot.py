@@ -101,10 +101,14 @@ def expected_inventory(path):
     return entries
 
 
-def preflight(profile, exefs=None, inventory=None, graphics=False):
+def preflight(profile, exefs=None, inventory=None, graphics=False, deep=False):
     profile = pathlib.Path(profile).resolve()
     exefs = pathlib.Path(exefs or o2n_profile.local_exefs(str(profile)) or ".").expanduser().resolve()
     report = identity.verify_profile_identity(profile, exefs)
+    deep_report = None
+    if deep:
+        from mkw_exefs_audit import audit
+        deep_report = audit(exefs)
     values = identity._profile_values(profile)
     configured = values.get("exefs", [])
     if len(configured) != 1 or pathlib.Path(configured[0]).expanduser().resolve() != exefs:
@@ -130,6 +134,8 @@ def preflight(profile, exefs=None, inventory=None, graphics=False):
     return dict(mode="graphics" if graphics else "loader-only",
                 identity="PASS", version=report["version"],
                 matching_modules=len(report["modules"]),
+                verified_segments=deep_report["verified_segments"] if deep_report else 0,
+                mapped_module_bytes=deep_report["mapped_module_bytes"] if deep_report else None,
                 pack_stages=counts, pack_entries=len(actual),
                 inventory_keys=len(expected), inventory_missing=len(missing),
                 graphics_inventory_covered=bool(expected and not missing and has_graphics),
@@ -144,9 +150,10 @@ def main():
     parser.add_argument("--inventory", type=pathlib.Path,
                         help="private extraction shaders.tsv")
     parser.add_argument("--graphics", action="store_true")
+    parser.add_argument("--deep", action="store_true", help="verify every NSO segment hash and full NPDM")
     args = parser.parse_args()
     try:
-        report = preflight(args.profile, args.exefs, args.inventory, args.graphics)
+        report = preflight(args.profile, args.exefs, args.inventory, args.graphics, args.deep)
     except (ValueError, OSError, struct.error, o2n_profile.ProfileError) as exc:
         print("MKW first boot preflight: FAIL:", exc, file=sys.stderr)
         return 1
