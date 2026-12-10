@@ -53,7 +53,7 @@ clean:
 # Experimental MKW loader probe: fail before packaging if the local dump
 # is not the verified 1.8.0 profile. Never installs or enables mesh replay.
 mkw-preflight:
-	python3 -I scripts/mkw_first_boot.py
+	python3 -I scripts/mkw_first_boot.py --deep
 
 mkw-first-boot: mkw-preflight
 	$(MAKE) game PROFILE=games/mario-kart-world
