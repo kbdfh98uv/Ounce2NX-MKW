@@ -201,6 +201,23 @@ class RasterTest(unittest.TestCase):
                     submit()
                     self.assertEqual(gl.pixels(),image)
 
+        if indirect:
+            # Counts validate first. Then one corner in an otherwise valid
+            # batch points to the previous meshlet. Scatter alone must
+            # cancel that draw, not rasterize its good or stale triangles.
+            broken = raw + [s]*(cap*6-len(raw))
+            broken[7] = 3
+            b['source'] = gl.buf(broken)
+            gl.run(fp,prefix_bindings,b,1)
+            self.assertEqual(gl.read(b['args'],16)[8:15],[18,1,0,0,0,0,3])
+            gl.run(fs,scatter_bindings,b,indirect=b['args'])
+            self.assertEqual(gl.read(b['args'],16)[8:15],[0,1,0,0,0,2,3])
+            gl.draw(p,vc,b)
+            self.assertEqual(gl.pixels(),bytes(len(image)))
+            b['source'] = b['indices']
+            submit()
+            self.assertEqual(gl.pixels(),image)
+
         # A rejected meshlet must yield no pixels on a following indirect
         # draw even when prior output and the remaining counts are nonzero.
         b['counts']=gl.buf([0xffffffff,2,2]+[s]*(cap-3));gl.run(fp,dict(params=0,counts=0,prefix=1,args=4),b,1)
