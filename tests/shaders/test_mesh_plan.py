@@ -1,4 +1,5 @@
 """Portable C mesh arena and compaction tests; no GPU execution claim."""
+from bisect import bisect_right
 import ctypes as C
 import pathlib
 import random
@@ -58,6 +59,30 @@ class MeshPlan(unittest.TestCase):
                 self.assertEqual(b.tasks,max_tasks-1)
                 if max_tasks==1:self.assertEqual(bytes(b),bytes(Batch()))
                 else:self.assertEqual(b.bytes,expected(l,max_tasks-1)[1])
+
+    def test_aligned_layout_at_budget_boundaries(self):
+        fields = 'payload counts map vertices primitives indices mesh_counts prefix draw_indices args'.split()
+        for l in (Limits(1, 0, 1, 1, 1, 4, 0),
+                  Limits(2, 255, 32, 7, 3, 24, 4),
+                  Limits(32, 513, 256, 255, 3, 32, 32),
+                  Limits(32, 0xffffffff, 65535, 65535, 3, 0xfffffffc, 0xfffffffc)):
+            layouts = [expected(l, t) for t in range(1, 257)]
+            sizes = [size for _, size in layouts]
+            budgets = {1, 63, 64, 255, 256, 1024, (32 << 20) - 1, 32 << 20}
+            budgets.update(size + delta for size in sizes[::7] for delta in (-1, 0, 1)
+                           if size + delta <= (32 << 20))
+            for budget in sorted(budgets):
+                with self.subTest(limits=tuple(getattr(l, k) for k, _ in Limits._fields_), budget=budget):
+                    want = bisect_right(sizes, budget)
+                    b = Batch()
+                    self.assertEqual(self.plan(C.byref(l), 0xffffffff, budget, C.byref(b)), bool(want))
+                    self.assertEqual(b.tasks, want)
+                    if want:
+                        offsets, size = layouts[want-1]
+                        self.assertEqual([getattr(b, k) for k in fields], offsets)
+                        self.assertEqual((b.bytes, b.mesh_capacity), (size, want * l.children))
+                    else:
+                        self.assertEqual(bytes(b), bytes(Batch()))
 
     def test_stable_compaction(self):
         rng=random.Random(54321)

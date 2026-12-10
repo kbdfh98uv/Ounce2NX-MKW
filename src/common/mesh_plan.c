@@ -1,34 +1,34 @@
 #include "o2n/mesh_plan.h"
 #include <string.h>
 
-static bool span(uint64_t *end, uint64_t size, uint32_t budget, uint32_t *offset)
+static uint32_t region(uint32_t *end, uint32_t size)
 {
-    uint64_t at = (*end + 255u) & ~UINT64_C(255);
-    if (at > budget || size > budget - at) return false;
-    *offset = (uint32_t)at;
-    *end = at + size;
-    return true;
+    uint32_t at = *end;
+    *end = at + ((size + 255u) & ~255u);
+    return at;
 }
 
 static bool layout(const O2nMeshLimits *l, uint32_t tasks, uint32_t budget, O2nMeshBatch *b)
 {
-    uint64_t end = 0, m = (uint64_t)tasks * l->children;
-    /* Bounds in plan() keep all products within uint64_t. */
-    O2nMeshBatch x = {0};
-    x.tasks = tasks; x.mesh_capacity = (uint32_t)m;
-    if (!span(&end, (uint64_t)tasks * l->payload_bytes, budget, &x.payload) ||
-        !span(&end, (uint64_t)tasks * 4, budget, &x.counts) ||
-        !span(&end, m * sizeof(O2nMeshGroup), budget, &x.map) ||
-        !span(&end, m * l->vertices * l->vertex_stride, budget, &x.vertices) ||
-        !span(&end, m * l->primitives * l->primitive_stride, budget, &x.primitives) ||
-        !span(&end, m * l->primitives * l->topology * 4, budget, &x.indices) ||
-        !span(&end, m * 4, budget, &x.mesh_counts) ||
-        !span(&end, m * 4, budget, &x.prefix) ||
-        !span(&end, m * l->primitives * l->topology * 4, budget, &x.draw_indices) ||
-        !span(&end, 64, budget, &x.args)) return false;
-    end = (end + 255u) & ~UINT64_C(255);
+    /* plan() limits each probe's unpadded total to budget (at most 32 MiB).
+     * Ten regions add at most 10 * 255 bytes of padding, so the final
+     * aligned end and every intermediate offset fit in uint32_t. */
+    uint32_t end = 0, m = tasks * l->children;
+    uint32_t index_bytes = m * l->primitives * l->topology * 4u;
+    O2nMeshBatch x;
+    x.tasks = tasks; x.mesh_capacity = m;
+    x.payload = region(&end, tasks * l->payload_bytes);
+    x.counts = region(&end, tasks * 4u);
+    x.map = region(&end, m * (uint32_t)sizeof(O2nMeshGroup));
+    x.vertices = region(&end, m * l->vertices * l->vertex_stride);
+    x.primitives = region(&end, m * l->primitives * l->primitive_stride);
+    x.indices = region(&end, index_bytes);
+    x.mesh_counts = region(&end, m * 4u);
+    x.prefix = region(&end, m * 4u);
+    x.draw_indices = region(&end, index_bytes);
+    x.args = region(&end, 64u);
     if (end > budget) return false;
-    x.bytes = (uint32_t)end; *b = x; return true;
+    x.bytes = end; *b = x; return true;
 }
 
 bool o2n_mesh_plan(const O2nMeshLimits *l, uint32_t tasks, uint32_t budget, O2nMeshBatch *out)
