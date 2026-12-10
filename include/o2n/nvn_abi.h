@@ -17,6 +17,7 @@
  * runtime never keeps pointers to them).
  */
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -294,6 +295,25 @@ typedef struct {
     uint8_t reserved2[2];
 } NvnTex;
 _Static_assert(sizeof(NvnTex) <= 0x80, "NVNtexture");
+
+/* The SDK's native-image builder setters write device, format, permission
+   and the 32-bit native handle at offsets 0, 8, 12 and 16. */
+typedef struct {
+    void *dev;
+    uint32_t format, permission, handle;
+} NvnNativeImageBuilder;
+_Static_assert(offsetof(NvnNativeImageBuilder, handle) == 0x10, "NVNnativeImageBuilder");
+
+/* Runtime data inside an opaque NVN2 camera native image after Initialize. */
+typedef struct {
+    void *dev;
+    uint32_t format;
+    int32_t width, height;
+    uint32_t magic;
+} NvnNativeImage;
+bool o2n_nvn_native_initialize(NvnNativeImage *image, const NvnNativeImageBuilder *b);
+void o2n_nvn_native_finalize(NvnNativeImage *image);
+bool o2n_nvn_native_texture(NvnTex *tex, const NvnNativeImage *image);
 
 /* NVNtextureView: 16 bytes in newer SDKs (a game kept one in a 16-byte stack
    slot). */

@@ -30,7 +30,7 @@
 
 /* One title had more than 2048 pools alive at once in a 4-player match. */
 #define NVN_MAX_POOLS O2N_NVN_MAX_POOLS
-#define NVN_MAX_QUEUES 4
+#define NVN_MAX_QUEUES 8 /* Guest queues get command and scratch memory on creation. */
 #define NVN_MAX_SYNCS 4096
 #define NVN_MAX_WINDOWS 2
 #define NVN_TEX_BLOCK 1024
@@ -394,31 +394,26 @@ extern NvnCensus g_nvn_census[NVN_CENSUS_POOLS];
 #define NVN_REG_IDS (1u << 20)
 #define NVN_REG_PAGE_BITS 8u
 #define NVN_REG_PAGE (1u << NVN_REG_PAGE_BITS)
-#define NVN_REG_TEX_PAGES 96u /* 24576 texture ids */
-#define NVN_REG_IMG_PAGES 24u /* 6144 image ids */
+#define NVN_REG_DIR_SIZE (NVN_REG_IDS >> NVN_REG_PAGE_BITS)
 typedef struct {
     uint32_t slot; /* texture slot, 0 none */
     NvnView view;
 } NvnRegEntry;
-extern NvnRegEntry g_nvn_reg_tex[NVN_REG_TEX_PAGES * NVN_REG_PAGE];
-extern NvnRegEntry g_nvn_reg_img[NVN_REG_IMG_PAGES * NVN_REG_PAGE];
-/* Each id range's page in the table above, plus one; 0 none. */
-extern uint16_t g_nvn_reg_tex_dir[NVN_REG_IDS >> NVN_REG_PAGE_BITS];
-extern uint16_t g_nvn_reg_img_dir[NVN_REG_IDS >> NVN_REG_PAGE_BITS];
+/* Row 0 holds texture ids and row 1 image ids. The service thread allocates
+   each page on demand and publishes it to the game and the replay. */
+extern NvnRegEntry *g_nvn_reg_dir[2][NVN_REG_DIR_SIZE];
 /* The texture last registered at a texture or image id, or NULL. */
 static inline const NvnRegEntry *nvn_reg_find(bool image, uint32_t id)
 {
     if (id >= NVN_REG_IDS) {
         return NULL;
     }
-    uint32_t pg = __atomic_load_n(&(image ? g_nvn_reg_img_dir : g_nvn_reg_tex_dir)[id >>
-                                                                                  NVN_REG_PAGE_BITS],
-                                  __ATOMIC_ACQUIRE);
+    const NvnRegEntry *pg = __atomic_load_n(&g_nvn_reg_dir[image][id >> NVN_REG_PAGE_BITS],
+                                            __ATOMIC_ACQUIRE);
     if (!pg) {
         return NULL;
     }
-    const NvnRegEntry *e = &(image ? g_nvn_reg_img : g_nvn_reg_tex)[(pg - 1) * NVN_REG_PAGE +
-                                                                    (id & (NVN_REG_PAGE - 1))];
+    const NvnRegEntry *e = &pg[id & (NVN_REG_PAGE - 1)];
     return __atomic_load_n(&e->slot, __ATOMIC_ACQUIRE) ? e : NULL;
 }
 /* An image handle's registration. One title never registers an image
@@ -473,6 +468,16 @@ static inline NvnCensus *nvn_census(const NvnPool *p)
     return &g_nvn_census[s < NVN_CENSUS_POOLS ? s : 0];
 }
 
+/* The candidate is attached to the texture slot it describes. The links
+   name slots in a list for one memory pool, under the raw-data lock. */
+typedef struct {
+    uint64_t off, end; /* storage from the first kept mip level */
+    uint64_t lo, hi;   /* converted part (lo == hi: none yet) */
+    uint64_t gpu, sig, base;
+    uint32_t prev, next;
+    bool at_init;
+} NvnRawTex;
+
 typedef struct {
     uint32_t used;
     uint32_t ok;      /* img is initialized */
@@ -511,6 +516,8 @@ typedef struct {
        has had (nvn_dk.c tex_init), so a record that names the slot can tell
        when the slot has been given to another texture since. */
     uint32_t gen;
+    NvnRawTex raw_data;
+    DkMemBlock owned_image; /* a native image with no game memory pool */
 } NvnTexHost;
 
 typedef struct {
@@ -736,6 +743,7 @@ typedef struct {
     NvnSyncHost syncs[NVN_MAX_SYNCS];
     NvnWinHost wins[NVN_MAX_WINDOWS];
     NvnTexHost *tex[NVN_TEX_BLOCKS];
+    uint32_t tex_first_free; /* lowest possible free index, under lock */
     NvnProgHost *prog[NVN_PROG_BLOCKS];
     /* counters, for the log */
     uint64_t pool_bytes;        /* bytes of game memory made into memory blocks */
@@ -767,6 +775,17 @@ static inline NvnTexHost *nvn_tex_host(uint32_t slot)
     }
     NvnTexHost *b = __atomic_load_n(&g_nvn.tex[(slot - 1) / NVN_TEX_BLOCK], __ATOMIC_ACQUIRE);
     return b ? &b[(slot - 1) % NVN_TEX_BLOCK] : 0;
+}
+
+static inline void nvn_tex_slot_release(uint32_t slot, NvnTexHost *texture)
+{
+    o2n_spin_lock(&g_nvn.lock);
+    texture->ok = 0;
+    __atomic_store_n(&texture->used, 0, __ATOMIC_RELEASE);
+    if (slot - 1 < g_nvn.tex_first_free) {
+        g_nvn.tex_first_free = slot - 1;
+    }
+    o2n_spin_unlock(&g_nvn.lock);
 }
 
 static inline NvnProgHost *nvn_prog_host(uint32_t slot)
@@ -869,9 +888,9 @@ enum {
     NC_QUEUE_WAIT,      /* a[0] queue, a[1] sync slot */
     NC_QUEUE_FINISH,    /* a[0] queue, a[1] 0 first call / 1 again; result 1: not yet */
     NC_SYNC_POLL,       /* a[0] sync slot, a[1] timeout ns; result: NVN_SYNC_* */
-    NC_TEX_INIT,        /* p[0] NvnTex (filled by the caller), a[3] the game's return
-                           address; out: slot in a[0] */
+    NC_TEX_INIT,        /* p[0] NvnTex, a[3] caller, a[4] blank native image; out: slot in a[0] */
     NC_TEX_FINI,        /* a[0] slot */
+    NC_REG_PAGE,        /* a[0] image flag, a[1] directory index */
     NC_SAMPLER_DESC,    /* p[0] NvnSamplerParams, out[0] DkSamplerDescriptor */
     NC_WIN_INIT,        /* a[0] window slot */
     NC_WIN_FINI,

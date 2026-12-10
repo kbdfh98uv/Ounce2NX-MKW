@@ -43,6 +43,16 @@ bool o2n_s2_nmouse_types(uint32_t *out, uint64_t handle);
 bool o2n_s2_nmouse_states(int *count, void *out, int n, uint64_t handle);
 void o2n_s2_nmouse_config(const void *config);
 
+void o2n_s2_chat_initialize(void);
+void o2n_s2_chat_finalize(void);
+bool o2n_s2_chat_is_chatting(void);
+size_t o2n_s2_chat_video_size(int width, int height, int count);
+void o2n_s2_chat_video_initialize(uint32_t *video, int width, int height, int count,
+                                  void *work, size_t size);
+void o2n_s2_chat_video_finalize(uint32_t *video);
+uint32_t o2n_s2_chat_video_image(const uint32_t *video, int index);
+bool o2n_s2_chat_image_size(uint32_t handle, int32_t *width, int32_t *height);
+
 /* nn::nifm: the SDK functions the network profile hook calls. Boot finds
    them by name before the game runs; 0 when the game's SDK lacks one. */
 #define O2N_S2_NIFM_GENERAL_SERVICE                                                                \

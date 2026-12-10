@@ -3881,9 +3881,19 @@ static void tex_free(uint32_t slot)
 {
     NvnTexHost *h = nvn_tex_host(slot);
     if (h) {
+        if (h->owned_image) {
+            /* This texture has its own storage, unlike images in game
+               pools. Retire queued users before giving the memory back. */
+            for (uint32_t i = 0; i < NVN_MAX_QUEUES; i++) {
+                if (g_nvn.queues[i].q) {
+                    dkQueueWaitIdle(g_nvn.queues[i].q);
+                }
+            }
+            dkMemBlockDestroy(h->owned_image);
+            h->owned_image = NULL;
+        }
         h->fini = 0;
-        h->ok = 0;
-        __atomic_store_n(&h->used, 0, __ATOMIC_RELEASE);
+        nvn_tex_slot_release(slot, h);
     }
 }
 
@@ -4586,6 +4596,32 @@ static void tex_cut_done(const NvnTexHost *h, NvnPoolHost *ph, uint64_t off, uin
     cut_drop(h->pool, ph, off, lead);
 }
 
+static bool blank_native_image(NvnTexHost *h, const DkImageLayout *layout, uint64_t bytes)
+{
+    uint32_t storage = (uint32_t)((bytes + DK_MEMBLOCK_ALIGNMENT - 1) &
+                                   ~(uint64_t)(DK_MEMBLOCK_ALIGNMENT - 1));
+    DkMemBlockMaker mm;
+    dkMemBlockMakerDefaults(&mm, g_nvn.dev, storage);
+    mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
+    DkMemBlock mb = memblock_create(&mm);
+    if (!mb) {
+        O2N_ERR("NVN: could not allocate blank camera image (%ux%u)", h->width, h->height);
+        return false;
+    }
+    memset(dkMemBlockGetCpuAddr(mb), 0, storage);
+    dkImageInitialize(&h->img, layout, mb, 0);
+    h->owned_image = mb;
+    h->gpu = dkImageGetGpuAddr(&h->img);
+    h->bytes = h->ibytes = bytes;
+    h->ok = 1;
+    static bool noted;
+    if (!noted) {
+        noted = true;
+        O2N_INFO("NVN: native camera image uses zeroed Maxwell storage");
+    }
+    return true;
+}
+
 static uint32_t tex_init(NvnCall *c)
 {
     const NvnTex *t = c->p[0];
@@ -4595,7 +4631,8 @@ static uint32_t tex_init(NvnCall *c)
     /* A slot, in a block of the table made here on first need. */
     uint32_t slot = 0;
     o2n_spin_lock(&g_nvn.lock);
-    for (uint32_t b = 0; b < NVN_TEX_BLOCKS && !slot; b++) {
+    uint32_t first = g_nvn.tex_first_free;
+    for (uint32_t b = first / NVN_TEX_BLOCK; b < NVN_TEX_BLOCKS && !slot; b++) {
         NvnTexHost *blk = g_nvn.tex[b];
         if (!blk) {
             o2n_spin_unlock(&g_nvn.lock);
@@ -4606,13 +4643,17 @@ static uint32_t tex_init(NvnCall *c)
             }
             __atomic_store_n(&g_nvn.tex[b], blk, __ATOMIC_RELEASE);
         }
-        for (uint32_t i = 0; i < NVN_TEX_BLOCK; i++) {
+        uint32_t start = b == first / NVN_TEX_BLOCK ? first % NVN_TEX_BLOCK : 0;
+        for (uint32_t i = start; i < NVN_TEX_BLOCK; i++) {
             if (!blk[i].used) {
                 static uint32_t gen; /* under g_nvn.lock */
                 memset(&blk[i], 0, sizeof(blk[i]));
                 blk[i].used = 1;
                 blk[i].gen = ++gen ? gen : ++gen; /* never 0 */
                 slot = b * NVN_TEX_BLOCK + i + 1;
+                if (g_nvn.tex_first_free == first) {
+                    g_nvn.tex_first_free = slot;
+                }
                 break;
             }
         }
@@ -4661,6 +4702,10 @@ static uint32_t tex_init(NvnCall *c)
     c->a[1] = 0;
     DkImageLayout l;
     if (!o2n_nvn_layout(t, &l)) {
+        if (c->a[4]) {
+            tex_free(slot);
+            return k_fail;
+        }
         ONCE("NVN: texture format 0x%x (target %u) has no deko3d image; such textures are not "
              "drawn",
              t->format, t->target);
@@ -4668,6 +4713,17 @@ static uint32_t tex_init(NvnCall *c)
     }
     c->a[1] = dkImageLayoutGetSize(&l);
     c->a[2] = 0;
+    if (c->a[4]) {
+        if (!blank_native_image(h, &l, c->a[1])) {
+            tex_free(slot);
+            return k_fail;
+        }
+        c->a[2] = h->gpu;
+        NvnCensus *census = nvn_census(NULL);
+        census->tex++;
+        census->tex_bytes += h->bytes;
+        return 0;
+    }
     /* Levels left out (texture_size): the image is the chain from the cut
        on, lead bytes into the storage; the game keeps the whole chain's
        size (c->a[1]). */
@@ -13939,7 +13995,8 @@ static const char *const k_nc_names[NC_OPS] = {
     [NC_SUBMIT] = "submit",           [NC_QUEUE_FENCE] = "queue fence",
     [NC_QUEUE_WAIT] = "queue wait",   [NC_QUEUE_FINISH] = "queue finish",
     [NC_SYNC_POLL] = "sync poll",     [NC_TEX_INIT] = "texture init",
-    [NC_TEX_FINI] = "texture finalize", [NC_SAMPLER_DESC] = "sampler descriptor",
+    [NC_TEX_FINI] = "texture finalize", [NC_REG_PAGE] = "texture registration page",
+    [NC_SAMPLER_DESC] = "sampler descriptor",
     [NC_WIN_INIT] = "window init",    [NC_WIN_FINI] = "window finalize",
     [NC_PRESENT] = "present",         [NC_PROG_FREE] = "program free",
     [NC_PROG_BLOCK] = "program block", [NC_DEVICE_RESET] = "device reset",
@@ -17204,6 +17261,16 @@ static uint32_t service_call(NvnCall *c)
         NvnTexHost *th = nvn_tex_host((uint32_t)c->a[0]);
         tex_fini((uint32_t)c->a[0]);
         r = th ? 0 : k_fail;
+        break;
+    }
+    case NC_REG_PAGE: {
+        NvnRegEntry **page = &g_nvn_reg_dir[c->a[0]][c->a[1]];
+        NvnRegEntry *entries = __atomic_load_n(page, __ATOMIC_RELAXED);
+        if (!entries) {
+            entries = calloc(NVN_REG_PAGE, sizeof(*entries));
+            __atomic_store_n(page, entries, __ATOMIC_RELEASE);
+        }
+        r = entries ? 0 : k_fail;
         break;
     }
     case NC_SAMPLER_DESC:

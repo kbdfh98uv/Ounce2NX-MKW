@@ -183,8 +183,8 @@ const O2nNvnFormat *o2n_nvn_format(uint32_t nvn)
 
 /*
  * Device information. Items not listed (among them those the Switch 2
- * driver reads from its GPU at run time: scratch scale factors, L2 size,
- * texture size limits) answer false: the caller logs them once and answers
+ * driver reads from its GPU at run time: L2 size and texture size limits)
+ * answer false: the caller logs them once and answers
  * 0.
  */
 static int32_t g_api_minor = O2N_NVN_API_MINOR_DEFAULT;
@@ -223,6 +223,8 @@ static const Info g_info[] = {
     {0x14, 8},                               /* COMMAND_BUFFER_CONTROL_ALIGNMENT */
     {0x15, 512},                             /* COMMAND_BUFFER_MIN_COMMAND_SIZE */
     {0x16, 256},                             /* COMMAND_BUFFER_MIN_CONTROL_SIZE */
+    {0x17, 2},                               /* SHADER_SCRATCH_MEMORY_SCALE_FACTOR_MINIMUM */
+    {0x18, 2 * 128},                         /* RECOMMENDED: Tegra X1 SMs * warps per SM */
     {0x19, 4096},                            /* SHADER_SCRATCH_MEMORY_ALIGNMENT */
     {0x1A, 16384},                           /* SHADER_SCRATCH_MEMORY_GRANULARITY */
     {0x1B, 16},                              /* MAX_TEXTURE_ANISOTROPY */
