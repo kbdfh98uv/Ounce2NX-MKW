@@ -1,0 +1,80 @@
+name: MKW first boot runtime
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'src/runtime/**'
+      - 'src/common/**'
+      - 'include/o2n/**'
+      - 'app/**'
+      - 'config/game.npdm.json'
+      - 'games/mario-kart-world/**'
+      - 'scripts/mkw_first_boot.py'
+      - 'scripts/mkw_exefs_audit.py'
+      - 'scripts/verify_mkw_identity.py'
+      - 'tests/profile/**'
+      - 'tools/shaders/o2n_agl.py'
+      - 'tools/shaders/o2n_shextract.py'
+      - 'tests/shaders/test_ndsr.py'
+      - '.github/workflows/mkw-first-boot.yml'
+  pull_request:
+    paths:
+      - 'src/runtime/**'
+      - 'scripts/mkw_first_boot.py'
+      - 'scripts/mkw_exefs_audit.py'
+      - '.github/workflows/mkw-first-boot.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Public tree, profile, CPU, memory and shader regressions
+        run: |
+          make check-public
+          python3 -m unittest discover -s tests/profile -p 'test_*.py' -v
+          python3 tests/cpu/test_casp.py
+          python3 tests/cpu/test_pacga.py
+          bash tests/memory/run.sh
+          python3 tests/shaders/test_ndsr.py
+          python3 tests/romfs/test_packed.py
+          python3 tests/romfs/test_transfer.py
+  runtime:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    container: devkitpro/devkita64:latest
+    steps:
+      - name: Dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git make cmake ninja-build patch ca-certificates g++ meson python3-mako bison flex
+          need=""
+          for p in deko3d uam; do dkp-pacman -Q "$p" >/dev/null 2>&1 || need="$need $p"; done
+          if [ -n "$need" ]; then dkp-pacman -Sy --noconfirm $need; fi
+      - uses: actions/checkout@v7
+      - name: Build public runtime (no keys or game input)
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          make check-public
+          ./scripts/build-shader-tools.sh --uam-only
+          make -C app FRONT=game
+          test -s build/o2n-game.nso
+          test -s build/o2n-game.npdm
+      - name: Bundle reproducible runtime inputs
+        run: |
+          mkdir -p /tmp/mkw-runtime
+          cp build/o2n-game.nso build/o2n-game.npdm /tmp/mkw-runtime/
+          git rev-parse HEAD > /tmp/mkw-runtime/COMMIT
+          dkp-pacman -Q devkitA64 libnx deko3d switch-tools > /tmp/mkw-runtime/TOOLCHAIN
+          (cd /tmp/mkw-runtime && sha256sum o2n-game.nso o2n-game.npdm COMMIT TOOLCHAIN > SHA256SUMS)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mkw-first-boot-runtime
+          path: /tmp/mkw-runtime/
+          if-no-files-found: error
