@@ -49,7 +49,7 @@ For the full conventional shader build (in parallel):
 
 ~~~bash
 make shader-tools
-external/shader-venv/bin/python3 -I tools/shaders/o2n_shextract.py --expect-main d00e4f399e411d0613aa8d26b1c02fef0 <exefs> <romfs> <private-extract>
+external/shader-venv/bin/python3 -I tools/shaders/o2n_shextract.py --expect-main d00e4f399e411d0613aa8d26b1c02fef00000000000000000000000000000000 <exefs> <romfs> <private-extract>
 python3 -I tools/shaders/o2n_shbuild.py --profile games/mario-kart-world --pack <private-pack>/shaders.pack <private-extract> <private-work>
 ~~~
 
@@ -58,3 +58,5 @@ Retain failed.txt and extraction counters privately; review the actual NDSR memb
 For packed RomFS use the existing build, host verify and staged transfer workflow in [packed RomFS implementation](../../docs/mkw/research/ounce2nx/romfs-implementation.md). Do not install or launch from incomplete transfer. Existing local movie_pack is incompatible with packed mode. After building the title and transferring the verified game modules, game.ini and assets, install the separate experimental title; launch at stock clocks and collect logs/last.log (and crash report if any) with `sdftp.py pull-logs --game games/mario-kart-world`. First acceptance is a real loader/game-entry trace, not a black-screen success. Keep Mesh activation disabled. No private data, keyset, original pack or raw logs in GitHub.
 
 This milestone is currently source/host-preflight work only; actual dump verification, package generation, SD transfer and physical boot require the private local data and hardware. Do not mark these complete based on synthetic tests.
+
+The guarded make target now performs the deeper ExeFS audit before packaging. It verifies all 15 original NSO segment hashes, validates the runtime's segment layout constraints and the full Switch 2 NPDM structure. For the ExeFS-only audit, run `python3 -I scripts/mkw_exefs_audit.py <exefs>`; this does not verify the sibling RomFS or create an NSP. The new boot checkpoints distinguish thread creation from accepted thread start. Public runtime binaries and their hashes are available from the `MKW first boot runtime` workflow; they still need local title packaging and verified asset transfer.
