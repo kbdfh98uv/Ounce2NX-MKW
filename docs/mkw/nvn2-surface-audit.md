@@ -23,3 +23,11 @@ The combined getter is indexed at SDK RVA 0x662120; split getters at 0x662130 an
 ## Outstanding
 
 Five missing names are associated with cooperative-vector conversion (three) and raw descriptor-table writes (two). Ampere descriptor bytes must not be copied into Maxwell tables without translation evidence. Deferred binding, conditional rendering, mesh replay and media require effective-call and lifetime evidence. Full public-tree and Switch build validation belong to the first-boot workflow.
+
+## Reproduction with private catalog
+
+```sh
+python3 scripts/mkw_nvn_surface.py private/catalog.sqlite --output private/nvn2-surface.tsv
+```
+
+The script validates the five profile build IDs, rejects duplicate or unknown registration syntax, and separates state, runtime, aliases, explicit stubs, ignored operations and missing entries. Output stays outside the public checkout or in its ignored private directory; it must not overwrite an existing file. Execution remains unknown for every static row. Synthetic tests require no proprietary input.
