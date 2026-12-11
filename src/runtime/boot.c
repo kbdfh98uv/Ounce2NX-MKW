@@ -1347,6 +1347,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         FAIL("%s line %u: gpu_tiled_cache must be off, on or alternate", O2N_GAME_INFO_NAME,
              gi->tiled_cache_bad_line);
     }
+    if (gi->gpu_pool_share_bad_line) {
+        FAIL("%s line %u: gpu_pool_share_kib must be 0 or a power of two from 128 to 4096",
+             O2N_GAME_INFO_NAME, gi->gpu_pool_share_bad_line);
+    }
     if (gi->cached_pools_bad_line) {
         FAIL("%s line %u: gpu_cached_pools must be uncached or cached", O2N_GAME_INFO_NAME,
              gi->cached_pools_bad_line);
@@ -1996,6 +2000,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                  gi->tiled_cache == O2N_TILED_CACHE_ON ? "on" : "alternate");
     }
     o2n_nvn_set_cached_pools(gi->cached_pools);
+    o2n_nvn_set_pool_share(gi->gpu_pool_share_kib);
+    if (gi->gpu_pool_share_kib) {
+        O2N_INFO("GPU small-pool sharing: %u KiB, resident windows only", gi->gpu_pool_share_kib);
+    }
     O2N_INFO("%s: the game's CPU-cached memory pools are %s for the CPU in their GPU memory "
              "blocks (gpu_cached_pools %s)",
              O2N_GAME_INFO_NAME,
