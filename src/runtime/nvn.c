@@ -34,6 +34,7 @@
 #include "o2n/s2only.h"
 #include "o2n/vdec.h"
 #include "o2n/nvn_fmt.h"
+#include "o2n/nvn_descriptor_write.h"
 #include "o2n/nvn_state.h"
 #include "o2n/nvn_vmap.h"
 #include "o2n/gate.h"
@@ -3934,6 +3935,161 @@ static NvnRegEntry *reg_entry(bool image, uint32_t id)
     return pg ? &pg[id & (NVN_REG_PAGE - 1)] : NULL;
 }
 
+/* Raw NVN2 descriptor copies may reuse our Maxwell data, but arbitrary
+   Ampere descriptor bytes are not valid Maxwell descriptors. Keep bounded,
+   exact-byte provenance of the descriptors we generated, with the live
+   texture generation and view required by the replay/mesh registry.
+   Cache loss is an explicit unsupported path, never a fabricated image. */
+#define DESC_PROOF_SETS 1024u
+#define DESC_PROOF_WAYS 4u
+typedef struct {
+    uint8_t bytes[32];
+    uint32_t slot, gen;
+    NvnView view;
+    uint8_t kind; /* 0 empty, 1 texture, 2 image, 3 sampler */
+} DescProof;
+static DescProof g_desc_proof[DESC_PROOF_SETS][DESC_PROOF_WAYS];
+static uint32_t g_desc_proof_lock, g_desc_proof_next;
+
+static void desc_proof_record(const void *bytes, uint8_t kind, uint32_t slot, const NvnView *v)
+{
+    NvnTexHost *h = slot ? nvn_tex_host(slot) : NULL;
+    if (kind != 3 && (!h || !h->used || !h->ok || h->fini || !h->gen)) return;
+    uint32_t set = o2n_descriptor_hash(bytes, kind == 3) & (DESC_PROOF_SETS - 1);
+    o2n_spin_lock(&g_desc_proof_lock);
+    DescProof *row = g_desc_proof[set], *e = NULL;
+    for (unsigned i = 0; i < DESC_PROOF_WAYS; i++) {
+        if (row[i].kind == kind && !o2n_memcmp(row[i].bytes, bytes, 32)) {
+            e = &row[i];
+            break;
+        }
+        if (!row[i].kind && !e) e = &row[i];
+    }
+    if (!e) e = &row[g_desc_proof_next++ & (DESC_PROOF_WAYS - 1)];
+    o2n_memcpy(e->bytes, bytes, 32);
+    e->kind = kind;
+    e->slot = slot;
+    e->gen = h ? h->gen : 0;
+    if (v) o2n_memcpy(&e->view, v, sizeof(e->view));
+    else o2n_memset(&e->view, 0, sizeof(e->view));
+    o2n_spin_unlock(&g_desc_proof_lock);
+}
+
+static bool desc_proof_find(const uint8_t bytes[32], bool sampler, DescProof *out)
+{
+    /* The backend's own reserved placeholder descriptors are also known. */
+    if (g_nvn_dummy_ok && !o2n_memcmp(bytes,
+                    sampler ? (const void *)&g_nvn_dummy_samp : (const void *)&g_nvn_dummy_tex, 32)) {
+        o2n_memset(out, 0, sizeof(*out));
+        return true;
+    }
+    uint32_t set = o2n_descriptor_hash(bytes, sampler) & (DESC_PROOF_SETS - 1);
+    bool found = false;
+    o2n_spin_lock(&g_desc_proof_lock);
+    for (unsigned i = 0; i < DESC_PROOF_WAYS; i++) {
+        DescProof *e = &g_desc_proof[set][i];
+        if (!e->kind || (e->kind == 3) != sampler || o2n_memcmp(e->bytes, bytes, 32)) continue;
+        if (!sampler) {
+            NvnTexHost *h = nvn_tex_host(e->slot);
+            if (!h || !h->used || !h->ok || h->fini || h->gen != e->gen) continue;
+        }
+        o2n_memcpy(out, e, sizeof(*out));
+        found = true;
+        break;
+    }
+    o2n_spin_unlock(&g_desc_proof_lock);
+    return found;
+}
+
+/* Clear stale registry metadata when a different native descriptor replaces
+   the entry. Do not allocate a page just to clear an absent record. */
+static void desc_reg_clear(bool image, uint32_t id)
+{
+    if (id >= NVN_REG_IDS) return;
+    NvnRegEntry *pg = __atomic_load_n(&g_nvn_reg_dir[image][id >> NVN_REG_PAGE_BITS],
+                                     __ATOMIC_ACQUIRE);
+    if (pg) __atomic_store_n(&pg[id & (NVN_REG_PAGE - 1)].slot, 0, __ATOMIC_RELEASE);
+}
+
+static bool desc_write(const NvnDescPool *dp, int id, int64_t offset, uint64_t size,
+                       const void *source, bool sampler)
+{
+    uint64_t start;
+    if (!dp || dp->magic != NVN_DPOOL_MAGIC || !dp->pool ||
+        dp->pool->magic != NVN_POOL_MAGIC || !dp->pool->mem ||
+        (dp->pool->flags & NVN_POOL_CPU_NO_ACCESS) ||
+        !o2n_descriptor_write_range(dp->n, id, offset, size, dp->off,
+                                    dp->pool->size, &start)) return false;
+    if (!size) return true;
+    if (!source) return false;
+    uint64_t end = start + size;
+    uintptr_t src = (uintptr_t)source;
+    uintptr_t table = (uintptr_t)dp->pool->mem + (uint64_t)dp->off;
+    if (src > UINTPTR_MAX - size || table > UINTPTR_MAX - end) return false;
+    /* The original API is a forward copy, not an overlapping memmove.
+       Reject a partially overlapping source rather than corrupt the input. */
+    if (src != table + start && src < table + end && table + start < src + size)
+        return false;
+    for (unsigned pass = 0; pass < 2; pass++) {
+        for (uint64_t pos = start & ~31ull; pos < end; pos += 32) {
+            uint64_t lo = start > pos ? start : pos;
+            uint64_t hi = end < pos + 32 ? end : pos + 32;
+            uint32_t index = (uint32_t)(pos / 32);
+            if (!sampler && index >= NVN_REG_IDS) return false;
+            uint8_t bytes[32];
+            uint8_t *dst = (uint8_t *)(table + pos);
+            if (hi - lo != 32) o2n_memcpy(bytes, dst, 32);
+            o2n_memcpy(bytes + lo - pos, (const uint8_t *)source + lo - start, hi - lo);
+            DescProof proof;
+            if (!desc_proof_find(bytes, sampler, &proof)) return false;
+            NvnRegEntry *e = NULL;
+            if (!sampler && proof.slot) {
+                e = reg_entry(proof.kind == 2, index);
+                if (!e) return false;
+            }
+            /* Pass one validates the complete write and allocates registry
+               pages before any GPU descriptor is overwritten. Callers must
+               synchronize descriptor updates with GPU use, as for Register. */
+            if (!pass) continue;
+            o2n_memcpy(dst, bytes, 32);
+            cache_flush(dp->pool, dp->off + (int64_t)pos, 32);
+            if (!sampler) {
+                if (e) {
+                    desc_reg_clear(proof.kind != 2, index);
+                    o2n_memcpy(&e->view, &proof.view, sizeof(e->view));
+                    __atomic_store_n(&e->slot, proof.slot, __ATOMIC_RELEASE);
+                } else {
+                    desc_reg_clear(false, index);
+                    desc_reg_clear(true, index);
+                }
+            }
+        }
+    }
+    return true;
+}
+
+static void write_descriptor_data(const NvnDescPool *dp, int id, int64_t offset,
+                                  uint64_t size, const void *source, bool sampler)
+{
+    if (desc_write(dp, id, offset, size, source, sampler)) return;
+    O2N_ERR("NVN: %s descriptor write id %d +0x%lx, 0x%lx bytes: invalid range or unproven native descriptor",
+            sampler ? "sampler" : "texture", id, (unsigned long)offset, (unsigned long)size);
+    o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, 0, id, 0, "unproven NVN2 descriptor data");
+    o2n_gate_park();
+}
+
+static void nvnTexturePoolWriteDescriptorTableData(const NvnDescPool *dp, int id, int64_t offset,
+                                                   uint64_t size, const void *source)
+{
+    write_descriptor_data(dp, id, offset, size, source, false);
+}
+
+static void nvnSamplerPoolWriteDescriptorTableData(const NvnDescPool *dp, int id, int64_t offset,
+                                                   uint64_t size, const void *source)
+{
+    write_descriptor_data(dp, id, offset, size, source, true);
+}
+
 static void register_tex(const NvnDescPool *tp, int id, const NvnTex *t, const NvnView *v,
                          bool image)
 {
@@ -3973,6 +4129,7 @@ static void register_tex(const NvnDescPool *tp, int id, const NvnTex *t, const N
     }
     o2n_memcpy(dst, &d, sizeof(d));
     cache_flush(tp->pool, tp->off + (int64_t)id * 32, 32);
+    desc_proof_record(&d, image ? 2 : 1, t->slot, v);
     NvnRegEntry *e = reg_entry(image, (uint32_t)id);
     if (e) {
         if (v) {
@@ -4033,6 +4190,7 @@ static void register_params(const NvnDescPool *sp, int id, const NvnSamplerParam
     }
     o2n_memcpy(dst, &d, sizeof(d));
     cache_flush(sp->pool, sp->off + (int64_t)id * 32, 32);
+    desc_proof_record(&d, 3, 0, NULL);
 }
 
 static void nvnSamplerPoolRegisterSampler(const NvnDescPool *sp, int id, const NvnSampler *s)
@@ -7488,6 +7646,8 @@ static const Entry g_entries[] = {
     E(nvnTexturePoolGetMemoryOffset),
     E(nvnTexturePoolGetSize),
     E(nvnTexturePoolRegisterTexture),
+    E(nvnTexturePoolWriteDescriptorTableData),
+    E(nvnSamplerPoolWriteDescriptorTableData),
     E(nvnTexturePoolRegisterImage),
     E(nvnSamplerPoolInitialize),
     {"nvnSamplerPoolFinalize", (void *)&nvnTexturePoolFinalize},
