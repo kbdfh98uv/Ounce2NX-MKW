@@ -101,6 +101,7 @@ typedef struct {
     uint32_t state;
     uint32_t op;
     uint32_t result;
+    uint32_t reply_handle; /* service-owned until the caller takes it */
     uint64_t arg[2];
     uint32_t seq; /* requests so far (o2n_gfx_peek) */
 } Mailbox;
@@ -188,7 +189,23 @@ static void note_slow_call(uint32_t op, u64 t0, u64 t_locked, u64 t_done, int32_
              (unsigned long)tid, (int)prio, boosted >= 0 ? ", raised one step while waiting" : "");
 }
 
-uint32_t o2n_gfx_call(uint32_t op, uint64_t arg0, uint64_t arg1, uint32_t timeout_ms)
+/* Both sides may abandon the transfer, but only one takes a handle.
+   Sequential consistency pairs timeout publication with reply publication:
+   at least one side observes the other even when both arrive together. */
+static void drop_reply_handle(void)
+{
+    uint32_t h = __atomic_exchange_n(&g_mb.reply_handle, 0, __ATOMIC_SEQ_CST);
+    if (h) svcCloseHandle(h);
+}
+
+void o2n_gfx_reply_handle(uint32_t handle)
+{
+    __atomic_store_n(&g_mb.reply_handle, handle, __ATOMIC_SEQ_CST);
+    if (__atomic_load_n(&g_stuck, __ATOMIC_SEQ_CST)) drop_reply_handle();
+}
+
+static uint32_t gfx_call_impl(uint32_t op, uint64_t arg0, uint64_t arg1,
+                              uint32_t timeout_ms, uint32_t *reply)
 {
     if (!__atomic_load_n(&g_o2n_gfx.ready, __ATOMIC_ACQUIRE)) {
         return RC_NOT_INITIALIZED;
@@ -199,6 +216,7 @@ uint32_t o2n_gfx_call(uint32_t op, uint64_t arg0, uint64_t arg1, uint32_t timeou
         unboost_caller(boosted);
         return RC_TIMED_OUT;
     }
+    __atomic_store_n(&g_mb.reply_handle, 0, __ATOMIC_RELAXED);
     g_mb.op = op;
     g_mb.arg[0] = arg0;
     g_mb.arg[1] = arg1;
@@ -215,7 +233,8 @@ uint32_t o2n_gfx_call(uint32_t op, uint64_t arg0, uint64_t arg1, uint32_t timeou
         if (now >= deadline) {
             unboost_caller(boosted);
             /* The mailbox stays locked; waiters see the flag and give up. */
-            __atomic_store_n(&g_stuck, true, __ATOMIC_RELEASE);
+            __atomic_store_n(&g_stuck, true, __ATOMIC_SEQ_CST);
+            if (op == O2N_GFX_OP_GET_VSYNC) drop_reply_handle();
             wake(&g_mb.lock, -1);
             O2N_ERR("gfx: operation %u did not finish in %u ms (%u frames presented so far); "
                     "presenting is stuck, later graphics service calls fail",
@@ -235,10 +254,20 @@ uint32_t o2n_gfx_call(uint32_t op, uint64_t arg0, uint64_t arg1, uint32_t timeou
     }
     unboost_caller(boosted);
     uint32_t rc = g_mb.result;
+    if (reply && !rc) {
+        *reply = __atomic_exchange_n(&g_mb.reply_handle, 0, __ATOMIC_SEQ_CST);
+    } else if (op == O2N_GFX_OP_GET_VSYNC) {
+        drop_reply_handle();
+    }
     __atomic_store_n(&g_mb.state, MB_IDLE, __ATOMIC_RELAXED);
     unlock(&g_mb.lock);
     note_slow_call(op, t0, start, armGetSystemTick(), boosted);
     return rc;
+}
+
+uint32_t o2n_gfx_call(uint32_t op, uint64_t arg0, uint64_t arg1, uint32_t timeout_ms)
+{
+    return gfx_call_impl(op, arg0, arg1, timeout_ms, NULL);
 }
 
 bool o2n_gfx_stuck(void)
@@ -767,6 +796,44 @@ static void hk_vi_hdr_standard(void *layer, uint16_t a, uint16_t b)
     }
 }
 
+/* VI delivers a real readable kernel event. The SDK constructor owns
+   its handle after attachment, and initializes its own event ABI. No guest
+   pointer is sent to the service thread (including after a timeout). */
+static void (*g_attach_readable_event)(void *, uint32_t, bool, int);
+
+void o2n_gfx_set_attach_readable_event(uint64_t address)
+{
+    g_attach_readable_event = (void (*)(void *, uint32_t, bool, int))(uintptr_t)address;
+}
+
+static uint32_t hk_vi_get_vsync(void *out, void *display)
+{
+    if (!out) return RC_BAD_INPUT;
+    if (display != &g_display) return 0xc72;
+    if (!g_attach_readable_event) return RC_NOT_INITIALIZED;
+    uint32_t handle = 0;
+    uint32_t rc = gfx_call_impl(O2N_GFX_OP_GET_VSYNC, 0, 0, O2N_GFX_OPEN_TIMEOUT_MS, &handle);
+    if (rc || !handle) {
+        O2N_ERR("nn::vi::GetDisplayVsyncEvent: real VI event unavailable (0x%x)", rc);
+        return rc ? rc : RC_NOT_INITIALIZED;
+    }
+    /* SDK EventClearMode::AutoClear == 1; managed handle == true. */
+    g_attach_readable_event(out, handle, true, 1);
+    return 0;
+}
+
+/* HDR gamut and tone-mapping metadata have no effect on our SDR output.
+   Only the layer argument is used; integer or FP metadata arguments are
+   intentionally not read (this TU is compiled general-registers-only). */
+static void hk_vi_hdr_metadata(void *layer)
+{
+    (void)layer;
+    static bool once;
+    if (!__atomic_exchange_n(&once, true, __ATOMIC_RELAXED)) {
+        O2N_INFO("nn::vi: HDR metadata unavailable on SDR output");
+    }
+}
+
 /* The SDK's in-process SystemEvent has the same wait and destruction ABI
    as the game's other events. There are no room changes without GameChat. */
 static uint32_t (*g_create_system_event)(void *, int, bool);
@@ -875,6 +942,12 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
      FN(hk_vi_query_hdr)},
     {"_ZN2nn2vi25QueryDisplayHdrPaperWhiteEPtPKNS0_7DisplayE", FN(hk_vi_query_paper_white)},
     {"_ZN2nn2vi30ClearLayerExtendedSwapIntervalEPNS0_5LayerE", FN(hk_vi_clear_swap_ext)},
+    {"_ZN2nn2vi20GetDisplayVsyncEventEPNS_2os15SystemEventTypeEPNS0_7DisplayE", FN(hk_vi_get_vsync)},
+    {"_ZN2nn2vi35SetLayerNextHdrContentGamutMetadataEPNS0_5LayerENS0_15HdrContentGamutE",
+     FN(hk_vi_hdr_metadata)},
+    {"_ZN2nn2vi39SetLayerNextHdrToSdrToneMappingMetadataEPNS0_5LayerENS0_14HdrToneMappingE",
+     FN(hk_vi_hdr_metadata)},
+    {"_ZN2nn2vi39SetLayerNextHdrAdjustableBezierMetadataEPNS0_5LayerEfff", FN(hk_vi_hdr_metadata)},
 
     /* Switch 2 SDK features with no Switch 1 service (s2only.c): no GameShare
        guest, no Joy-Con 2 mouse sensor. Unhooked, their SDK code waits forever

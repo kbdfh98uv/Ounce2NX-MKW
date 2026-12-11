@@ -254,6 +254,27 @@ void *o2n_gfx_take_window(void)
     return &g_game_win;
 }
 
+/* Keep a display reference alive while the guest owns readable event
+   handles. VI command 5202 returns a copy, not a borrowed libnx handle.
+   All libnx operations happen on this service thread. */
+static ViDisplay g_vsync_display;
+
+static Result get_vsync_handle(void)
+{
+    Result rc = 0;
+    if (!g_vsync_display.initialized) {
+        rc = viOpenDefaultDisplay(&g_vsync_display);
+        if (R_FAILED(rc)) return rc;
+    }
+    Event e = {0};
+    rc = viGetDisplayVsyncEvent(&g_vsync_display, &e);
+    if (R_FAILED(rc)) return rc;
+    if (!e.revent) return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
+    /* The mailbox takes ownership of this copy; never eventClose it here. */
+    o2n_gfx_reply_handle(e.revent);
+    return 0;
+}
+
 static Result serve(uint32_t op, const uint64_t a[2])
 {
     switch (op) {
@@ -261,6 +282,8 @@ static Result serve(uint32_t op, const uint64_t a[2])
         return show((uint32_t)a[0], (uint32_t)a[1]);
     case O2N_GFX_OP_OPEN_LAYER:
         return open_game_layer();
+    case O2N_GFX_OP_GET_VSYNC:
+        return get_vsync_handle();
     case O2N_GFX_OP_RUN:
         return ((O2nGfxFn)(uintptr_t)a[0])((void *)(uintptr_t)a[1]);
     default:

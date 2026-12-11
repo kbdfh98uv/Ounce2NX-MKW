@@ -31,6 +31,7 @@ enum {
     /* Call arg0 (O2nGfxFn) with arg1 on the service thread and return its
        result: the NVN layer's work that needs libnx (gfx_nvn*.c). */
     O2N_GFX_OP_RUN,
+    O2N_GFX_OP_GET_VSYNC, /* return a new readable VI event via mailbox */
 };
 
 typedef uint32_t (*O2nGfxFn)(void *ctx);
@@ -81,6 +82,11 @@ extern const uint32_t g_o2n_gfx_hook_count;
 #define O2N_GFX_CREATE_SYSTEM_EVENT                                                               \
     "_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb"
 void o2n_gfx_set_create_system_event(uint64_t address);
+#define O2N_GFX_ATTACH_READABLE_EVENT \
+    "_ZN2nn2os33AttachReadableHandleToSystemEventEPNS0_15SystemEventTypeEjbNS0_14EventClearModeE"
+void o2n_gfx_set_attach_readable_event(uint64_t address);
+/* Service thread: transfer a readable handle to the current mailbox call. */
+void o2n_gfx_reply_handle(uint32_t handle);
 void o2n_gfx_set_chat_room_bytes(uint32_t bytes);
 bool o2n_gfx_hook_enabled(uint32_t index);
 
