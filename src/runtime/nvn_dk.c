@@ -42,6 +42,7 @@
 #include "o2n/bisect.h"
 #include "o2n/dither.h"
 #include "o2n/gfx.h"
+#include "o2n/vdec.h"
 #include "o2n/ipc.h"
 #include "o2n/log.h"
 #include "o2n/reclaim.h"
@@ -4068,11 +4069,23 @@ void o2n_nvn_gpu_span_drop(uint32_t slot)
 /* Textures the game finalized whose images stay for commands it recorded
    before (o2n/texkeep.h). Service thread only. */
 static O2nTexKeep g_tex_keep;
+/* Service-thread-owned list: do not scan the tens of thousands of game textures. */
+static uint32_t g_native_video_slots[128], g_native_video_n, g_native_video_ver;
+static bool native_video_sweep(void);
 
 static void tex_free(uint32_t slot)
 {
     NvnTexHost *h = nvn_tex_host(slot);
     if (h) {
+        if (h->native_video) {
+            for (uint32_t i = 0; i < g_native_video_n; i++) {
+                if (g_native_video_slots[i] == slot) {
+                    g_native_video_slots[i] = g_native_video_slots[--g_native_video_n];
+                    break;
+                }
+            }
+            h->native_video = 0;
+        }
         if (h->owned_image) {
             /* This texture has its own storage, unlike images in game
                pools. Retire queued users before giving the memory back. */
@@ -4801,7 +4814,7 @@ static bool blank_native_image(NvnTexHost *h, const DkImageLayout *layout, uint6
     mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuCached | DkMemBlockFlags_Image;
     DkMemBlock mb = memblock_create(&mm);
     if (!mb) {
-        O2N_ERR("NVN: could not allocate blank camera image (%ux%u)", h->width, h->height);
+        O2N_ERR("NVN: could not allocate native image backing (%ux%u)", h->width, h->height);
         return false;
     }
     memset(dkMemBlockGetCpuAddr(mb), 0, storage);
@@ -4813,7 +4826,7 @@ static bool blank_native_image(NvnTexHost *h, const DkImageLayout *layout, uint6
     static bool noted;
     if (!noted) {
         noted = true;
-        O2N_INFO("NVN: native camera image uses zeroed Maxwell storage");
+        O2N_INFO("NVN: native image backing initialized (camera or pending video frame)");
     }
     return true;
 }
@@ -4912,9 +4925,19 @@ static uint32_t tex_init(NvnCall *c)
     c->a[1] = dkImageLayoutGetSize(&l);
     c->a[2] = 0;
     if (c->a[4]) {
+        uint32_t video = (uint32_t)c->a[5];
+        if (video && g_native_video_n == O2N_ARRAY_SIZE(g_native_video_slots)) {
+            O2N_ERR("NVN: native video texture list full");
+            tex_free(slot);
+            return k_fail;
+        }
         if (!blank_native_image(h, &l, c->a[1])) {
             tex_free(slot);
             return k_fail;
+        }
+        if (video) {
+            h->native_video = video;
+            g_native_video_slots[g_native_video_n++] = slot;
         }
         c->a[2] = h->gpu;
         NvnCensus *census = nvn_census(NULL);
@@ -13067,7 +13090,16 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
     rx_set(RX_FR, o2n_log_get_level() >= O2N_LOG_INFO);
     g_pg_unshown += q->rs.unshown;
     o2n_nvn_nocpu_sweep();
+    if (!native_video_sweep()) {
+        O2N_ERR("NVN: native decoder image upload/retirement failed; submit refused");
+        o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, 0, 0, "native video GPU upload");
+        return k_fail;
+    }
     ring_begin(q);
+    if (q->native_video_ver != g_native_video_ver) {
+        dkCmdBufBarrier(q->cb, DkBarrier_Full, DkInvalidateFlags_Image);
+        q->native_video_ver = g_native_video_ver;
+    }
     bc_clear(slot - 1);
     cs_submit_edge();
     tc_sync(q->cb, &q->rs);
@@ -14313,6 +14345,8 @@ static uint32_t device_reset(void)
         O2N_ERR("NVN mesh: cannot prove retirement; device reset refused");
         return k_fail;
     }
+    while (g_native_video_n) tex_free(g_native_video_slots[g_native_video_n - 1]);
+    g_native_video_ver = 0;
     big_fini();
     o2n_mn_close(&g_mesh_pack); /* all queues were retired above */
     memset(&g_mesh_activation,0,sizeof g_mesh_activation);
@@ -17407,7 +17441,7 @@ static bool texel_queue(void)
         dkCmdBufAddMemory(g_texel_cb, g_texel_cmd, 0, TEXEL_CMDMEM);
         DkQueueMaker qm;
         dkQueueMakerDefaults(&qm, g_nvn.dev);
-        qm.flags = DkQueueFlags_HighPrio | DkQueueFlags_DisableZcull;
+        qm.flags = DkQueueFlags_Graphics | DkQueueFlags_HighPrio | DkQueueFlags_DisableZcull;
         qm.perWarpScratchMemorySize = 0;
         /* deko3d reports a failed queue through diagAbortWithResult. */
         NvnGuard g;
@@ -17451,6 +17485,89 @@ static void texel_fini(void)
         g_texel_size = 0;
     }
     g_texel_q_tried = g_texel_q_bad = false;
+}
+
+/* A decoded frame is new only when the decoder publishes a new generation.
+   The CPU conversion writes straight into the existing uncached copy staging
+   block, not a second full-size image in the heap. Each upload is fenced;
+   refuse a timeout rather than overwrite memory still referenced by GPU work. */
+static bool native_video_sweep(void)
+{
+    bool retired = false;
+    for (uint32_t i = 0; i < g_native_video_n; i++) {
+        uint32_t slot = g_native_video_slots[i];
+        NvnTexHost *h = nvn_tex_host(slot);
+        if (!h || !h->ok || h->fini || !h->native_video) continue;
+        uint32_t gen = o2n_vdec_native_gen(h->native_video);
+        if (!gen || gen == h->native_gen) continue;
+        uint64_t total = (uint64_t)h->width * h->height * 4;
+        if (!total || total > TEXEL_STAGING_MAX || !texel_queue()) return false;
+        if (!retired) {
+            /* Retire previous consumers on every queue before replacing a
+               picture. Bounded waits avoid hanging the service forever. */
+            DkFence fences[NVN_MAX_QUEUES];
+            for (uint32_t q = 0; q < NVN_MAX_QUEUES; q++) {
+                if (!g_nvn.queues[q].q) continue;
+                dkQueueSignalFence(g_nvn.queues[q].q, &fences[q], true);
+                queue_flush(g_nvn.queues[q].q);
+            }
+            for (uint32_t q = 0; q < NVN_MAX_QUEUES; q++) {
+                if (g_nvn.queues[q].q &&
+                    dkFenceWait(&fences[q], 1000000000ll) != DkResult_Success) return false;
+            }
+            retired = true;
+        }
+        if (total > g_texel_size) {
+            if (g_texel_mb) dkMemBlockDestroy(g_texel_mb);
+            g_texel_mb = NULL;
+            g_texel_size = 0;
+            uint64_t size = (total + (1u << 20) - 1) & ~(uint64_t)((1u << 20) - 1);
+            DkMemBlockMaker mm;
+            dkMemBlockMakerDefaults(&mm, g_nvn.dev, (uint32_t)size);
+            mm.flags = DkMemBlockFlags_CpuUncached | DkMemBlockFlags_GpuUncached;
+            g_texel_mb = memblock_create(&mm);
+            if (!g_texel_mb) return false;
+            g_texel_size = size;
+        }
+        uint8_t *dst = dkMemBlockGetCpuAddr(g_texel_mb);
+        bool bgr = h->format >= 0x99 && h->format <= 0x9c;
+        if (!o2n_vdec_native_read_rgba(h->native_video, &gen, dst, h->width, h->height, bgr)) {
+            continue; /* released or finalized while waiting; no fake picture */
+        }
+        __asm__ volatile("dsb sy" ::: "memory");
+        DkImageView v;
+        dkImageViewDefaults(&v, &h->img);
+        DkImageRect rect = {.width=h->width, .height=h->height, .depth=1};
+        DkCopyBuf buf = {dkMemBlockGetGpuAddr(g_texel_mb), 0, 0};
+        NvnGuard guard;
+        if (GUARD_TRY(&guard)) {
+            guard_log("native decoder image upload");
+            g_texel_q_bad = true;
+            return false;
+        }
+        dkCmdBufClear(g_texel_cb);
+        dkCmdBufCopyBufferToImage(g_texel_cb, &buf, &v, &rect, 0);
+        dkCmdBufBarrier(g_texel_cb, DkBarrier_Full, DkInvalidateFlags_Image);
+        dkQueueSubmitCommands(g_texel_q, dkCmdBufFinishList(g_texel_cb));
+        DkFence done;
+        dkQueueSignalFence(g_texel_q, &done, true);
+        queue_flush(g_texel_q);
+        DkResult rc = dkFenceWait(&done, 1000000000ll);
+        GUARD_END(&guard);
+        if (rc != DkResult_Success || dkQueueIsInErrorState(g_texel_q)) {
+            g_texel_q_bad = true;
+            return false; /* staging must remain live until process exit */
+        }
+        h->native_gen = gen;
+        g_native_video_ver++;
+        static bool noted;
+        if (!noted) {
+            noted = true;
+            O2N_INFO("NVN: first decoded video image uploaded: texture %u %ux%u", slot,
+                     h->width, h->height);
+        }
+    }
+    return true;
 }
 
 /* raw, raw_src, raw_len: for a read, the texture's storage is also copied
