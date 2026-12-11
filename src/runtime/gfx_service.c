@@ -317,6 +317,10 @@ static void service_main(void *arg)
 {
     (void)arg;
     for (;;) {
+        if (o2n_nv_resource_stopped()) {
+            /* The supervisor reports and exits; no more GPU work. */
+            o2n_gate_park();
+        }
         bool overlay = g_o2n_gfx.nvn_window && g_o2n_gfx.overlay;
         uint32_t bell = o2n_gfx_bell();
         uint64_t a[2];
@@ -336,7 +340,7 @@ static void service_main(void *arg)
             }
             continue;
         }
-        if (overlay) {
+        if (overlay && !o2n_nv_resource_stopped()) {
             o2n_nvn_idle(); /* a busy service thread must not hide a stall */
         }
     }
@@ -394,24 +398,48 @@ void o2n_nv_status_text(char *buf, size_t cap)
              err == O2N_NV_OUT_OF_MEMORY ? ", OUT OF MEMORY (0x1000)" : "");
 }
 
+static int g_nv_resource_stop;
+
+bool o2n_nv_resource_stopped(void)
+{
+    return __atomic_load_n(&g_nv_resource_stop, __ATOMIC_ACQUIRE) != 0;
+}
+
+static bool nv_resource_stop(uint32_t rc, uint32_t detail, const char *what)
+{
+    int expected = 0;
+    if (__atomic_compare_exchange_n(&g_nv_resource_stop, &expected, 1, false,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        O2N_ERR("gfx: GPU resource exhaustion 0x%x after %s (detail 0x%x); stopping driver work",
+                rc, what, detail);
+        o2n_gate_stop_what(O2N_STOP_GPU_MEMORY, rc, detail, 0, "GPU driver memory used up");
+    }
+    return true;
+}
+
+bool o2n_nv_resource_failure(uint32_t rc, const char *what)
+{
+    if (o2n_nv_resource_stopped()) {
+        return true;
+    }
+    /* The sixth physical boot returned this result before nvservices
+       aborted. Do not retry or query GetStatus on this failing path. */
+    if (rc == O2N_NV_SHARED_MEMORY_TOO_SMALL) {
+        return nv_resource_stop(rc, 0, what);
+    }
+    return false;
+}
+
 bool o2n_nv_out_of_memory(const char *what)
 {
+    if (o2n_nv_resource_stopped()) {
+        return true;
+    }
     uint32_t sz[4], err;
     if (o2n_nv_status(sz, &err) != 0 || err != O2N_NV_OUT_OF_MEMORY) {
         return false;
     }
-    int expected = 0;
-    static int stopped;
-    if (__atomic_compare_exchange_n(&stopped, &expected, 1, false, __ATOMIC_ACQ_REL,
-                                    __ATOMIC_ACQUIRE)) {
-        O2N_ERR("gfx: the GPU driver's memory for this process (%u MiB) is used up (GetStatus "
-                "0x1000, %u/%u/%u/%u KiB) after %s; the Switch 1 SDK stops a game here, and so "
-                "does the runtime, before the GPU driver stops the whole system",
-                __nx_nv_transfermem_size >> 20, sz[0] >> 10, sz[1] >> 10, sz[2] >> 10,
-                sz[3] >> 10, what);
-        o2n_gate_stop_what(O2N_STOP_GPU_MEMORY, err, sz[0], 0, "GPU driver memory used up");
-    }
-    return true;
+    return nv_resource_stop(err, sz[0], what);
 }
 
 bool o2n_gfx_service_start(void)
