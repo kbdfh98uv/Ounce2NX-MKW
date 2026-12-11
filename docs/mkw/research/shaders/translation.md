@@ -18,3 +18,8 @@ nxnative dm/gfx/tools/dmsh_ampere.py and vendored Ryujinx are closest upstream; 
 ## Validation
 
 Decode matches independent oracle on synthetic and actual local instructions; verify exact predicate/lane and memory ordering behavior. GLSL valid, DKSH compiled and header/reflection checked, resource binding correctness, shader executed on hardware with known inputs and readback. A successful compilation alone is not a correct rendering. Capture exact stage/key, original words, control, compile diagnostics locally; use original synthetic tests and keep generated data out of public git.
+## Rebuilding with new extraction coverage
+
+The runtime key covers the first `0x48` control bytes and the code. Compute workgroup dimensions, shared memory and the driver's binding layout live later in the control. A rebuild now recomputes those fields and invalidates the previous translation, including its failure or interrupted-pass entry, when they change. The alternate translation uses the same invalidation. Compiler results are verified against the requested DKSH stage before reuse or publication. The pack writer selects successful entries from the current build report and verifies that each has matching reflection and a DKSH module. Full builds omit obsolete cached entries. Targeted updates of a main pack retain unselected cached entries.
+
+The host fixture exercises a compute control change under the same key, stale failed and unselected modules, and stage mismatches. It uses synthetic inputs. The complete private 1.8.0 extraction and Maxwell shader execution remain separate validation gates.

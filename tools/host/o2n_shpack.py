@@ -1,6 +1,6 @@
 """Builds a shader pack (include/o2n/nvn_pack.h) from translated shaders.
 
-usage: python3 -I tools/host/o2n_shpack.py [--part-mib N] [--base PACK | --fix-pack] <out.pack> <dksh dir>:<meta dir> [...]
+usage: python3 -I tools/host/o2n_shpack.py [--part-mib N] [--base PACK | --fix-pack] [--build-results TSV [--keep-unselected]] <out.pack> <dksh dir>:<meta dir> [...]
        python3 -I tools/host/o2n_shpack.py --sbuf-table <out.sbuf> <pack> <meta dir> [...]
 
 Each input pair names a folder of DKSH modules (<key>.dksh, one program each,
@@ -10,6 +10,12 @@ When a key is in several inputs, the first input that has a valid module
 wins, so list reruns first. --base PACK (it and its parts) adds every entry
 of an existing pack whose key no input has, unchanged: a fix pack is updated
 with a few rebuilt modules without the folders it was made from.
+
+--build-results selects successful entries in the current build's results.tsv.
+Every selected entry must have a matching DKSH and reflection stage. Failed
+entries are excluded even if the work directory still contains an older module.
+--keep-unselected also reads cached keys absent from the report, for targeted
+rebuilds that update a work directory's existing main pack.
 
 shaders.fix.pack beside a pack belongs to the pack writer: the runtime
 searches it first, so one left from an earlier build would replace newer
@@ -69,8 +75,10 @@ buffers, the resource file whose pairs match the entry's gives the game's
 slots; entries already right are left out. The runtime applies the table
 when it loads a shader; a slot of 0xff leaves that binding unbound.
 """
+import csv
 import json
 import os
+import re
 import struct
 import sys
 
@@ -242,11 +250,34 @@ def entry(meta, dksh):
     return body + dksh, skipped, dropped
 
 
-def valid_dksh(d):
-    if len(d) < 24:
+DKSH_TYPE = {"vs": 0, "ps": 1, "gs": 2, "hs": 3, "ds": 4, "cs": 5}
+
+
+def dksh_program_offset(header, length):
+    if len(header) < 24:
+        return None
+    magic, hsize, csize, code, po, count = struct.unpack_from("<6I", header)
+    if (magic == DKSH_MAGIC and hsize == 24 and count == 1 and code > 0
+            and csize + code == length and 24 <= po <= csize - 24):
+        return po
+    return None
+
+
+def valid_dksh(d, stage):
+    po = dksh_program_offset(d, len(d))
+    return po is not None and struct.unpack_from("<I", d, po)[0] == DKSH_TYPE.get(stage)
+
+
+def valid_dksh_file(path, stage):
+    try:
+        with open(path, "rb") as f:
+            po = dksh_program_offset(f.read(24), os.fstat(f.fileno()).st_size)
+            if po is None:
+                return False
+            f.seek(po)
+            return int.from_bytes(f.read(4), "little") == DKSH_TYPE.get(stage)
+    except OSError:
         return False
-    magic, hsize, csize, code, _po, count = struct.unpack_from("<6I", d)
-    return magic == DKSH_MAGIC and hsize == 24 and count == 1 and code and csize + code <= len(d)
 
 
 MAX_PARTS = 8  # include/o2n/nvn_pack.h O2N_PACK_PARTS
@@ -524,6 +555,21 @@ def entry_dksh(blob):
     return blob[(8 + 2 * (ncb + ntx + nim + nsb) + 6 * nc2 + 7) & ~7:]
 
 
+def read_build_results(path):
+    with open(path, encoding="utf-8", newline="") as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        if not {"key", "stage", "result"} <= set(reader.fieldnames or ()):
+            raise ValueError("invalid shader build results header")
+        results = {}
+        for row in reader:
+            key, stage, status = row["key"], row["stage"], row["result"]
+            if (not re.fullmatch("[0-9a-f]{16}", key or "") or key in results
+                    or stage not in DK_STAGE or status not in ("ok", "translate_failed", "uam_failed")):
+                raise ValueError("invalid or duplicate shader build result")
+            results[key] = stage if status == "ok" else None
+        return results
+
+
 def main():
     args = sys.argv[1:]
     if args[:1] == ["--sbuf-table"]:
@@ -534,40 +580,69 @@ def main():
     part_bytes = 3584 << 20
     base = None
     fix_mode = False
-    while args[:1] in (["--part-mib"], ["--base"], ["--fix-pack"]):
+    build_results = None
+    keep_unselected = False
+    while args and args[0] in ("--part-mib", "--base", "--fix-pack", "--build-results",
+                                "--keep-unselected"):
         if args[0] == "--fix-pack":
             fix_mode, args = True, args[1:]
+            continue
+        if args[0] == "--keep-unselected":
+            keep_unselected, args = True, args[1:]
             continue
         if len(args) < 2:
             break
         if args[0] == "--part-mib":
             part_bytes = int(args[1]) << 20
+        elif args[0] == "--build-results":
+            build_results = args[1]
         else:
             base = args[1]
         args = args[2:]
-    if len(args) < 2 or part_bytes <= 0 or (base and fix_mode):
+    if len(args) < 2 or part_bytes <= 0 or (base and fix_mode) or (keep_unselected and not build_results):
         sys.exit(__doc__)
+    try:
+        results = read_build_results(build_results) if build_results is not None else None
+    except (OSError, ValueError) as e:
+        sys.exit(str(e))
     out, pairs = args[0], args[1:]
     main_pack = os.path.basename(out) != FIX_NAME
     chosen = {}
     for p in pairs:
-        dk, meta = p.split(":", 1)
+        dk, meta_dir = p.split(":", 1)
         for name in sorted(os.listdir(dk)):
             if not name.endswith(".dksh"):
                 continue
             key = name[:-5]
-            if key in chosen or len(key) != 16:
+            if key in chosen or not re.fullmatch("[0-9a-f]{16}", key):
                 continue
-            mp = os.path.join(meta, key + ".json")
+            if results is not None:
+                if key in results and results[key] is None:
+                    continue
+                if key not in results and not keep_unselected:
+                    continue
+            mp = os.path.join(meta_dir, key + ".json")
             if not os.path.exists(mp):
                 continue
-            d = open(os.path.join(dk, name), "rb").read()
-            if not valid_dksh(d):
+            with open(mp, encoding="utf-8") as f:
+                meta = json.load(f)
+            stage = meta.get("stage")
+            if results is not None and key in results and results[key] != stage:
                 continue
-            chosen[key] = (json.load(open(mp)), d)
+            with open(os.path.join(dk, name), "rb") as f:
+                d = f.read()
+            if not valid_dksh(d, stage):
+                continue
+            chosen[key] = (meta, d)
+    if results is not None:
+        absent = sorted(k for k, stage in results.items() if stage is not None and k not in chosen)
+        if absent:
+            sys.exit("%d successful shader(s) lack matching DKSH and reflection (first: %s)" %
+                     (len(absent), absent[0]))
     kept = {}
     if base:
-        kept = {k: b for k, b in base_entries(base).items() if k not in chosen}
+        kept = {k: b for k, b in base_entries(base).items()
+                if k not in chosen and (results is None or k not in results)}
     keys = sorted(set(chosen) | set(kept), key=lambda k: int(k, 16))
     if not keys:
         sys.exit("no shaders")

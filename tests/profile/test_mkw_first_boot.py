@@ -18,7 +18,7 @@ def pack(path, rows):
     for key, stage in sorted(rows):
         dk = bytearray(512)
         struct.pack_into("<6I", dk, 0, boot.shpack.DKSH_MAGIC, 24, 256, 256, 24, 1)
-        struct.pack_into("<I", dk, 24, boot.DKSH_TYPES[stage])
+        struct.pack_into("<I", dk, 24, boot.shpack.DKSH_TYPE[stage])
         b = bytes([boot.shpack.DK_STAGE[stage]]) + bytes(7) + dk
         index += struct.pack("<QII", key, off, len(b))
         blobs += b

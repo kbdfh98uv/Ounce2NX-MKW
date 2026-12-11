@@ -135,6 +135,9 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 SHPACK = os.path.join(ROOT, "tools", "host", "o2n_shpack.py")
+sys.path.insert(0, os.path.dirname(SHPACK))
+import o2n_shpack as shpack  # noqa: E402
+
 UAM_CHANGES = os.path.join(ROOT, "tools", "shaders", "uam", "changes.json")
 UAM_STAGE = {"vs": "vert", "ps": "frag", "cs": "comp", "gs": "geom", "hs": "tess_ctrl",
              "ds": "tess_eval"}
@@ -508,7 +511,7 @@ def profile_swaps(path):
     return out
 
 
-def build_swaps(opts, jobs, comp, fails):
+def build_swaps(opts, jobs, comp, fails, picked):
     """The profile's shader_swap replacements whose replaced shader is in
     this build: glsl/<key>.glsl.gz from the source, glsl/<key>.json from the
     replaced shader's (same bindings), then compiled like the others into
@@ -528,7 +531,8 @@ def build_swaps(opts, jobs, comp, fails):
         if frm in fails or comp.get(frm, (1,))[0] != 0:
             fails[to] = ("the shader it replaces did not build", frm)
             continue
-        with open(os.path.join(gd, frm + ".json")) as f:
+        meta = os.path.join(opts.work, "b", "glsl") if frm in picked else gd
+        with open(os.path.join(meta, frm + ".json")) as f:
             res = json.load(f)
         res["key"] = to
         with open(os.path.join(gd, to + ".json.tmp"), "w") as f:
@@ -588,21 +592,15 @@ def make_jobs(opts, rows, keys):
     primitive goes to the layer of that viewport; inferred from the shaders
     that set it, confirmed on the console with one title)."""
     ind = os.path.join(opts.work, "in")
-    saved = os.path.join(opts.work, "jobs.json")
-    old = {}
-    prev = read_json(saved)
-    if isinstance(prev, list):  # one that cannot be read: as if there were none
-        old = {j["key"]: j for j in prev if isinstance(j, dict) and "key" in j}
+    old = load_jobs(opts.work)
     jobs = []
-    files = {}
+    stale = set()
 
     def control(k):
         _st, part, off, nctl, _ncode = rows[k]
-        f = files.get(part)
-        if f is None:
-            f = files[part] = open(os.path.join(opts.extract, "parts", part), "rb")
-        f.seek(off)
-        return f.read(nctl)
+        with open(os.path.join(opts.extract, "parts", part), "rb") as f:
+            f.seek(off)
+            return f.read(nctl)
 
     def gs_fields(job, ctl):
         if job["stage"] == "gs" and len(ctl) > 0x5a and ctl[0x5a]:
@@ -616,24 +614,13 @@ def make_jobs(opts, rows, keys):
             job["gs_attributes"] = [i for i in range(32) if m >> i & 1]
 
     for k in keys:
-        if k in old:
-            # The inputs are this work dir's, also in a copy of another one
-            # (the saved paths name the dir it was made in).
-            j = dict(old[k])
-            j["code"] = os.path.join(ind, k + ".code")
-            if "c1" in j:
-                j["c1"] = os.path.join(ind, k + ".c1")
-            if j["stage"] == "gs":
-                gs_fields(j, control(k))
-            jobs.append(j)
-            continue
-        st, part, off, nctl, ncode = rows[k]
+        st, _, _, nctl, ncode = rows[k]
         ctl = control(k)
-        f = files[part]
-        code = f.read(ncode)
+        if len(ctl) != nctl or len(ctl) < (0xBC if st == "cs" else 0x48):
+            die("short %s control for shader %s" % (st, k))
         a, e = struct.unpack_from("<II", ctl, 0x40)
         job = {"key": k, "stage": st, "code": os.path.join(ind, k + ".code")}
-        if a <= e <= len(code) and e > a:
+        if a < e <= ncode:
             job["c1"] = os.path.join(ind, k + ".c1")
         if st == "cs":
             x, y, z = struct.unpack_from("<3I", ctl, 0x58)
@@ -646,9 +633,21 @@ def make_jobs(opts, rows, keys):
         else:
             job["stage_bank"] = NVN2_STAGE_BANK + NVN2_STAGE_INDEX[st]
             gs_fields(job, ctl)
+        prev = old.get(k, {})
+        # The runtime key stops at control +0x48. The compiler also consumes
+        # compute dimensions, scratch and binding layout past that boundary.
+        fields = ("stage", "local", "shared", "lmem", "nvn2_cs", "stage_bank",
+                  "gs_viewport_relative", "gs_attributes")
+        if any(prev.get(name) != job.get(name) for name in fields) or ("c1" in prev) != ("c1" in job):
+            stale.add(k)
+        else:
+            for name in ("image_formats", "sampler_types"):
+                if name in prev:
+                    job[name] = prev[name]
         jobs.append(job)
-    for f in files.values():
-        f.close()
+    if stale:
+        invalidate_translation(opts.work, stale)
+        invalidate_translation(os.path.join(opts.work, "b"), stale)
     save_jobs(opts, jobs, old)
     return jobs
 
@@ -723,8 +722,15 @@ def pack_all_glsl(opts, keys):
         list(ex.map(lambda k: pack_glsl(opts, k), keys))
 
 
+def load_jobs(work):
+    prev = read_json(os.path.join(work, "jobs.json"))
+    if not isinstance(prev, list):
+        return {}
+    return {j["key"]: j for j in prev if isinstance(j, dict) and "key" in j}
+
+
 def save_jobs(opts, jobs, old=None):
-    merged = dict(old or {})
+    merged = load_jobs(opts.work) if old is None else dict(old)
     merged.update({j["key"]: j for j in jobs})
     tmp = os.path.join(opts.work, "jobs.json.tmp")
     with open(tmp, "w") as f:
@@ -750,6 +756,27 @@ def read_done(work):
     except OSError:
         return None, set()
     return (words[0], set(words[1:])) if words else (None, set())
+
+
+def invalidate_translation(work, keys):
+    glsl = os.path.join(work, "glsl")
+    if os.path.isdir(glsl):
+        for name in os.listdir(glsl):
+            key, ext = os.path.splitext(name)
+            if ext == ".gz" and key.endswith(".glsl"):
+                key = key[:-5]
+            if key in keys and ext in (".glsl", ".json", ".gz"):
+                os.unlink(os.path.join(glsl, name))
+    fails = load_fails(work)
+    if not keys.isdisjoint(fails):
+        write_fails(work, {k: f for k, f in fails.items() if k not in keys})
+    done_hash, done = read_done(work)
+    if not keys.isdisjoint(done):
+        path = os.path.join(work, DONE_NAME)
+        with open(path + ".tmp", "w") as f:
+            f.write(done_hash + "\n")
+            f.writelines(k + "\n" for k in sorted(done - keys))
+        os.replace(path + ".tmp", path)
 
 
 def translation_plan(work, jobs, xlate, stamped, fails, todo):
@@ -837,14 +864,20 @@ def translate_batch(opts, jobs, fails):
     for j in jobs:
         fails.pop(j["key"], None)
     fails.update(new)
-    with open(os.path.join(opts.work, "xlate_fails.tsv"), "w") as f:
+    write_fails(opts.work, fails)
+
+
+def write_fails(work, fails):
+    path = os.path.join(work, "xlate_fails.tsv")
+    with open(path + ".tmp", "w") as f:
         for key, (msg, where) in sorted(fails.items()):
             f.write("%s\t%s\t%s\n" % (key, msg.replace("\t", " "), where.replace("\t", " ")))
+    os.replace(path + ".tmp", path)
 
 
-def load_fails(opts):
+def load_fails(work):
     fails = {}
-    p = os.path.join(opts.work, "xlate_fails.tsv")
+    p = os.path.join(work, "xlate_fails.tsv")
     if os.path.exists(p):
         with open(p) as f:
             for line in f:
@@ -1131,8 +1164,9 @@ class Compiler:
         # A result that cannot be read, or a shader file left empty, is
         # compiled again: a machine that stopped before they reached the
         # disk (WSL shutting down) leaves such files.
-        if isinstance(m, dict) and m.get("glsl") == h and m.get("maxreg", 0) == cap and \
-                "rc" in m and (m["rc"] != 0 or nonempty(dst)) and \
+        if isinstance(m, dict) and m.get("glsl") == h and m.get("stage", st) == st and \
+                m.get("maxreg", 0) == cap and \
+                "rc" in m and (m["rc"] != 0 or shpack.valid_dksh_file(dst, st)) and \
                 not str(m.get("err", "")).startswith(SETARCH_FAILED):
             same = m.get("uam") == self.uam_hash
             if same or self.changes.keeps(m, data, dst):
@@ -1144,20 +1178,24 @@ class Compiler:
         with open(src, "wb") as f:
             f.write(data)
         try:
-            return self._compile(key, st, src, dst, memo, h, data, cap)
+            with tempfile.TemporaryDirectory(dir=os.path.dirname(dst)) as temp:
+                module = os.path.join(temp, key + ".dksh")
+                return self._compile(key, st, src, dst, module, memo, h, data, cap)
         finally:
             os.unlink(src)
 
-    def _compile(self, key, st, src, dst, memo, h, data, cap):
+    def _compile(self, key, st, src, dst, module, memo, h, data, cap):
         t0 = time.time()
-        rc, err = self.run(st, dst, src, cap)
+        rc, err = self.run(st, module, src, cap)
         note = ""
         if rc < 0:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(module)
             npsrc = os.path.join(self.opts.work, "tmp", key + ".np.glsl")
             with open(npsrc, "w") as g:
                 g.write(PRECISE.sub("", data.decode(errors="replace")))
             try:
-                rc2, err2 = self.run(st, dst, npsrc, cap)
+                rc2, err2 = self.run(st, module, npsrc, cap)
             finally:
                 os.unlink(npsrc)
             if rc2 == 0:
@@ -1165,9 +1203,14 @@ class Compiler:
                 rc, note = 0, "compiled without 'precise' (%s)" % last[:120]
             else:
                 err = err + "; without precise: " + err2[:300]
-        if rc != 0 and os.path.exists(dst):
-            os.unlink(dst)
-        out = {"glsl": h, "uam": self.uam_hash, "rc": rc, "err": err[:2000],
+        if rc == 0 and not shpack.valid_dksh_file(module, st):
+            rc, err = 1, "error: uam produced no valid %s DKSH" % st
+        if rc == 0:
+            os.replace(module, dst)
+        else:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(dst)
+        out = {"glsl": h, "stage": st, "uam": self.uam_hash, "rc": rc, "err": err[:2000],
                "secs": round(time.time() - t0, 2), "note": note}
         if self.uam_id:
             out["uam_id"] = self.uam_id
@@ -1180,7 +1223,7 @@ class Compiler:
 
 
 def compile_all(opts, comp, todo):
-    """Each distinct GLSL source (and register cap) once, largest first,
+    """Each distinct GLSL source (stage and register cap) once, largest first,
     copied to the keys that share it. comp: key -> (rc, err, secs, note)."""
     c = Compiler(opts)
     os.makedirs(os.path.join(opts.work, "tmp"), exist_ok=True)
@@ -1189,7 +1232,7 @@ def compile_all(opts, comp, todo):
     for j in todo:
         data = read_glsl(opts, j["key"])
         size[j["key"]] = len(data)
-        groups[(hashlib.sha1(data).hexdigest(), opts.maxregs.get(j["key"], 0))].append(j)
+        groups[(j["stage"], hashlib.sha1(data).hexdigest(), opts.maxregs.get(j["key"], 0))].append(j)
     reps = sorted((g[0] for g in groups.values()), key=lambda j: -size[j["key"]])
     lab = getattr(opts, "label", "")
     print("o2n_shbuild: %s%d shaders, %d distinct GLSL sources (compiled once each; earlier "
@@ -1397,7 +1440,7 @@ def second_version(opts, jobs, comp, fails, redo):
         bjobs.append(c)
     stamp = os.path.join(bo.work, "tools.json")
     before = read_json(stamp)
-    bfails = load_fails(bo)
+    bfails = load_fails(bo.work)
     gd = os.path.join(bo.work, "glsl")
     stamped = before.get("xlate") if isinstance(before, dict) else None
     new, bfails, resumed = translation_plan(
@@ -1492,7 +1535,7 @@ def main():
     before = read_json(stamp)
     if not isinstance(before, dict):  # none, or one that cannot be read: built again
         before = {}
-    fails = load_fails(opts)
+    fails = load_fails(opts.work)
     gd = os.path.join(opts.work, "glsl")
     new_xlate = before.get("xlate") != opts.tools["xlate"]
     new, fails, resumed = translation_plan(
@@ -1536,7 +1579,7 @@ def main():
     retried = txq_retry(opts, jobs, comp, fails)
     picked = second_version(opts, jobs, comp, fails, redo | retried) if opts.second else {}
     hmma = retry_hmma(opts, jobs, comp) if opts.hmma_candidates else None
-    jobs = jobs + build_swaps(opts, jobs, comp, fails)
+    jobs = jobs + build_swaps(opts, jobs, comp, fails, picked)
 
     stat = collections.defaultdict(collections.Counter)
     xclass, cclass = collections.Counter(), collections.Counter()
@@ -1618,7 +1661,9 @@ def main():
 
     if opts.pack:
         os.makedirs(os.path.dirname(os.path.abspath(opts.pack)), exist_ok=True)
-        cmd = [sys.executable, "-I", SHPACK]
+        cmd = [sys.executable, "-I", SHPACK, "--build-results", os.path.join(opts.work, "results.tsv")]
+        if opts.keys and os.path.basename(opts.pack) != shpack.FIX_NAME:
+            cmd.append("--keep-unselected")
         if opts.part_mib:
             cmd += ["--part-mib", opts.part_mib]
         if opts.fix_pack:
