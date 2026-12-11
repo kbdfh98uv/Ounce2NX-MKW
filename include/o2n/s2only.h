@@ -46,6 +46,7 @@ void o2n_s2_nmouse_config(const void *config);
 void o2n_s2_chat_initialize(void);
 void o2n_s2_chat_finalize(void);
 bool o2n_s2_chat_is_chatting(void);
+void o2n_s2_chat_screen_sharing_mode(int mode);
 size_t o2n_s2_chat_video_size(int width, int height, int count);
 void o2n_s2_chat_video_initialize(uint32_t *video, int width, int height, int count,
                                   void *work, size_t size);

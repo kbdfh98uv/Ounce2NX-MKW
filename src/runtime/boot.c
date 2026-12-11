@@ -1445,11 +1445,12 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         o2n_rewrite_scan((const uint32_t *)(uintptr_t)(g_b.src + ml->offset),
                          ml->hdr.seg[0].size / 4, &g_b.opt, &st);
         O2N_INFO("%-8s build %s at +0x%08lx size 0x%08lx: ret_pac %u nop %u rcpc %u lse %u svc "
-                 "%u tick %u pacga %u (read+load+scan %lu ms)",
+                 "%u tick %u pacga %u fneg_h %u (read+load+scan %lu ms)",
                  ml->name, bid, (unsigned long)ml->offset, (unsigned long)ml->size,
                  st.sites[O2N_SITE_RET_PAC], st.sites[O2N_SITE_NOP], st.sites[O2N_SITE_RCPC],
                  st.sites[O2N_SITE_LSE], st.sites[O2N_SITE_SVC], st.sites[O2N_SITE_TICK],
-                 st.sites[O2N_SITE_PACGA], (unsigned long)(armTicksToNs(armGetSystemTick() - t0) / 1000000));
+                 st.sites[O2N_SITE_PACGA], st.sites[O2N_SITE_FNEG_H],
+                 (unsigned long)(armTicksToNs(armGetSystemTick() - t0) / 1000000));
         if (st.unsupported) {
             FAIL("%s: %u instruction(s) the rewriter cannot translate; first %08x at text+0x%x",
                  ml->name, st.unsupported, st.first_unsupported_insn, st.first_unsupported_off);

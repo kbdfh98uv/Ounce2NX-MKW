@@ -25,6 +25,10 @@ int main(void)
 
     o2n_s2_chat_initialize();
     assert(!o2n_s2_chat_is_chatting());
+    o2n_s2_chat_screen_sharing_mode(0);
+    o2n_s2_chat_screen_sharing_mode(1);
+    o2n_s2_chat_screen_sharing_mode(-1);
+    assert(!o2n_s2_chat_is_chatting());
     assert(o2n_s2_chat_video_size(384, 216, 3) == sizeof(work));
     assert(o2n_s2_chat_video_size(384, 216, 5) == 0);
     o2n_s2_chat_video_initialize(&video, 384, 216, 3, work, sizeof(work));

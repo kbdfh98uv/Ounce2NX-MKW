@@ -53,6 +53,21 @@ bool o2n_s2_chat_is_chatting(void)
     return false;
 }
 
+/* GameChat is absent, so no RTC screen/audio capture exists to change.
+   The caller still owns its independent screenshot/recording restrictions.
+   This is a void SDK setter, not a successful network operation. */
+void o2n_s2_chat_screen_sharing_mode(int mode)
+{
+    if (mode != 0 && mode != 1) {
+        static bool once;
+        if (!__atomic_exchange_n(&once, true, __ATOMIC_RELAXED)) {
+            O2N_ERR("nn::chat::SetScreenSharingMode: unknown offline mode %d", mode);
+        }
+        return;
+    }
+    FIRST("nn::chat::SetScreenSharingMode: no active RTC capture on Switch 1");
+}
+
 /* A video object owns opaque handles to blank frames. The NVN native-image
    hooks resolve their dimensions and give the textures actual GPU storage.
    Retiring the video invalidates the handles even if its slot is reused. */

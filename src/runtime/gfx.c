@@ -874,6 +874,8 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
     {"_ZN2nn4chat10InitializeEv", FN(o2n_s2_chat_initialize)},
     {"_ZN2nn4chat8FinalizeEv", FN(o2n_s2_chat_finalize)},
     {"_ZN2nn4chat10IsChattingEv", FN(o2n_s2_chat_is_chatting)},
+    {"_ZN2nn4chat20SetScreenSharingModeENS0_17ScreenSharingModeE",
+     FN(o2n_s2_chat_screen_sharing_mode)},
     {"_ZN2nn4chat28AttachToRoomInfoChangedEventEPNS_2os11SystemEventE", FN(hk_chat_room_event)},
     {"_ZN2nn4chat35CalculateLocalCameraVideoBufferSizeEiii", FN(o2n_s2_chat_video_size)},
     {"_ZN2nn4chat36CalculateRemoteCameraVideoBufferSizeEiii", FN(o2n_s2_chat_video_size)},
