@@ -110,9 +110,8 @@ static struct {
        ranges) or found the list busy. */
     uint64_t kept_runs, kept_bytes, kept_changed, kept_busy, kept_failed, kept_skipped,
         kept_refused, kept_locked;
-    /* Of those given back, runs the game had made a pool over again (only
-       for a map that failed), and runs left because of that. */
-    uint64_t kept_reused_runs, kept_reused_left;
+    /* Runs retired because a later pool may still depend on their contents. */
+    uint64_t kept_reused_left;
 } g_stat;
 
 void o2n_pause_lock(void)
@@ -537,14 +536,13 @@ static void log_scan(void)
         if (g_stat.kept_runs || g_stat.kept_changed || g_stat.kept_busy || g_stat.kept_failed ||
             g_stat.kept_refused || g_stat.kept_locked || g_stat.kept_reused_left) {
             O2N_INFO_LONG("memory reclaim: data finalized pools left: %lu MiB given back in all "
-                          "(%lu runs, %lu of them made over again before, for a map that "
-                          "failed; %lu passed over because a pool was made over them again; "
+                          "(%lu runs; %lu retired because a pool was made over them again; "
                           "%lu forgotten because their bytes changed, %lu because "
                           "they are no plain memory now, %lu failed unmaps, %lu passed over in "
                           "a live pool or named by an SVC, %lu batches that could not check "
                           "them, %lu that found the list busy)",
                           (unsigned long)(g_stat.kept_bytes >> 20),
-                          (unsigned long)g_stat.kept_runs, (unsigned long)g_stat.kept_reused_runs,
+                          (unsigned long)g_stat.kept_runs,
                           (unsigned long)g_stat.kept_reused_left,
                           (unsigned long)g_stat.kept_changed,
                           (unsigned long)g_stat.kept_busy, (unsigned long)g_stat.kept_failed,
@@ -592,12 +590,10 @@ static const O2nReclaimOps k_ops = {plain, protect, o2n_commit_svc_unmap, plain_
    or the time is up. A run a live pool covers or an SVC names stays noted;
    one whose bytes changed, or that is no plain memory any more, is forgotten
    (the game uses that memory again); a failed unmap leaves it noted. A run
-   the game made a pool over again before (o2n/giveback.h reused) goes only
-   with reused (a map failed): the game makes its pools again over what it
-   left, and such a pool would read zero. Returns 1 if runs are left to try,
+   the game made a pool over again stays mapped even under OOM. Retire
+   its record while preserving the reuse bits. Returns 1 if runs are left to try,
    2 if the list was busy (the service thread notes a pool), 0 if not. */
-static int kept_batch(uint32_t *next, uint64_t want, uint64_t *got, u64 t0, uint64_t pause_ns,
-                      bool reused)
+static int kept_batch(uint32_t *next, uint64_t want, uint64_t *got, u64 t0, uint64_t pause_ns)
 {
     if (!o2n_nvn_kept_trylock()) {
         g_stat.kept_locked++;
@@ -613,17 +609,17 @@ static int kept_batch(uint32_t *next, uint64_t want, uint64_t *got, u64 t0, uint
             i++;
             continue;
         }
-        bool was_reused = o2n_gb_kept_reused(k, &g_o2n_gb, e.addr, e.size);
-        if (was_reused && !reused) {
+        if (o2n_gb_kept_reused(k, &g_o2n_gb, e.addr, e.size)) {
+            /* Fire Emblem fork: a retired entry must never be evicted just
+               because the next map failed. Reuse bits survive removal. */
             g_stat.kept_reused_left++;
-            i++;
+            o2n_gb_keep_remove(k, &g_o2n_gb, i);
             continue;
         }
         switch (o2n_gb_reclaim_kept(k, &g_o2n_gb, &e, &k_ops, o2n_gb_hash)) {
         case O2N_RECLAIM_DONE:
             *got += e.size;
             g_stat.kept_runs++;
-            g_stat.kept_reused_runs += was_reused;
             g_stat.kept_bytes += e.size;
             o2n_nvn_kept_given(e.size);
             o2n_gb_keep_remove(k, &g_o2n_gb, i);
@@ -685,7 +681,7 @@ static bool pause_unstarted(const uint32_t *handles, bool *paused, const bool *u
 
 /* One pause: the game's threads stopped, the runs from *next on reclaimed
    until the time is up or want is met (kept: the data finalized pools left
-   instead, 1 without the reused runs and 2 with them, *more as kept_batch
+   instead, nonzero for finalized-pool runs, *more as kept_batch
    returns). Returns false if the game could not be paused safely (the pass
    stops). */
 static bool batch(uint32_t *next, uint64_t want, uint64_t *got, uint64_t pause_ns, int kept,
@@ -745,7 +741,7 @@ static bool batch(uint32_t *next, uint64_t want, uint64_t *got, uint64_t pause_n
     if (ok && kept) {
         g_stat.pauses++;
         if (own_ok) {
-            *more = kept_batch(next, want, got, t0, pause_ns, kept == 2);
+            *more = kept_batch(next, want, got, t0, pause_ns);
         } else {
             g_stat.kept_refused++;
             *more = 0;
@@ -857,10 +853,10 @@ static void prescan_low(uint64_t want)
     }
 }
 
-/* failed: a map has failed (the game's, or the runtime's own of given-back
-   memory): the reused runs of the kept data may go too, last. */
+/* Failed maps use the same data-preservation rules as background reclaim. */
 static uint64_t pass(uint64_t want, bool background, bool failed)
 {
+    (void)failed;
     if (!g_ready || !g_o2n_commit.enabled || !want ||
         __atomic_exchange_n(&g_busy, 1, __ATOMIC_ACQUIRE)) {
         return 0;
@@ -889,10 +885,9 @@ static uint64_t pass(uint64_t want, bool background, bool failed)
     /* Then the data finalized pools left (o2n/giveback.h O2nGbKeep): only
        when memory must be found (below RECLAIM_URGENT, a failed map, the
        runtime's own map), never in a background pass. A game may make a pool
-       over that data again and use it, so it goes last: first the runs it
-       never made a pool over again, then, only for a map that failed, the
-       others. No pause when nothing is noted. */
-    for (int kind = 1; kind <= (failed ? 2 : 1); kind++) {
+       over that data again and use it, so only runs that were never reused
+       may be considered. No pause when nothing is noted. */
+    for (int kind = 1; kind <= 1; kind++) {
         if (background || !g_own_on || stopped ||
             !__atomic_load_n(&g_o2n_gb_keep.n, __ATOMIC_RELAXED)) {
             break;
