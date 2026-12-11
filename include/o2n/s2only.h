@@ -58,6 +58,12 @@ void o2n_s2_chat_video_initialize(uint32_t *video, int width, int height, int co
 void o2n_s2_chat_video_finalize(uint32_t *video);
 uint32_t o2n_s2_chat_video_image(const uint32_t *video, int index);
 bool o2n_s2_chat_image_size(uint32_t handle, int32_t *width, int32_t *height);
+bool o2n_s2_chat_request_blank(void *out, const uint32_t *video, int index,
+                               uint64_t pre_lo, uint64_t pre_hi);
+void o2n_s2_chat_start_local(void);
+void o2n_s2_chat_stop_local(void);
+uint32_t o2n_s2_chat_start_remote(const void *account);
+void o2n_s2_chat_stop_remote(const void *account);
 
 /* nn::nifm: the SDK functions the network profile hook calls. Boot finds
    them by name before the game runs; 0 when the game's SDK lacks one. */

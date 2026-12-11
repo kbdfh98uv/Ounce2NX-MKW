@@ -762,6 +762,27 @@ static uint32_t hk_chat_room_info(void *out)
     return o2n_s2_chat_room_info(out, g_chat_room_bytes) ? 0 : RC_BAD_INPUT;
 }
 
+/* The original APIs return void and abort on invalid storage. The two
+   NativeSyncHandle words are the by-value AAPCS64 argument in x3/x4. */
+static void hk_chat_request_local(void *out, const uint32_t *video, int index,
+                                  uint64_t pre_lo, uint64_t pre_hi)
+{
+    if (!o2n_s2_chat_request_blank(out, video, index, pre_lo, pre_hi)) {
+        O2N_ERR("nn::chat: invalid offline camera image request (index %d)", index);
+        o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, RC_BAD_INPUT, 0,
+                          (uint64_t)(uintptr_t)__builtin_return_address(0),
+                          "RequestNextCameraImage: invalid offline storage");
+        o2n_gate_park();
+    }
+}
+
+static void hk_chat_request_remote(void *out, const uint32_t *video, int index,
+                                   uint64_t pre_lo, uint64_t pre_hi, const void *account)
+{
+    (void)account;
+    hk_chat_request_local(out, video, index, pre_lo, pre_hi);
+}
+
 /* --- not implemented ------------------------------------------------------- */
 
 void o2n_hook_missing(uint32_t idx, uint64_t lr, uint64_t fp) __attribute__((noreturn));
@@ -908,6 +929,16 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
      FN(o2n_s2_chat_video_image)},
     {"_ZN2nn4chat26GetRemoteCameraImageHandleEPKNS0_21RemoteCameraVideoTypeEi",
      FN(o2n_s2_chat_video_image)},
+    {"_ZN2nn4chat25StartLocalCameraStreamingEv", FN(o2n_s2_chat_start_local)},
+    {"_ZN2nn4chat24StopLocalCameraStreamingEv", FN(o2n_s2_chat_stop_local)},
+    {"_ZN2nn4chat26StartRemoteCameraStreamingERKNS_7account23NetworkServiceAccountIdE",
+     FN(o2n_s2_chat_start_remote)},
+    {"_ZN2nn4chat25StopRemoteCameraStreamingERKNS_7account23NetworkServiceAccountIdE",
+     FN(o2n_s2_chat_stop_remote)},
+    {"_ZN2nn4chat27RequestNextLocalCameraImageEPNS_2gs16NativeSyncHandleEPNS0_20LocalCameraVideoTypeEiS2_",
+     FN(hk_chat_request_local)},
+    {"_ZN2nn4chat28RequestNextRemoteCameraImageEPNS_2gs16NativeSyncHandleEPNS0_21RemoteCameraVideoTypeEiS2_RKNS_7account23NetworkServiceAccountIdE",
+     FN(hk_chat_request_remote)},
 
     /* SDK exports that a game module imports and whose SDK code reaches
        nn::gsv::GetUserSession (the Switch 2 graphics supervisor), found with a
@@ -954,5 +985,11 @@ bool o2n_gfx_hook_enabled(uint32_t index)
            target != (uint64_t)(uintptr_t)&o2n_s2_chat_full_screen &&
            target != (uint64_t)(uintptr_t)&o2n_s2_chat_end_full_screen &&
            target != (uint64_t)(uintptr_t)&o2n_s2_chat_set_sharing_key &&
-           target != (uint64_t)(uintptr_t)&o2n_s2_chat_clear_sharing_key;
+           target != (uint64_t)(uintptr_t)&o2n_s2_chat_clear_sharing_key &&
+           target != (uint64_t)(uintptr_t)&o2n_s2_chat_start_local &&
+           target != (uint64_t)(uintptr_t)&o2n_s2_chat_stop_local &&
+           target != (uint64_t)(uintptr_t)&o2n_s2_chat_start_remote &&
+           target != (uint64_t)(uintptr_t)&o2n_s2_chat_stop_remote &&
+           target != (uint64_t)(uintptr_t)&hk_chat_request_local &&
+           target != (uint64_t)(uintptr_t)&hk_chat_request_remote;
 }

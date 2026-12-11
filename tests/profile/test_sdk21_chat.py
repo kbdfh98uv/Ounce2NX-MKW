@@ -51,6 +51,19 @@ int main(void)
     assert(!o2n_s2_chat_video_image(&video, 3));
     assert(o2n_s2_chat_image_size(second, &width, &height));
     assert(width == 384 && height == 216);
+    uint64_t sync[4] = {0xaaaa, 0xbbbb, 0xcccc, 0xdddd};
+    o2n_s2_chat_start_local();
+    assert(o2n_s2_chat_request_blank(sync + 1, &video, 1, 0, 0));
+    assert(sync[0] == 0xaaaa && sync[1] == 0 && sync[2] == 0 && sync[3] == 0xdddd);
+    assert(o2n_s2_chat_request_blank(sync + 1, &video, 2, 0x123456789abcdef0ull, 0xfedcba9876543210ull));
+    assert(sync[1] == 0x123456789abcdef0ull && sync[2] == 0xfedcba9876543210ull);
+    assert(!o2n_s2_chat_request_blank(sync + 1, &video, 3, 0, 0));
+    assert(!o2n_s2_chat_request_blank(NULL, &video, 0, 0, 0));
+    assert(sync[1] == 0x123456789abcdef0ull && sync[2] == 0xfedcba9876543210ull);
+    o2n_s2_chat_stop_local();
+    assert(o2n_s2_chat_start_remote(NULL) == 0x4e2);
+    o2n_s2_chat_stop_remote(NULL);
+    assert(!o2n_s2_chat_is_chatting());
 
     /* Reproduce SDK 21's builder writes by byte offset, not field name.
        The original setters execute unhooked, and MAIN requests format 0x38.
@@ -72,6 +85,7 @@ int main(void)
 
     o2n_s2_chat_video_finalize(&video);
     assert(!video && !o2n_s2_chat_image_size(first, &width, &height));
+    assert(!o2n_s2_chat_request_blank(sync + 1, &video, 0, 0, 0));
     o2n_s2_chat_video_initialize(&video, 640, 480, 1, work, sizeof(work));
     uint32_t reused = o2n_s2_chat_video_image(&video, 0);
     assert(reused && reused != first);

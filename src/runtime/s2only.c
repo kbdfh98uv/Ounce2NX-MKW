@@ -202,6 +202,42 @@ bool o2n_s2_chat_image_size(uint32_t handle, int32_t *width, int32_t *height)
     return valid;
 }
 
+/* No camera producer exists on this offline path. A request for an existing
+   immutable blank frame does not write the image, so its completion is
+   exactly the input dependency, not a newly signaled fence. */
+bool o2n_s2_chat_request_blank(void *out, const uint32_t *video, int index,
+                               uint64_t pre_lo, uint64_t pre_hi)
+{
+    if (!out || !o2n_s2_chat_video_image(video, index)) return false;
+    o2n_wr64(out, pre_lo);
+    o2n_wr64((uint8_t *)out + 8, pre_hi);
+    return true;
+}
+
+void o2n_s2_chat_start_local(void)
+{
+    FIRST("nn::chat: local camera has only immutable blank frames offline");
+}
+
+void o2n_s2_chat_stop_local(void)
+{
+    /* No producer to stop. */
+}
+
+uint32_t o2n_s2_chat_start_remote(const void *account)
+{
+    (void)account;
+    /* The qualified SDK maps unavailable remote streams to this result. */
+    FIRST("nn::chat: remote camera unavailable (0x4e2)");
+    return 0x4e2u;
+}
+
+void o2n_s2_chat_stop_remote(const void *account)
+{
+    (void)account;
+    /* No remote stream was started. */
+}
+
 /* --- nn::streamplay (GameShare) ------------------------------------------------ */
 
 uint64_t o2n_s2_stpl_memory_size(int type, int mode, int n)
