@@ -178,6 +178,13 @@ static uint64_t unmapped[4], freed;
 static unsigned maps, modifications, unmaps;
 static NvKind last_kind;
 
+static bool stopped;
+static bool o2n_nv_resource_failure(Result rc, const char *what) {
+    (void)what;
+    if (rc == 0x235c) stopped = true;
+    return stopped;
+}
+static bool o2n_nv_resource_stopped(void) { return stopped; }
 static uint32_t nvMapGetHandle(const uint32_t *map) { return *map; }
 static Result nvAddressSpaceMapFixed(void *as, uint32_t handle, bool cached, NvKind kind,
                                      uint64_t gpu) {
@@ -207,9 +214,10 @@ static Result nvAddressSpaceFree(void *as, uint64_t addr, uint64_t size) {
             vpool, "static bool xrange(", "/* deko3d makes an image"
         ) + r'''
 int main(void) {
+    VpMap maps_owned[2] = {{.map = 7}, {.map = 9}};
     VpRun runs[2] = {
-        {.r = {.voff = 0, .size = O2N_VMAP_PAGE}, .map = 7},
-        {.r = {.voff = O2N_VMAP_PAGE, .size = O2N_VMAP_PAGE}, .map = 9},
+        {.r = {.voff = 0, .size = O2N_VMAP_PAGE}, .map = &maps_owned[0]},
+        {.r = {.voff = O2N_VMAP_PAGE, .size = O2N_VMAP_PAGE}, .map = &maps_owned[1]},
     };
     struct NvnVPool vp = {.span = 0x40000, .run = runs};
     NvnPoolHost pool = {.gpu = 0x40000000};
@@ -241,6 +249,98 @@ int main(void) {
             d = Path(tmp)
             (d / "aliases.c").write_text(code)
             self.run_case(d, "aliases.c", "CC", "cc", "c11", "-Wno-unused-parameter")
+
+    def test_exact_physical_handle_lifetime(self):
+        vpool = (ROOT / "src/runtime/nvn_vpool.c").read_text()
+        code = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include "o2n/nvn_vmap.h"
+typedef uint32_t Result;
+typedef uint32_t u32;
+typedef uint32_t NvMap;
+#define R_FAILED(rc) ((rc) != 0)
+#define NvKind_Pitch 0
+static const Result k_fail = 7;
+static unsigned creates, closes;
+static Result fail;
+static Result nvMapCreate(NvMap *m, void *cpu, u32 size, u32 align, int kind, bool cached) {
+    (void)cpu; (void)size; (void)align; (void)kind; (void)cached;
+    if (fail) return fail;
+    *m = ++creates;
+    return 0;
+}
+static void nvMapClose(NvMap *m) { assert(*m); closes++; *m = 0; }
+''' + between(vpool, "typedef struct VpMap {", "typedef struct {\n    O2nVmapRun r;") + between(
+            vpool, "static VpMap *g_vp_maps;", "/* --- deko3d's address space"
+        ) + r'''
+int main(void) {
+    O2nVmapRun a = {.pslot = 7, .poff = 0x10000, .size = 0x60000};
+    O2nVmapRun b = a;
+    b.voff = 0x400000;
+    VpMap *x, *y, *z, *w;
+    assert(!vp_map_acquire(&a, NULL, false, &x));
+    assert(!vp_map_acquire(&b, NULL, false, &y));
+    assert(x == y && x->refs == 2 && creates == 1 && g_vp_map_reused == 1);
+    b.poff += 0x10000;
+    assert(!vp_map_acquire(&b, NULL, false, &z));
+    assert(z != x && creates == 2);
+    b = a; b.pslot++;
+    assert(!vp_map_acquire(&b, NULL, false, &w));
+    assert(w != x && creates == 3 && g_vp_map_live == 3);
+    vp_map_release(x);
+    assert(!closes && y->refs == 1);
+    vp_map_release(y);
+    vp_map_release(z);
+    vp_map_release(w);
+    assert(closes == 3 && !g_vp_map_live && !g_vp_maps);
+    fail = 0x235c;
+    assert(vp_map_acquire(&a, NULL, false, &x) == fail && !x && !g_vp_maps);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "handles.c").write_text(code)
+            self.run_case(d, "handles.c", "CC", "cc", "c11")
+
+    def test_driver_resource_stop_latches_without_status_query(self):
+        gfx = (ROOT / "src/runtime/gfx_service.c").read_text()
+        code = r'''
+#include <assert.h>
+#include <stdint.h>
+#include <stdbool.h>
+#define O2N_NV_SHARED_MEMORY_TOO_SMALL 0x235cu
+#define O2N_NV_OUT_OF_MEMORY 0x1000u
+#define O2N_STOP_GPU_MEMORY 1
+#define O2N_ERR(...) ((void)0)
+static unsigned stops, queries;
+static uint32_t last_code;
+static void o2n_gate_stop_what(int why, uint64_t code, uint64_t detail, uint64_t site, const char *what) {
+    (void)detail; (void)site; (void)what;
+    assert(why == O2N_STOP_GPU_MEMORY); stops++; last_code = code;
+}
+static uint32_t o2n_nv_status(uint32_t sizes[4], uint32_t *err) {
+    queries++; sizes[0] = 123; *err = O2N_NV_OUT_OF_MEMORY; return 0;
+}
+''' + between(gfx, "static int g_nv_resource_stop;", "bool o2n_gfx_service_start(void)") + r'''
+int main(void) {
+    assert(!o2n_nv_resource_failure(17, "unrelated"));
+    assert(!stops && !queries && !o2n_nv_resource_stopped());
+    assert(o2n_nv_resource_failure(0x235c, "sparse"));
+    assert(stops == 1 && !queries && last_code == 0x235c && o2n_nv_resource_stopped());
+    assert(o2n_nv_resource_failure(0x235c, "retry") && o2n_nv_out_of_memory("retry"));
+    assert(stops == 1 && !queries);
+    g_nv_resource_stop = 0;
+    assert(o2n_nv_out_of_memory("status") && stops == 2 && queries == 1 && last_code == 0x1000);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "stop.c").write_text(code)
+            self.run_case(d, "stop.c", "CC", "cc", "c11", "-Wno-unused-parameter")
 
     @staticmethod
     def run_case(directory, name, compiler, default, standard, *flags):
