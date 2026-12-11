@@ -1492,6 +1492,14 @@ static int64_t nvnEventBuilderGetMemoryOffset(const NvnEventBuilder *b)
     return b->off;
 }
 
+/* NVN2 combined storage getter: preserve the opaque builder representation
+   used by the split getters. The caller supplies the 64-bit offset output. */
+static const NvnPool *nvnEventBuilderGetStorage(const NvnEventBuilder *b, int64_t *off)
+{
+    *off = nvnEventBuilderGetMemoryOffset(b);
+    return nvnEventBuilderGetMemoryPool(b);
+}
+
 static const NvnPool *nvnEventGetMemoryPool(const NvnEvent *e)
 {
     return e->magic == NVN_EVENT_MAGIC ? e->pool : NULL;
@@ -1709,6 +1717,7 @@ const O2nNvnEntry o2n_nvn_state_entries[] = {
     E(nvnEventBuilderSetStorage),
     E(nvnEventBuilderGetMemoryPool),
     E(nvnEventBuilderGetMemoryOffset),
+    E(nvnEventBuilderGetStorage),
     E(nvnEventGetMemoryPool),
     E(nvnEventGetMemoryOffset),
 };

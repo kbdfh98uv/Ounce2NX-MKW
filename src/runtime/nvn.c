@@ -7211,7 +7211,6 @@ S2(nvnDlssParametersSetOverlayDebugLayer, S2_DLSS)
 S2(nvnDlssParametersSetOverlayFullScreen, S2_DLSS)
 S2(nvnDlssParametersSetOverlayJitterDebug, S2_DLSS)
 S2(nvnDlssParametersSetOverlayShowNans, S2_DLSS)
-S2(nvnEventBuilderGetStorage, S2_S2U)
 S2(nvnMultisampleStateGetSampleLocations, S2_S2U)
 S2(nvnProgramBuilderGetDebugDataHashes, S2_S2U)
 S2(nvnProgramBuilderGetMaxCallableRecursionDepth, S2_RT)
@@ -7767,7 +7766,6 @@ static const Entry g_entries[] = {
     E(nvnDlssParametersSetOverlayJitterDebug),
     E(nvnDlssParametersSetOverlayShowNans),
     E(nvnDlssParametersSetPreExposure),
-    E(nvnEventBuilderGetStorage),
     E(nvnMultisampleStateGetSampleLocations),
     E(nvnProgramBuilderGetDebugDataHashes),
     E(nvnProgramBuilderGetMaxCallableRecursionDepth),
