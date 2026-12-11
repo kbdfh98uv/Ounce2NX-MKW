@@ -305,7 +305,7 @@ bool o2n_commit_start(uint64_t heap_size, uint32_t chunk_shift)
     if (g_fresh_zero && o2n_reclaim_init()) {
         O2N_INFO("memory reclaim: on; below %u MiB free, all-zero heap pages outside the NVN pools "
                  "are given back (a fresh page reads zero)",
-                 512u);
+                 O2N_RECLAIM_BELOW_MIB);
     } else if (!g_fresh_zero) {
         O2N_INFO("memory reclaim: off (a fresh chunk did not read zero)");
     }
