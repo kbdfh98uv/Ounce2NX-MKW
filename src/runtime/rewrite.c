@@ -193,6 +193,11 @@ int o2n_rewrite_classify(uint32_t i, const O2nRewriteOptions *opt)
         return O2N_SITE_NOP;
     }
 
+    /* FP16 vector FNEG (4H/8H): ARMv8.2; A57 has integer NEON. */
+    if ((i & 0xBFFFFC00u) == 0x2EF8F800u) {
+        return O2N_SITE_FNEG_H;
+    }
+
     /* Atomics and RCpc. */
     if (is_lse_amo(i)) {
         unsigned o3 = (i >> 15) & 1, opc = (i >> 12) & 7;
@@ -596,6 +601,26 @@ static bool emit_pacga(Asm *a, uint32_t i, uint64_t ret)
     return put_b(a, ret);
 }
 
+/* FPNeg on the original architecture flips the sign bit without FP arithmetic
+ * or exceptions. A57 can do this with MOVI + EOR on the integer NEON unit.
+ * For an in-place operand, spill a different full Q register. The 4H form
+ * uses 64-bit vector EOR, which also clears the upper 64 bits as required. */
+static bool emit_fneg_h(Asm *a, uint32_t i, uint64_t ret)
+{
+    unsigned rd = i & 31, rn = (i >> 5) & 31;
+    uint32_t q = i & (1u << 30);
+    unsigned tmp = rd != rn ? rd : (rd == 31 ? 30 : 31);
+    if (rd == rn) {
+        put(a, 0x3C9F0FE0u | tmp); /* str qtmp, [sp, #-16]! */
+    }
+    put(a, 0x0F04A400u | q | tmp); /* movi vtmp.4h/8h, #0x80, lsl #8 */
+    put(a, 0x2E201C00u | q | (tmp << 16) | (rn << 5) | rd);
+    if (rd == rn) {
+        put(a, 0x3CC107E0u | tmp); /* ldr qtmp, [sp], #16 */
+    }
+    return put_b(a, ret);
+}
+
 static bool emit_tick(Asm *a, uint32_t i, uint64_t ret)
 {
     unsigned rd = i & 31;
@@ -638,6 +663,8 @@ size_t o2n_rewrite_stub_words(uint32_t insn, const O2nRewriteOptions *opt)
         return 8;
     case O2N_SITE_PACGA:
         return 17; /* includes SP reconstruction and return branch */
+    case O2N_SITE_FNEG_H:
+        return 5;
     default:
         return 0;
     }
@@ -660,6 +687,9 @@ long o2n_rewrite_emit(uint32_t insn, uint64_t site_addr, uint64_t stub_addr,
         break;
     case O2N_SITE_PACGA:
         ok = emit_pacga(&a, insn, ret);
+        break;
+    case O2N_SITE_FNEG_H:
+        ok = emit_fneg_h(&a, insn, ret);
         break;
     case O2N_SITE_TICK:
         ok = emit_tick(&a, insn, ret);
@@ -756,7 +786,7 @@ int o2n_rewrite_apply(O2nRewriteTarget *t, const O2nRewriteOptions *opt, O2nRewr
 const char *o2n_site_kind_name(int kind)
 {
     static const char *const names[O2N_SITE_KINDS] = {"ret_pac", "nop", "rcpc",
-                                                      "lse",     "svc", "tick", "pacga"};
+                                                      "lse",     "svc", "tick", "pacga", "fneg_h"};
     if (kind >= 0 && kind < O2N_SITE_KINDS) {
         return names[kind];
     }

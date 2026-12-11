@@ -12,6 +12,7 @@
  *   lse      LD<op>/SWP/CAS (all sizes and orderings) -> LDXR/STXR stub
  *            CASP (both pair sizes, all orderings) -> LDXP/STXP retry stub
  *   pacga    deterministic compatibility mix (not keyed authentication)
+ *   fneg_h   FP16 vector FNEG -> integer NEON sign-bit XOR stub
  *   svc      SVC #imm -> stub that calls the runtime's SVC gate
  *   tick     MRS CNTPCT_EL0/CNTVCT_EL0 -> stub that rescales the counter
  *            (Switch 2 SDKs convert ticks at 31.25 MHz; the Switch 1
@@ -41,6 +42,7 @@ typedef enum {
     O2N_SITE_SVC,
     O2N_SITE_TICK,
     O2N_SITE_PACGA,
+    O2N_SITE_FNEG_H,
     O2N_SITE_KINDS,
 } O2nSiteKind;
 
