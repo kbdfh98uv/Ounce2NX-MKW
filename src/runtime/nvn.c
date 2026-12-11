@@ -5861,16 +5861,20 @@ static void nvnCommandBufferSetCopyEnable(O2nNvnCmd *c, uint32_t e)
 
 static void nvnCommandBufferSetComputeEnableConditional(O2nNvnCmd *c, int mode, uint64_t a)
 {
-    (void)mode;
-    (void)a;
-    unsupported(c, U_CONDITIONAL);
+    if ((unsigned)mode > 1u) return;
+    static bool noted;
+    a = game_buf_addr(a, 32, "compute predicate", &noted);
+    uint32_t v[3] = {(uint32_t)mode, (uint32_t)a, (uint32_t)(a >> 32)};
+    put_state(c, ST_COMPUTE_CONDITIONAL, 3, v);
 }
 
 static void nvnCommandBufferSetCopyEnableConditional(O2nNvnCmd *c, int mode, uint64_t a)
 {
-    (void)mode;
-    (void)a;
-    unsupported(c, U_CONDITIONAL);
+    if ((unsigned)mode > 1u) return;
+    static bool noted;
+    a = game_buf_addr(a, 32, "copy predicate", &noted);
+    uint32_t v[3] = {(uint32_t)mode, (uint32_t)a, (uint32_t)(a >> 32)};
+    put_state(c, ST_COPY_CONDITIONAL, 3, v);
 }
 
 static void nvnCommandBufferDiscardColor(O2nNvnCmd *c, int i)
