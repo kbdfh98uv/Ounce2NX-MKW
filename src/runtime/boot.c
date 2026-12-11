@@ -445,6 +445,27 @@ static bool vdec_complete(bool log)
         }
         return false;
     }
+    bool abi_ok = true;
+    for (uint32_t i = 0; i < g_o2n_vdec_abi_group_count; i++) {
+        const O2nVdecAbiGroup *g = &g_o2n_vdec_abi_groups[i];
+        bool matched = false;
+        for (uint32_t k = 0; k < O2N_ARRAY_SIZE(g->variants); k++) {
+            if (g->variants[k] && find_sym(g->variants[k], false)) {
+                matched = true;
+                if (log) O2N_INFO("vdec: %s ABI: %s", g->name, g->variants[k]);
+            }
+        }
+        if (!matched && log) O2N_ERR("vdec: no supported %s ABI", g->name);
+        abi_ok &= matched;
+    }
+    /* Legacy callers use a work-buffer query. SDK 21 has no such export. */
+    const O2nVdecAbiGroup *init = &g_o2n_vdec_abi_groups[0];
+    bool modern = find_sym(init->variants[2], false) || find_sym(init->variants[3], false);
+    if (!modern && !find_sym("_ZN2nn5codec29CalculateVp9DecoderWorkBufferEPmS1_mtt", false)) {
+        if (log) O2N_ERR("vdec: legacy work-buffer query missing");
+        abi_ok = false;
+    }
+    if (!abi_ok) return false;
     for (uint32_t i = 0; i < g_o2n_vdec_sym_count; i++) {
         if (!find_sym(g_o2n_vdec_syms[i].name, g_o2n_vdec_syms[i].object) &&
             !g_o2n_vdec_syms[i].optional) {
