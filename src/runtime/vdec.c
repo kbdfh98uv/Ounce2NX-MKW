@@ -335,6 +335,15 @@ bool vd_apply(VdDec *d, const O2nVdFilled *f, const O2nVdDropped *drop, int ev, 
     }
     bool left = false;
     for (uint32_t k = 0; f && k < f->n; k++) {
+        const O2nVdBuf *x = &d->c.buf[f->idx[k]];
+        if (x->reg && x->filled && x->pool && x->pool <= VD_MAX_POOL &&
+            x->pidx < O2N_VD_NATIVE_SLOTS) {
+            VdPool *p = &g_vd.pool[x->pool - 1];
+            if (p->magic == VD_MAGIC && x->pidx < p->count) {
+                if (++g_vd.native_seq == 0) ++g_vd.native_seq;
+                p->slot_gen[x->pidx] = g_vd.native_seq;
+            }
+        }
         left |= spt_fire(d, f->idx[k], sdk);
     }
     left |= dec_event(d, ev, sdk);
@@ -828,6 +837,20 @@ static uint32_t hk_pool_size(uint64_t *size, uint64_t *align, const VdPref *p, u
     return 0;
 }
 
+/* A finalized pool may still have registrations in live decoders.
+   Do not recycle its index until they are removed. Called under g_vd.lk. */
+static bool pool_registered(uint32_t pool)
+{
+    for (uint32_t d = 0; d < VD_MAX_DEC; d++) {
+        if (!g_vd.dec[d].key) continue;
+        for (uint32_t b = 0; b < O2N_VD_BUFS; b++) {
+            const O2nVdBuf *x = &g_vd.dec[d].c.buf[b];
+            if (x->reg && x->pool == pool) return true;
+        }
+    }
+    return false;
+}
+
 static uint32_t hk_pool_init(void *t, void *mem, uint64_t size, const VdPref *p, uint32_t n,
                              uint32_t mode)
 {
@@ -842,11 +865,14 @@ static uint32_t hk_pool_init(void *t, void *mem, uint64_t size, const VdPref *p,
     }
     o2n_spin_lock(&g_vd.lk);
     uint32_t k = 0;
-    while (k < VD_MAX_POOL && g_vd.pool[k].magic) {
+    while (k < VD_MAX_POOL && (g_vd.pool[k].magic ||
+           g_vd.pool_epoch[k] == O2N_VD_NATIVE_MAX_EPOCH || pool_registered(k + 1))) {
         k++;
     }
     if (k < VD_MAX_POOL) {
         VdPool *o = &g_vd.pool[k];
+        memset(o, 0, sizeof(*o));
+        o->epoch = ++g_vd.pool_epoch[k];
         o->magic = VD_MAGIC;
         o->w = p->w;
         o->h = p->h;
@@ -918,6 +944,83 @@ static void frame_drop(int f)
         g_vd.frm[f].refs--;
     }
     o2n_spin_unlock(&g_vd.lk);
+}
+
+/* Decode only live handles. Caller holds g_vd.lk. */
+static VdPool *native_pool(uint32_t handle, uint32_t *pool, uint32_t *slot)
+{
+    uint32_t epoch;
+    if (!o2n_vd_native_decode(handle, pool, slot, &epoch)) return NULL;
+    VdPool *p = &g_vd.pool[*pool - 1];
+    return p->magic == VD_MAGIC && p->epoch == epoch && *slot < p->count ? p : NULL;
+}
+
+bool o2n_vdec_native_info(uint32_t handle, uint16_t *w, uint16_t *h)
+{
+    uint32_t pool, slot;
+    o2n_spin_lock(&g_vd.lk);
+    VdPool *p = native_pool(handle, &pool, &slot);
+    if (p) { *w = p->w; *h = p->h; }
+    o2n_spin_unlock(&g_vd.lk);
+    return p != NULL;
+}
+
+uint32_t o2n_vdec_native_gen(uint32_t handle)
+{
+    uint32_t pool, slot;
+    o2n_spin_lock(&g_vd.lk);
+    VdPool *p = native_pool(handle, &pool, &slot);
+    uint32_t gen = p ? p->slot_gen[slot] : 0;
+    o2n_spin_unlock(&g_vd.lk);
+    return gen;
+}
+
+/* Hold a picture reference across conversion, so the decoder cannot recycle
+   its storage. Crop or pad as the CPU readback does. No synthetic frames. */
+bool o2n_vdec_native_read_rgba(uint32_t handle, uint32_t *out_gen, uint8_t *dst,
+                              uint32_t w, uint32_t h, bool bgr)
+{
+    if (!dst || !out_gen || !w || !h || (uint64_t)w*h > (32u << 18)) return false;
+    uint32_t pool, slot;
+    VdFrame fr;
+    o2n_spin_lock(&g_vd.lk);
+    VdPool *p = native_pool(handle, &pool, &slot);
+    uint32_t gen = p && p->w == w && p->h == h ? p->slot_gen[slot] : 0;
+    int f = gen ? frame_take(pool, slot, &fr) : -1;
+    o2n_spin_unlock(&g_vd.lk);
+    if (f < 0 || fr.w < 2 || fr.h < 2) {
+        frame_drop(f);
+        return false;
+    }
+    uint32_t cw = w < fr.w ? w : fr.w, ch = h < fr.h ? h : fr.h;
+    o2n_nv12_to_rgba(fr.mem, fr.w, fr.h, dst, cw, ch,
+                     fr.bt709 ? O2N_YUV_BT709 : O2N_YUV_BT601, fr.full, bgr);
+    frame_drop(f);
+    /* Expand packed rows from the end; each move may overlap. */
+    for (uint32_t y = ch; y > 0; y--) {
+        uint8_t *row = dst + (size_t)(y-1)*w*4;
+        const uint8_t *src = dst + (size_t)(y-1)*cw*4;
+        if (cw != w) {
+            for (uint32_t x = cw; x > 0; x--) {
+                uint8_t pixel[4];
+                memcpy(pixel, src + (x-1)*4, 4);
+                memcpy(row + (x-1)*4, pixel, 4);
+            }
+        }
+        for (uint32_t x = cw; x < w; x++) {
+            row[x*4] = row[x*4+1] = row[x*4+2] = 0;
+            row[x*4+3] = 255;
+        }
+    }
+    for (uint32_t y = ch; y < h; y++) {
+        uint8_t *row = dst + (size_t)y*w*4;
+        for (uint32_t x = 0; x < w; x++) {
+            row[x*4] = row[x*4+1] = row[x*4+2] = 0;
+            row[x*4+3] = 255;
+        }
+    }
+    *out_gen = gen;
+    return true;
 }
 
 static void rows_set(uint8_t *dst, uint64_t stride, uint32_t w, uint32_t rows, uint8_t v)
@@ -1099,13 +1202,16 @@ static uint32_t hk_pool_alias(void)
 
 static uint32_t hk_pool_native(const void *t, uint32_t i)
 {
-    (void)t;
-    (void)i;
-    if (once(ONCE_NATIVE)) {
-        O2N_ERR("vdec: GetDecoderImagePoolNativeImageHandle: the GPU route to a picture is not "
-                "served (no handle)");
+    o2n_spin_lock(&g_vd.lk);
+    uint32_t n = pool_of(t), handle = 0;
+    if (n && i < g_vd.pool[n-1].count) {
+        handle = o2n_vd_native_encode(n, i, g_vd.pool[n-1].epoch);
     }
-    return 0;
+    o2n_spin_unlock(&g_vd.lk);
+    if (!handle && once(ONCE_NATIVE)) {
+        O2N_ERR("vdec: invalid native decoder image (pool %u slot %u)", n, i);
+    }
+    return handle;
 }
 
 /* --- sync handles ------------------------------------------------------------------ */
