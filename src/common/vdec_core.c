@@ -106,13 +106,14 @@ uint32_t o2n_vd_register(O2nVdCore *c, uint32_t i, uint32_t pool, uint32_t pidx,
 {
     *fifo_full = false;
     *ev = O2N_VD_EV_KEEP;
-    if (i >= O2N_VD_BUFS) {
+    if (i >= O2N_VD_BUFS || c->buf[i].reg || c->buf[i].gen == UINT32_MAX) {
         return O2N_VD_RC_BAD_ARG;
     }
+    if (c->fcount >= O2N_VD_FIFO || c->pcount >= O2N_VD_BUFS) {
+        *fifo_full = true;
+        return O2N_VD_RC_BUSY;
+    }
     O2nVdBuf *b = &c->buf[i];
-    drop_pic(drop, b->pic);
-    drop_index(c->fifo, &c->fhead, &c->fcount, O2N_VD_FIFO, i);
-    drop_index(c->pend, &c->phead, &c->pcount, O2N_VD_BUFS, i);
     /* A new generation, as at a Release: the handle Acquire gives for it is
        reached when a picture lands, not at once. */
     uint32_t gen = b->gen + 1;
@@ -123,7 +124,7 @@ uint32_t o2n_vd_register(O2nVdCore *c, uint32_t i, uint32_t pool, uint32_t pidx,
     b->pidx = pidx;
     b->gen = gen ? gen : 1;
     push(c->pend, c->phead, &c->pcount, O2N_VD_BUFS, i);
-    *fifo_full = !push(c->fifo, c->fhead, &c->fcount, O2N_VD_FIFO, i);
+    push(c->fifo, c->fhead, &c->fcount, O2N_VD_FIFO, i);
     int before = o2n_vd_pending(c);
     fill(c, filled, drop);
     *ev = ready(c, before, false);
@@ -140,7 +141,8 @@ uint32_t o2n_vd_unregister(O2nVdCore *c, uint32_t i, O2nVdDropped *drop)
     b->pic = O2N_VD_NO_PIC;
     b->reg = false;
     b->filled = false;
-    b->gen++;
+    b->acquired = false;
+    if (b->gen != UINT32_MAX) b->gen++;
     drop_index(c->fifo, &c->fhead, &c->fcount, O2N_VD_FIFO, i);
     drop_index(c->pend, &c->phead, &c->pcount, O2N_VD_BUFS, i);
     return 0;
@@ -195,6 +197,7 @@ uint32_t o2n_vd_acquire(O2nVdCore *c, uint32_t *idx, uint32_t *gen)
     uint32_t i = c->fifo[c->fhead];
     c->fhead = (c->fhead + 1) % O2N_VD_FIFO;
     c->fcount--;
+    c->buf[i].acquired = true;
     *idx = i;
     *gen = c->buf[i].gen;
     return 0;
@@ -204,10 +207,15 @@ uint32_t o2n_vd_release(O2nVdCore *c, uint32_t i, O2nVdFilled *filled, O2nVdDrop
                         int *ev)
 {
     *ev = O2N_VD_EV_KEEP;
-    if (i >= O2N_VD_BUFS || !c->buf[i].reg) {
+    if (i >= O2N_VD_BUFS || !c->buf[i].reg || !c->buf[i].acquired ||
+        c->buf[i].gen == UINT32_MAX) {
         return O2N_VD_RC_BAD_ARG;
     }
+    if (c->fcount >= O2N_VD_FIFO) {
+        return O2N_VD_RC_BUSY;
+    }
     O2nVdBuf *b = &c->buf[i];
+    b->acquired = false;
     b->gen++;
     b->filled = false;
     /* Its picture is no longer the client's to read. */
@@ -243,8 +251,8 @@ uint32_t o2n_vd_props(const O2nVdCore *c, uint32_t i, uint16_t *w, uint16_t *h, 
 
 bool o2n_vd_sync_reached(const O2nVdCore *c, uint32_t i, uint32_t gen)
 {
-    if (i >= O2N_VD_BUFS) {
-        return true;
+    if (i >= O2N_VD_BUFS || !gen || !c->buf[i].reg || gen > c->buf[i].gen) {
+        return false;
     }
     return c->buf[i].filled && c->buf[i].filled_gen >= gen;
 }

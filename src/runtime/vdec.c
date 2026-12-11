@@ -13,6 +13,7 @@
 #include <switch.h>
 
 #include "o2n/log.h"
+#include "o2n/gate.h"
 #include "o2n/util.h"
 #include "o2n/yuv.h"
 #include "vdec_priv.h"
@@ -269,25 +270,32 @@ static bool notifier_up(void)
     return st == 2;
 }
 
-/* 1 reached, 0 not yet, -1 reached because the handle is not the runtime's. */
+/* 1 reached, 0 not yet, -1 foreign or invalid. */
 static int sync_state(const VdSync *s)
 {
+    if (!s) return -1;
     if (s->w[0] != VD_SYNC_MAGIC) {
-        return s->w[0] || s->w[1] ? -1 : 1;
+        return (s->w[0] | s->w[1] | s->w[2] | s->w[3]) ? -1 : 1;
     }
     uint32_t k = (s->w[1] & 0xff) - 1;
-    if (k >= VD_MAX_DEC || g_vd.dec[k].key != s->w[1]) {
-        return 1; /* its decoder is gone */
+    if (k >= VD_MAX_DEC || s->w[2] >= O2N_VD_BUFS || !s->w[3]) return -1;
+    if (g_vd.dec[k].key != s->w[1]) {
+        return 1; /* existing decoder-finalization cancellation convention */
     }
+    const O2nVdBuf *b = &g_vd.dec[k].c.buf[s->w[2]];
+    if (!b->reg || s->w[3] > b->gen) return -1;
     return o2n_vd_sync_reached(&g_vd.dec[k].c, s->w[2], s->w[3]) ? 1 : 0;
 }
 
 static void log_foreign_sync(const VdSync *s)
 {
     if (once(ONCE_FOREIGN_SYNC)) {
-        O2N_ERR("vdec: a sync handle the runtime did not make (%08x %08x %08x %08x): taken as "
-                "reached",
-                s->w[0], s->w[1], s->w[2], s->w[3]);
+        if (s) {
+            O2N_ERR("vdec: foreign or invalid sync (%08x %08x %08x %08x): not completed",
+                    s->w[0], s->w[1], s->w[2], s->w[3]);
+        } else {
+            O2N_ERR("vdec: null sync handle");
+        }
     }
 }
 
@@ -533,22 +541,32 @@ static uint32_t hk_reg(void *t, uint32_t i, void *pool, uint32_t pidx)
         return O2N_VD_RC_BAD_ARG;
     }
     bool full = false;
+    uint32_t pool_id = pool_of(pool);
+    if (!pool_id || pidx >= g_vd.pool[pool_id - 1].count) {
+        o2n_spin_unlock(&g_vd.lk);
+        return O2N_VD_RC_BAD_ARG;
+    }
     O2nVdFilled f = {.n = 0};
     O2nVdDropped drop = {.n = 0};
     int ev = O2N_VD_EV_KEEP;
-    uint32_t rc = o2n_vd_register(&d->c, i, pool_of(pool), pidx, &full, &f, &drop, &ev);
+    uint32_t rc = o2n_vd_register(&d->c, i, pool_id, pidx, &full, &f, &drop, &ev);
     vd_apply(d, &f, &drop, ev, true);
     o2n_spin_unlock(&g_vd.lk);
     vd_wake_worker(); /* a waiting picture may have gone into it */
-    if (rc) {
-        O2N_ERR("vdec: Register…DecoderBuffer: index %u is out of range (%u buffers)", i,
-                O2N_VD_BUFS);
-    } else if (full && once(ONCE_FIFO)) {
-        O2N_ERR("vdec: Register…DecoderBuffer %u: %u buffers are acquirable already; this one "
-                "is not",
-                i, O2N_VD_FIFO);
+    if (rc && full && once(ONCE_FIFO)) {
+        O2N_ERR("vdec: Register…DecoderBuffer %u: queue full, registration refused", i);
+    } else if (rc) {
+        O2N_ERR("vdec: Register…DecoderBuffer %u: refused (0x%x)", i, rc);
     }
     return rc;
+}
+
+static void vd_contract_stop(uint32_t rc, const char *what) __attribute__((noreturn));
+
+static void hk_reg_vp9(void *t, uint32_t i, void *pool, uint32_t pidx)
+{
+    uint32_t rc = hk_reg(t, i, pool, pidx);
+    if (rc) vd_contract_stop(rc, "RegisterVp9DecoderBuffer");
 }
 
 static uint32_t hk_unreg(void *t, uint32_t i)
@@ -713,6 +731,12 @@ static uint32_t hk_release(void *t, uint32_t i, VdSync sync)
     }
     vd_wake_worker();
     return rc;
+}
+
+static void hk_release_vp9(void *t, uint32_t i, VdSync sync)
+{
+    uint32_t rc = hk_release(t, i, sync);
+    if (rc) vd_contract_stop(rc, "ReleaseVp9DecoderOutputBuffer");
 }
 
 static uint32_t hk_props(uint16_t *w, uint16_t *h, uint16_t *cw, uint16_t *ch, int64_t *ts,
@@ -1047,6 +1071,15 @@ static uint32_t hk_pool_native(const void *t, uint32_t i)
 
 /* --- sync handles ------------------------------------------------------------------ */
 
+static void vd_contract_stop(uint32_t rc, const char *what) __attribute__((noreturn));
+static void vd_contract_stop(uint32_t rc, const char *what)
+{
+    O2N_ERR("vdec: %s (0x%x)", what, rc);
+    o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, rc, 0,
+                      (uint64_t)(uintptr_t)__builtin_return_address(0), what);
+    o2n_gate_park();
+}
+
 static bool hk_sync_trywait(const VdSync *s)
 {
     o2n_spin_lock(&g_vd.lk);
@@ -1055,12 +1088,20 @@ static bool hk_sync_trywait(const VdSync *s)
     if (st < 0) {
         log_foreign_sync(s);
     }
-    return st != 0;
+    return st > 0;
 }
 
 static void hk_sync_wait(const VdSync *s)
 {
-    while (!hk_sync_trywait(s)) {
+    for (;;) {
+        o2n_spin_lock(&g_vd.lk);
+        int st = sync_state(s);
+        o2n_spin_unlock(&g_vd.lk);
+        if (st > 0) return;
+        if (st < 0) {
+            log_foreign_sync(s);
+            vd_contract_stop(O2N_VD_RC_BAD_ARG, "WaitNativeSync: unsupported handle");
+        }
         svcSleepThread(1000000);
     }
 }
@@ -1101,20 +1142,22 @@ static void hk_spt_holder(void *holder, void *e)
     ((HolderFn)g_vd.sdk.holder_system_event)(holder, e);
 }
 
-static uint32_t hk_spt_request(void *e, const VdSync *want)
+static void hk_spt_request(void *e, const VdSync *want)
 {
-    VdSpt *s = spt_of(e);
-    if (s->magic != VD_SPT_MAGIC) {
-        if (once(ONCE_SPT_FOREIGN)) {
-            O2N_ERR("vdec: RequestSyncPointEvent on an event the runtime did not make");
-        }
-        return O2N_VD_RC_BAD_ARG;
+    if (!e || !want || spt_of(e)->magic != VD_SPT_MAGIC) {
+        vd_contract_stop(O2N_VD_RC_BAD_ARG, "RequestSyncPointEvent: invalid event or handle");
     }
+    VdSpt *s = spt_of(e);
     o2n_spin_lock(&g_vd.lk);
+    int st = sync_state(want);
+    if (st < 0) {
+        o2n_spin_unlock(&g_vd.lk);
+        log_foreign_sync(want);
+        vd_contract_stop(O2N_VD_RC_BAD_ARG, "RequestSyncPointEvent: unsupported handle");
+    }
     spt_unarm(e);
     event_do(e, O2N_VD_EV_CLEAR);
     memcpy(s->want, want->w, sizeof(s->want));
-    int st = sync_state(want);
     bool full = false;
     if (st == 0) {
         uint32_t k = 0;
@@ -1128,18 +1171,13 @@ static uint32_t hk_spt_request(void *e, const VdSync *want)
             full = true;
         }
     }
-    if (st != 0 || full) {
+    if (st > 0) {
         event_do(e, O2N_VD_EV_SIGNAL);
     }
     o2n_spin_unlock(&g_vd.lk);
-    if (st < 0) {
-        log_foreign_sync(want);
+    if (full) {
+        vd_contract_stop(O2N_VD_RC_BUSY, "RequestSyncPointEvent: event table full");
     }
-    if (full && once(ONCE_SPT_FULL)) {
-        O2N_ERR("vdec: more than %u sync point events armed at once: signalled at once",
-                VD_MAX_SPT);
-    }
-    return 0;
 }
 
 static void hk_spt_cancel(void *e)
@@ -1192,7 +1230,7 @@ static void hk_spt_destroy(void *e)
     X("_ZN2nn5codec24FinalizeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTyp" \
       "eE", hk_pool_fin, false) \
     X("_ZN2nn5codec24RegisterVp9DecoderBufferEPNS0_14Vp9DecoderTypeEjPNS0_25VideoDecode" \
-      "rImagePoolTypeEj", hk_reg, false) \
+      "rImagePoolTypeEj", hk_reg_vp9, false) \
     X("_ZN2nn5codec25MakeDecodeImagePreferenceEttNS0_24VideoDecoderOutputFormatENS0_9Co" \
       "decModeE", hk_pref, false) \
     X("_ZN2nn5codec26InitializeDecoderImagePoolEPNS0_25VideoDecoderImagePoolTypeEPvmRKN" \
@@ -1206,7 +1244,7 @@ static void hk_spt_destroy(void *e)
       "p9DecoderTypeE", hk_acquire, false) \
     X("_ZN2nn5codec29CalculateVp9DecoderWorkBufferEPmS1_mtt", hk_work, false) \
     X("_ZN2nn5codec29ReleaseVp9DecoderOutputBufferEPNS0_14Vp9DecoderTypeEjNS_2gs16Nativ" \
-      "eSyncHandleE", hk_release, false) \
+      "eSyncHandleE", hk_release_vp9, false) \
     X("_ZN2nn5codec31CalculateDecoderImagePoolBufferEPmS1_RKNS0_27VideoDecoderImagePref" \
       "erenceEj", hk_pool_size, false) \
     X("_ZN2nn5codec33GetVp9DecoderSubmissionReadyEventEPPNS_2os15SystemEventTypeEPNS0_1" \

@@ -67,7 +67,7 @@ enum {
 };
 
 typedef struct {
-    bool reg, filled, eos;
+    bool reg, filled, eos, acquired;
     uint32_t gen, filled_gen;
     uint16_t w, h;
     int64_t ts;
@@ -122,10 +122,9 @@ void o2n_vd_init(O2nVdCore *c);
 /* Packets waiting, the one being decoded and pictures waiting for a buffer. */
 int o2n_vd_pending(const O2nVdCore *c);
 
-/* Register: 0, or O2N_VD_RC_BAD_ARG. *fifo_full: the index could not be
-   made acquirable (logged by the caller). A picture the buffer still held
-   goes to drop; a waiting picture may go into it at once (filled). *ev: the
-   event action. */
+/* Register: duplicate registration is invalid. A full queue returns BUSY
+   without changing ownership or generation; *fifo_full identifies it.
+   A waiting picture may go into the new buffer at once. *ev: event action. */
 uint32_t o2n_vd_register(O2nVdCore *c, uint32_t i, uint32_t pool, uint32_t pidx, bool *fifo_full,
                          O2nVdFilled *filled, O2nVdDropped *drop, int *ev);
 uint32_t o2n_vd_unregister(O2nVdCore *c, uint32_t i, O2nVdDropped *drop);
@@ -142,14 +141,14 @@ int o2n_vd_start(const O2nVdCore *c);
 uint32_t o2n_vd_submit(O2nVdCore *c, uint64_t size, int64_t ts, bool eos, uint32_t *slot,
                        int *ev);
 uint32_t o2n_vd_acquire(O2nVdCore *c, uint32_t *idx, uint32_t *gen);
-/* Release: 0 or O2N_VD_RC_BAD_ARG (index not registered). */
+/* Release: only an acquired index; invalid or full requests leave state intact. */
 uint32_t o2n_vd_release(O2nVdCore *c, uint32_t i, O2nVdFilled *filled, O2nVdDropped *drop,
                         int *ev);
 uint32_t o2n_vd_props(const O2nVdCore *c, uint32_t i, uint16_t *w, uint16_t *h, int64_t *ts,
                       bool *eos);
 /* Whether a sync handle (index, generation) is reached: its buffer holds
-   the picture of that registration or release. An index out of range reads
-   as reached; a buffer unregistered since is never filled. */
+   the picture of that registration or release. Invalid index, zero/future
+   generation, and unregistered buffers cannot report completion. */
 bool o2n_vd_sync_reached(const O2nVdCore *c, uint32_t i, uint32_t gen);
 
 /* Worker: takes the next packet when there is room for its picture. */
