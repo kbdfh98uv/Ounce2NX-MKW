@@ -139,6 +139,9 @@ bool o2n_gfx_service_start(void);
 void *o2n_gfx_take_window(void);
 /* The runtime's function for an NVN name (nvn.c), or NULL. */
 void *o2n_nvn_lookup(const char *name);
+/* Register only the exact-build audited CPU-only SDK entries. */
+void o2n_gfx_set_native_cpu_sdk(const uint8_t id[32], uint64_t base,
+                                uint32_t text_off, uint32_t text_size);
 unsigned o2n_nvn_implemented(void);
 /* The game's folder on the card (for the shader pack); boot, before entry. */
 void o2n_nvn_set_game_dir(const char *dir);
