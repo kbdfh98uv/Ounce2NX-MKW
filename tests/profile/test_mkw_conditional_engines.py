@@ -57,10 +57,14 @@ int main(void) {
             i = replay.index(call)
             self.assertIn("predicate_begin(", replay[i-180:i])
             self.assertIn("engine_predicate_end(", replay[i+len(call):i+len(call)+130])
-        # ClearBuffer uses unqualified inline DMA; do not write its seed
-        # if the game enabled a conditional copy.
-        self.assertIn('"conditional buffer clear"', replay)
-        self.assertIn('"conditional 3D copy"', replay)
+        # Inline seed is staged, and only guest destinations are predicated.
+        self.assertIn("dkCmdBufPushData(cb, seed, fill, (uint32_t)done);", replay)
+        self.assertIn("dkCmdBufCopyBuffer(cb, seed, r->dst, (uint32_t)done);", replay)
+        self.assertIn("guest_destination ? copy_predicate_begin(q, O2N_PRED_COPY) : 0", replay)
+        self.assertIn("d3 ? 0 : copy_predicate_begin(q, O2N_PRED_2D)", replay)
+        self.assertIn('"clear aliases predicate"', replay)
+        self.assertIn("copy_slices(q, sv, s1, 1, 1, &stv, t, 1, 1, bpb, false, false)", replay)
+        self.assertIn("copy_slices(q, &dtv, s2, 1, 1, dv, d2, 1, 1, dbpb, false, true)", replay)
         self.assertIn("rs->compute_predicate = 0;", replay)
         self.assertIn("rs->copy_predicate = 0;", replay)
 
