@@ -19,6 +19,7 @@
 #include "o2n/spin.h"
 #include "o2n/vdec.h"
 #include "o2n/vdec_core.h"
+#include "o2n/vdec_native.h"
 
 #define VD_MAX_DEC 8
 #define VD_MAX_POOL 64
@@ -60,7 +61,8 @@ typedef struct {
 typedef struct {
     uint32_t magic;
     uint16_t w, h;
-    uint32_t fmt, count;
+    uint32_t fmt, count, epoch;
+    uint32_t slot_gen[O2N_VD_NATIVE_SLOTS];
     void *type; /* the client's pool type */
 } VdPool;
 
@@ -110,6 +112,7 @@ typedef struct {
     O2nSpin lk;
     VdDec dec[VD_MAX_DEC];
     VdPool pool[VD_MAX_POOL];
+    uint32_t pool_epoch[VD_MAX_POOL], native_seq;
     VdFrame frm[VD_MAX_FRAMES];
     void *spt[VD_MAX_SPT]; /* armed sync point events */
     uint32_t work;         /* worker wake counter (address-waited) */
