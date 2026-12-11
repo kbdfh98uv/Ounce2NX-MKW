@@ -11,9 +11,23 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "o2n/nvn_abi.h"
+
 /* The granularity of every mapping here: deko3d's big page, the page size of
    its GPU address space. */
 #define O2N_VMAP_PAGE 0x10000ull
+
+/* The guest stores four signed words followed by 16 reserved bytes. The
+   tile exponents also drive the Maxwell layout of the same texture. */
+typedef struct {
+    int32_t levels, width, height, depth;
+    uint32_t reserved[4];
+} O2nNvnSparseTileLayout;
+_Static_assert(sizeof(O2nNvnSparseTileLayout) == 32, "NVNtextureSparseTileLayout");
+
+bool o2n_nvn_sparse_tiles(uint32_t flags, uint32_t target, uint32_t format, int32_t width,
+                          int32_t height, int32_t levels, int32_t samples, const uint8_t *layout,
+                          O2nNvnSparseTileLayout *out, uint32_t *tile_w, uint32_t *tile_h);
 
 /* One run of mapped pages of a virtual pool. */
 typedef struct {

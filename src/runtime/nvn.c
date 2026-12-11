@@ -27,6 +27,7 @@
 #include "o2n/codec.h"
 #include "o2n/commit.h"
 #include "o2n/config.h"
+#include "o2n/deko_sparse.h"
 #include "o2n/gfx.h"
 #include "o2n/fpsblock.h"
 #include "o2n/log.h"
@@ -157,6 +158,7 @@ static bool layout_make(const NvnTex *t, uint32_t cut, DkImageLayout *out)
 {
     const O2nNvnFormat *f = o2n_nvn_format(t->format);
     if (!f || !f->image || t->target > NVN_TARGET_BUFFER ||
+        ((t->flags & NVN_TEX_SPARSE) && t->target == NVN_TARGET_BUFFER) ||
         !__atomic_load_n(&g_nvn.device_up, __ATOMIC_ACQUIRE)) {
         return false;
     }
@@ -226,6 +228,20 @@ static bool layout_make(const NvnTex *t, uint32_t cut, DkImageLayout *out)
         if (!m.pitchStride) {
             return false;
         }
+    }
+    if (t->flags & NVN_TEX_SPARSE) {
+        O2nNvnSparseTileLayout tiles;
+        uint32_t tw, th;
+        if (cut || !o2n_nvn_sparse_tiles(t->flags, t->target, t->format, t->width, t->height,
+                                        t->levels, t->samples, t->has_layout ? t->layout : NULL,
+                                        &tiles, &tw, &th)) {
+            return false;
+        }
+        m.flags = fl | DkImageFlags_CustomTileSize;
+        m.tileSize = tiles.levels ? (DkTileSize)th : (DkTileSize)nvn_tile_h(t);
+        dkImageLayoutInitialize(out, &m);
+        o2n_dk_sparse_layout(out, tiles.levels ? tw : 0, (uint32_t)tiles.levels);
+        return true;
     }
     bool per_layer_2d = t->target == NVN_TARGET_2D || t->target == NVN_TARGET_2D_ARRAY ||
                         t->target == NVN_TARGET_2D_MULTISAMPLE ||
@@ -2812,8 +2828,8 @@ static uint64_t nvnMemoryPoolGetBufferAddress(const NvnPool *p)
         }
     }
     if (!a) {
-        static bool logged;
-        if (!__atomic_exchange_n(&logged, true, __ATOMIC_RELAXED)) {
+        static uint32_t failures;
+        if (__atomic_fetch_add(&failures, 1, __ATOMIC_RELAXED) < 8) {
             char caller[48];
             o2n_gate_describe((uint64_t)(uintptr_t)__builtin_return_address(0), caller,
                               sizeof(caller));
@@ -2823,8 +2839,10 @@ static uint64_t nvnMemoryPoolGetBufferAddress(const NvnPool *p)
                         "0x%x) has no GPU mapping", caller, p->slot, (unsigned long)p->size,
                         p->flags);
             } else {
-                O2N_ERR("NVN: nvnMemoryPoolGetBufferAddress from %s: %s pool object",
-                        caller, p ? "uninitialized" : "null");
+                O2N_ERR("NVN: nvnMemoryPoolGetBufferAddress from %s: %s pool object at 0x%lx "
+                        "(magic 0x%x, slot %u)",
+                        caller, p ? "uninitialized" : "null", (unsigned long)(uintptr_t)p,
+                        p ? p->magic : 0, p ? p->slot : 0);
             }
         }
     }
@@ -3068,7 +3086,7 @@ static size_t nvnTextureBuilderGetStorageSize(const NvnTexBuilder *b)
 {
     DkImageLayout l;
     if (!builder_layout(b, &l)) {
-        return 4096; /* never 0: games allocate this from their own heaps */
+        return (b->flags & NVN_TEX_SPARSE) ? 0 : 4096;
     }
     return (size_t)dkImageLayoutGetSize(&l);
 }
@@ -3077,7 +3095,7 @@ static size_t nvnTextureBuilderGetStorageAlignment(const NvnTexBuilder *b)
 {
     DkImageLayout l;
     if (!builder_layout(b, &l)) {
-        return 4096;
+        return (b->flags & NVN_TEX_SPARSE) ? 0 : 4096;
     }
     uint32_t a = dkImageLayoutGetAlignment(&l);
     return a < 512 ? 512 : a;
@@ -3146,7 +3164,7 @@ static uint32_t tex_cut(const NvnTex *t, const DkImageLayout *full, uint64_t *sk
     bool depth = f->image >= DkImageFormat_S8 && f->image <= DkImageFormat_ZF32_X24S8;
     if (depth || (!t->has_layout && !compressed) ||
         (t->flags & (NVN_TEX_LINEAR | NVN_TEX_LINEAR_RENDER_TARGET | NVN_TEX_COMPRESSIBLE |
-                     NVN_TEX_DISPLAY | NVN_TEX_VIDEO_DECODE)) ||
+                     NVN_TEX_DISPLAY | NVN_TEX_VIDEO_DECODE | NVN_TEX_SPARSE)) ||
         ((t->flags & NVN_TEX_IMAGE) && !compressed) ||
         ((t->flags & NVN_TEX_MINIMAL_LAYOUT) && !t->has_layout) ||
         (p->flags & (NVN_POOL_VIRTUAL | NVN_POOL_PHYSICAL | NVN_POOL_COMPRESSIBLE))) {
@@ -3197,6 +3215,18 @@ static bool texture_initialize(NvnTex *t, const NvnTexBuilder *b, uint64_t calle
     ensure_device();
     NvnTex rec;
     tex_from_builder(&rec, b);
+    if (rec.flags & NVN_TEX_SPARSE) {
+        static uint32_t diagnostics;
+        if (__atomic_fetch_add(&diagnostics, 1, __ATOMIC_RELAXED) < 12) {
+            char src[48];
+            o2n_gate_describe(caller, src, sizeof(src));
+            O2N_INFO("NVN: sparse texture from %s: pool %u + 0x%lx, %dx%dx%d, %d mips, "
+                     "format 0x%x, target %u, flags 0x%x, %d samples",
+                     src, pool_host(rec.pool) ? rec.pool->slot : 0, (unsigned long)rec.off,
+                     rec.width, rec.height, rec.depth, rec.levels, rec.format, rec.target,
+                     rec.flags, rec.samples);
+        }
+    }
     /* The game made a texture in this object before (finalized or not, the
        old fields are still there) with the same memory and format, and this
        one is smaller: a scene target lowered in place. Its first size goes
@@ -3364,9 +3394,9 @@ static int nvnTextureGetTarget(const NvnTex *t)
     return (int)t->target;
 }
 
-static int nvnTextureGetStorageSize(const NvnTex *t)
+static size_t nvnTextureGetStorageSize(const NvnTex *t)
 {
-    return (int)t->storage_size;
+    return t->storage_size;
 }
 
 /* CPU texel access works on linear textures only (rows at the stride). */
@@ -3482,6 +3512,10 @@ static bool bl_tex(const NvnTex *t, const NvnView *v, const NvnCopyRegion *r, Bl
     }
     *why = "its pool has no CPU access";
     if (t->pool->flags & NVN_POOL_CPU_NO_ACCESS) {
+        return false;
+    }
+    *why = "sparse textures need the GPU copy's page layout";
+    if (t->flags & NVN_TEX_SPARSE) {
         return false;
     }
     *why = "its larger levels are left out (texture_size)";

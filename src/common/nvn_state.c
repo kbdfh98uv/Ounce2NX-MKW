@@ -956,27 +956,33 @@ static size_t nvnTextureGetZCullStorageSize(const NvnTex *t)
     return 0;
 }
 
-/* NVNtextureSparseTileLayout: 4 ints and 16 reserved bytes. No sparse
-   textures here: no tiled levels. */
-static void sparse_layout(void *out)
+static void sparse_layout(uint32_t flags, uint32_t target, uint32_t format, int32_t width,
+                          int32_t height, int32_t levels, int32_t samples, const uint8_t *layout,
+                          void *out)
 {
-    ONCE("NVN: a sparse texture tile layout was asked for; the Switch 1 backend has no sparse "
-         "textures (no tiled levels returned)");
-    if (out) {
-        o2n_memset(out, 0, 32);
+    if (!out) {
+        return;
     }
+    O2nNvnSparseTileLayout tile;
+    uint32_t tw, th;
+    if (!o2n_nvn_sparse_tiles(flags, target, format, width, height, levels, samples, layout,
+                             &tile, &tw, &th) && (flags & NVN_TEX_SPARSE)) {
+        ONCE("NVN: unsupported sparse tile layout (target %u, format 0x%x, samples %d)",
+             target, format, samples);
+    }
+    o2n_memcpy(out, &tile, sizeof(tile));
 }
 
 static void nvnTextureBuilderGetSparseTileLayout(const NvnTexBuilder *b, void *out)
 {
-    (void)b;
-    sparse_layout(out);
+    sparse_layout(b->flags, b->target, b->format, b->width, b->height, b->levels, b->samples,
+                  b->has_layout ? b->layout : NULL, out);
 }
 
 static void nvnTextureGetSparseTileLayout(const NvnTex *t, void *out)
 {
-    (void)t;
-    sparse_layout(out);
+    sparse_layout(t->flags, t->target, t->format, t->width, t->height, t->levels, t->samples,
+                  t->has_layout ? t->layout : NULL, out);
 }
 
 static int nvnTextureGetDepth(const NvnTex *t)

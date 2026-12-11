@@ -265,6 +265,25 @@ static bool vpool_test(void *dev, void *queue, void *sync, void *pool, uint8_t *
     if (!vp_run(&r, 0, 256, 0x22000000u, 1, ~0u, got)) {
         goto out;
     }
+    *step = "colour texture before its page is mapped";
+    nvnTextureBuilderSetDefaults(&vtexb);
+    nvnTextureBuilderSetDevice(&vtexb, dev);
+    nvnTextureBuilderSetFormat(&vtexb, NVN_FORMAT_RGBA8);
+    nvnTextureBuilderSetSize2D(&vtexb, VP_TEX_W, VP_TEX_W);
+    nvnTextureBuilderSetStorage(&vtexb, &vpool, VP_PAGE);
+    if (nvnTextureBuilderGetStorageSize(&vtexb) > VP_PAGE ||
+        nvnTextureBuilderGetStorageClass(&vtexb) != cls ||
+        !(have_t = nvnTextureInitialize(&vtex, &vtexb))) {
+        goto out;
+    }
+    *rk_step = "depth texture before its page is mapped";
+    nvnTextureBuilderSetFormat(&vtexb, 0x35); /* DEPTH24_STENCIL8 */
+    nvnTextureBuilderSetStorage(&vtexb, &vpool, VP_PAGE);
+    if (nvnTextureBuilderGetStorageSize(&vtexb) > VP_PAGE ||
+        nvnTextureBuilderGetStorageClass(&vtexb) != 0x105 ||
+        !(have_d = nvnTextureInitialize(&vdep, &vtexb))) {
+        *rk_step = "depth texture initialization";
+    }
     *step = "remap";
     const NvnMapRequest m2[2] = {{NULL, 0, 0, VP_PAGE, 0, 0},
                                  {(const NvnPool *)&ppool, 0, VP_PAGE, VP_PAGE, cls, 0}};
@@ -277,17 +296,7 @@ static bool vpool_test(void *dev, void *queue, void *sync, void *pool, uint8_t *
     if (!vp_run(&r, 0, 256, 0x11000000u, 1, ~0u, got)) {
         goto out;
     }
-    *step = "texture in the virtual pool";
-    nvnTextureBuilderSetDefaults(&vtexb);
-    nvnTextureBuilderSetDevice(&vtexb, dev);
     nvnTextureBuilderSetFormat(&vtexb, NVN_FORMAT_RGBA8);
-    nvnTextureBuilderSetSize2D(&vtexb, VP_TEX_W, VP_TEX_W);
-    nvnTextureBuilderSetStorage(&vtexb, &vpool, VP_PAGE);
-    if (nvnTextureBuilderGetStorageSize(&vtexb) > VP_PAGE ||
-        nvnTextureBuilderGetStorageClass(&vtexb) != cls ||
-        !(have_t = nvnTextureInitialize(&vtex, &vtexb))) {
-        goto out;
-    }
     *step = "reference texture in the self-test's pool";
     nvnTextureBuilderSetStorage(&vtexb, pool, VP_REF_OFF);
     if (!(have_r = nvnTextureInitialize(&vref, &vtexb))) {
@@ -316,14 +325,10 @@ static bool vpool_test(void *dev, void *queue, void *sync, void *pool, uint8_t *
        comparison says something; it is reported (*dsame), and the verdict
        is that the kind change and the copy work: depth on generic pages is
        sure to fault (run 4: a depth clear did). */
-    *rk_step = "depth texture";
-    nvnTextureBuilderSetFormat(&vtexb, 0x35); /* DEPTH24_STENCIL8 */
-    nvnTextureBuilderSetStorage(&vtexb, &vpool, VP_PAGE);
-    if (nvnTextureBuilderGetStorageSize(&vtexb) > VP_PAGE ||
-        nvnTextureBuilderGetStorageClass(&vtexb) != 0x105 ||
-        !(have_d = nvnTextureInitialize(&vdep, &vtexb))) {
+    if (!have_d) {
         goto out;
     }
+    nvnTextureBuilderSetFormat(&vtexb, 0x35); /* DEPTH24_STENCIL8 */
     *rk_step = "reference depth texture in the self-test's pool";
     nvnTextureBuilderSetStorage(&vtexb, pool, VP_REF_OFF + VP_PAGE);
     if (!(have_rd = nvnTextureInitialize(&vrefd, &vtexb))) {
@@ -337,8 +342,8 @@ static bool vpool_test(void *dev, void *queue, void *sync, void *pool, uint8_t *
         goto out;
     }
     *dsame = vp_same(&r, 0x1000, 0x1800, VP_REF_BYTES, dgot);
-    *rk_step = "done";
-    *rk_ok = true;
+    *rk_step = *dsame ? "done" : "depth readback differs from its reference";
+    *rk_ok = *dsame;
     vp_begin(&r);
     nvnCommandBufferCopyTextureToBuffer(&vcmd, &vtex, NULL, &rg, rb + 0x1000, 0);
     nvnCommandBufferCopyTextureToBuffer(&vcmd, &vref, NULL, &rg, rb + 0x1800, 0);

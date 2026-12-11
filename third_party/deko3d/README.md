@@ -77,3 +77,18 @@ package, which is the same file). For a newer deko3d, check that its
 `diff -u a/source/dk_cmdbuf.cpp b/source/dk_cmdbuf.cpp`, and update the
 installed package to the same version: the copied file and the library must
 come from one release.
+
+## Sparse image layout
+
+The runtime also overrides 0.5.0's `dk_image.o` and `tic_generate.o` using
+`o2n-deko3d-sparse-layout.patch` and `o2n-deko3d-sparse-tic.patch`. The
+original source and private headers are from tag `v0.5.0`. The two
+`engine_*.h` files are generated from that tag's corresponding
+`source/maxwell/engine_*.def` with `dekodef -h` from devkitPro/dekotools
+commit `c15523cea963c04fad77a46f23c3a96d26a86ab9`.
+
+NVN specifies the last independently tiled mip through its sparse layout
+calculation. The override pads the tiled mip rows, packs the mip tail, and
+aligns each layer to 64 KiB. Descriptor generation sets the sparse bit and
+writes the sparse GOB width. The copy and render paths use the same mip
+offsets and padded pitches.

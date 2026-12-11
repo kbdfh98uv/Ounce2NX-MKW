@@ -215,6 +215,18 @@ o2n_dk_zcull.o: o2n_dk_zcull.cpp
 OFILES      += o2n_dk_zcull.o
 $(OUTPUT).elf: o2n_dk_zcull.o
 -include o2n_dk_zcull.d
+
+# Sparse texture geometry and descriptors replace these archive members.
+o2n_dk_sparse_layout.cpp: $(DK_DIR)/source/dk_image.cpp $(DK_DIR)/o2n-deko3d-sparse-layout.patch
+	@patch -s --fuzz=0 --no-backup-if-mismatch -r - -o $@ $< $(DK_DIR)/o2n-deko3d-sparse-layout.patch
+o2n_dk_sparse_tic.cpp: $(DK_DIR)/source/maxwell/tic_generate.cpp $(DK_DIR)/o2n-deko3d-sparse-tic.patch
+	@patch -s --fuzz=0 --no-backup-if-mismatch -r - -o $@ $< $(DK_DIR)/o2n-deko3d-sparse-tic.patch
+o2n_dk_sparse_layout.o o2n_dk_sparse_tic.o: %.o: %.cpp
+	@echo $(notdir $<)
+	@$(CXX) $(DK_CXXFLAGS) -I$(DK_DIR)/source/maxwell -I$(TOPDIR)/../include -MMD -MP -c $< -o $@
+OFILES      += o2n_dk_sparse_layout.o o2n_dk_sparse_tic.o
+$(OUTPUT).elf: o2n_dk_sparse_layout.o o2n_dk_sparse_tic.o
+-include o2n_dk_sparse_layout.d o2n_dk_sparse_tic.d
 endif
 
 %.bin.o %_bin.h : %.bin
