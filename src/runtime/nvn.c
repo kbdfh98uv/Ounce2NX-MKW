@@ -5837,10 +5837,19 @@ static void nvnCommandBufferBindSeparateSamplers(O2nNvnCmd *c, int st, int first
 static void nvnCommandBufferDrawTexture(O2nNvnCmd *c, uint64_t h, const float *dst,
                                         const float *src)
 {
-    (void)h;
-    (void)dst;
-    (void)src;
-    unsupported(c, U_DRAW_TEXTURE);
+    /* NVN2's rectangle ABI is documented in nxnative 3d60c90,
+       dm/gfx/nvn/include/nvn.h and dm/gfx/nvn/hle_nvn.c. */
+    if (!dst || !src) {
+        unsupported(c, U_DRAW_TEXTURE);
+        return;
+    }
+    RecDrawTexture *r = PUT(c, OP_DRAW_TEXTURE, RecDrawTexture);
+    if (r) {
+        r->handle = (uint32_t)h;
+        r->reserved = 0;
+        o2n_memcpy(r->dst, dst, sizeof(r->dst));
+        o2n_memcpy(r->src, src, sizeof(r->src));
+    }
 }
 
 static void nvnCommandBufferSetProgramSubroutines(O2nNvnCmd *c, const NvnProg *p, int st,

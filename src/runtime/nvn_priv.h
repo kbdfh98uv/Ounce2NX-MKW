@@ -102,6 +102,7 @@ enum {
     OP_MESH_PUSH, /* raw NVN2 group/selector, inline byte snapshot */
     OP_MESH_DEFERRED_HANDLES, /* mesh-only submit-time handle array */
     OP_MESH_DRAW, /* typed 1D direct/indirect record; diagnostic only */
+    OP_DRAW_TEXTURE,
     OP_COUNT
 };
 
@@ -268,6 +269,10 @@ typedef struct {
     uint32_t prim, type;
     uint64_t ib, indirect;
 } RecDrawIndirect;
+typedef struct {
+    uint32_t handle, reserved;
+    float dst[4], src[4]; /* NVN draw rectangles: x0, y0, x1, y1 */
+} RecDrawTexture;
 
 typedef struct {
     uint64_t src, dst, size;

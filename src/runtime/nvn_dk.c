@@ -29,6 +29,7 @@
 #include <unistd.h>
 
 #include "nvn_priv.h"
+#include "o2n/nvn_draw_texture.h"
 #include "o2n/nvn_predicate.h"
 #include "o2n/nvn_stencil_cull.h"
 #include "o2n/arena.h"
@@ -6101,7 +6102,7 @@ static void compute_open(NvnQueueHost *q, uint64_t key)
 
 /* Before a draw on q: compute work since the last barrier that waits for
    it is counted. */
-static void compute_order(NvnQueueHost *q)
+static void compute_order(NvnQueueHost *q, bool use_shaders)
 {
     if (!q->cs_open) {
         return;
@@ -6124,7 +6125,8 @@ static void compute_order(NvnQueueHost *q)
         O2N_INFO_LONG("NVN: queue %u: a draw (vertex shader %016lx) follows compute shader %016lx "
                  "(%u of the %u shaders since the last barrier that waited for compute work) "
                  "with %s in between (%u of at most %u such compute shaders logged)",
-                 (unsigned)(q - g_nvn.queues) + 1, (unsigned long)fp_stage_key(q, DkStage_Vertex),
+                 (unsigned)(q - g_nvn.queues) + 1,
+                 (unsigned long)(use_shaders ? fp_stage_key(q, DkStage_Vertex) : 0),
                  (unsigned long)q->cs_keys[j], j + 1, (unsigned)q->cs_nkeys,
                  k == 0   ? "no barrier"
                  : k == 1 ? "cache invalidations only"
@@ -7038,7 +7040,7 @@ static uint32_t sgt_fps_now(void)
     return fps && k > 1 && 60u / k < fps ? 60u / k : fps;
 }
 
-static void fp_draw(NvnQueueHost *q);
+static void fp_draw(NvnQueueHost *q, bool use_shaders);
 static void fp_dispatch(NvnQueueHost *q, uint64_t key, const uint32_t groups[3]);
 static void fp_bind(NvnQueueHost *q, const RecRenderTargets *r, uint32_t n, bool has_depth);
 static void fp_count(const NvnQueueHost *q, bool barrier, uint32_t bits);
@@ -7181,9 +7183,9 @@ static bool draw_ready(NvnQueueHost *q)
     if (q->rs.dirty & NVN_DIRTY_GFX) {
         flush_bindings(q, false);
     }
-    compute_order(q);
+    compute_order(q, true);
     q->draws++;
-    fp_draw(q);
+    fp_draw(q, true);
     return true;
 }
 
@@ -7427,7 +7429,7 @@ static const char *mesh_activate_draw(NvnQueueHost *q,const O2nMnDraw *r,const O
         }
         return "encoder rejected";
     }
-    compute_order(q);q->draws++;fp_draw(q);
+    compute_order(q,true);q->draws++;fp_draw(q,true);
     return NULL;
 }
 
@@ -7651,7 +7653,7 @@ static const char *const k_unsupported[U_COUNT] = {
     "transform feedback draw",
     "transform feedback pause",
     "transform feedback resume",
-    "draw texture",
+    "draw texture with a missing rectangle",
     "shader subroutines",
     "conditional rendering",
 };
@@ -7734,6 +7736,7 @@ static const char *const k_op_name[OP_COUNT] = {
     [OP_SEP_TEXTURE] = "separate texture",  [OP_SEP_SAMPLER] = "separate sampler",
     [OP_MESH_DRAW] = "mesh draw (experimental)",
     [OP_MESH_PUSH] = "mesh push snapshot", [OP_MESH_DEFERRED_HANDLES] = "mesh deferred handles",
+    [OP_DRAW_TEXTURE] = "DRAW texture",
 };
 
 /* The CPU address of a GPU address: a pool's whole block, or one of its
@@ -9780,6 +9783,9 @@ static void pass_note(const NvnQueueHost *q, uint32_t op, const void *pl)
            with the targets. */
         pass_ids(p->img_id, &p->nimg, q->rs.img[5], 2);
         pass_ids(p->tin_id, &p->ntin, q->rs.tex[5], 2);
+        break;
+    case OP_DRAW_TEXTURE:
+        p->draws++;
         break;
     case OP_COPY_BUF:
     case OP_COPY_B2T:
@@ -12225,7 +12231,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     if (((rs->render_off || rs->render_predicate == 3) &&
          (op == OP_CLEAR_COLOR || op == OP_CLEAR_DS || op == OP_CLEAR_TEX || op == OP_DRAW ||
           op == OP_DRAW_IDX || op == OP_DRAW_INDIRECT || op == OP_DRAW_IDX_INDIRECT ||
-          op == OP_MULTI_DRAW_COUNT || op == OP_MESH_DRAW)) ||
+          op == OP_MULTI_DRAW_COUNT || op == OP_MESH_DRAW || op == OP_DRAW_TEXTURE)) ||
         ( (rs->compute_off || rs->compute_predicate == 3) && (op == OP_DISPATCH || op == OP_DISPATCH_INDIRECT)) ||
         ( (rs->copy_off || rs->copy_predicate == 3) && (op == OP_COPY_BUF || op == OP_COPY_B2T || op == OP_COPY_T2B ||
                           op == OP_COPY_T2T || op == OP_CLEAR_BUF))) {
@@ -12633,6 +12639,39 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             rs->samp_pool[0] = r->addr;
             rs->samp_pool[1] = r->n;
         }
+        break;
+    }
+    case OP_DRAW_TEXTURE: {
+        if (size != sizeof(RecDrawTexture)) {
+            break;
+        }
+        const RecDrawTexture *r = pl;
+        const uint32_t texture = r->handle & 0xfffffu, sampler = r->handle >> 20;
+        uint32_t words[O2N_NVN_DRAW_TEXTURE_WORDS];
+        if (!o2n_nvn_draw_texture_packet(texture, sampler, r->dst, r->src, words)) {
+            ONCE("NVN: DrawTexture rectangle is outside the Maxwell fixed-point range; skipped");
+            g_nvn.unsupported[OP_DRAW_TEXTURE]++;
+            break;
+        }
+        if (!words[0] || !rs->have_rt || !rs->last_rt.ncolor) {
+            break;
+        }
+        if (!rs->tex_pool[0] || texture >= rs->tex_pool[1] ||
+            !rs->samp_pool[0] || sampler >= rs->samp_pool[1]) {
+            ONCE("NVN: DrawTexture handle %08x is outside the active descriptor pools; skipped",
+                 r->handle);
+            g_nvn.unsupported[OP_DRAW_TEXTURE]++;
+            break;
+        }
+        /* Fixed-function draw in the render targets' row coordinates. Deko3D
+           uses the same stored rows for scissor, even with LowerLeft origin. */
+        compute_order(q, false);
+        tc_flush(cb, rs);
+        fp_draw(q, false);
+        render_predicate_begin(q);
+        dkCmdBufReplayCmds(cb, words, O2N_NVN_DRAW_TEXTURE_WORDS);
+        render_predicate_end(q);
+        q->draws++;
         break;
     }
     case OP_DRAW: {
@@ -14881,19 +14920,22 @@ static uint64_t fp_stage_key(const NvnQueueHost *q, uint32_t st)
    shaders, in the targets' entry (after a compute shader's work). */
 static void ds_draw(NvnQueueHost *q, uint64_t vs, uint64_t ps);
 
-static void fp_draw(NvnQueueHost *q)
+static void fp_draw(NvnQueueHost *q, bool use_shaders)
 {
     if (!fp_queue(q)) {
         return;
     }
     fp_switch(q, g_fp.rt_cur);
-    uint64_t ps = fp_stage_key(q, DkStage_Fragment), vs = fp_stage_key(q, DkStage_Vertex);
+    const uint64_t ps = use_shaders ? fp_stage_key(q, DkStage_Fragment) : 0;
+    const uint64_t vs = use_shaders ? fp_stage_key(q, DkStage_Vertex) : 0;
     ds_draw(q, vs, ps);
     o2n_pt_draw(&g_fp.pt, g_fp.cur, ps);
     o2n_pt_draw_vs(&g_fp.pt, g_fp.cur, vs);
-    const DkViewport *v = &q->rs.vp[0];
-    o2n_pt_draw_vp(&g_fp.pt, g_fp.cur, v->width > 0.0f ? (uint32_t)(v->width + 0.5f) : 0,
-                   v->height > 0.0f ? (uint32_t)(v->height + 0.5f) : 0);
+    if (use_shaders) {
+        const DkViewport *v = &q->rs.vp[0];
+        o2n_pt_draw_vp(&g_fp.pt, g_fp.cur, v->width > 0.0f ? (uint32_t)(v->width + 0.5f) : 0,
+                       v->height > 0.0f ? (uint32_t)(v->height + 0.5f) : 0);
+    }
 }
 
 /* A compute dispatch, or a barrier with NVN bits `bits`, on queue q. */

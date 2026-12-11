@@ -4,17 +4,17 @@ Baseline: a1e53ce2c578dcf07a7b74136d783b9d8e326463. SDK identity is pinned in th
 Private analysis was compared locally against both runtime dispatch tables and the bootstrap resolver.
 The catalog, original instructions and decompiler output are not distributed.
 
-| Classification | Baseline | After getter adaptation | `08f8e89` |
-| --- | ---: | ---: | ---: |
-| Runtime entries | 345 | 345 | 339 |
-| State entries | 204 | 205 | 205 |
-| S2 stubs | 139 | 138 | 137 |
-| Ignored entries | 33 | 33 | 33 |
-| Explicitly unsupported commands | Included in runtime entries | Included in runtime entries | 9 |
-| Aliases | 4 | 4 | 4 |
-| Special resolver | 1 | 1 | 1 |
-| Exact-build native CPU forwards | 0 | 0 | 2 |
-| Missing routes | 5 | 5 | 1 |
+| Classification | `08f8e89` | With `DrawTexture` replay |
+| --- | ---: | ---: |
+| Runtime entries | 339 | 340 |
+| State entries | 205 | 205 |
+| S2 stubs | 137 | 137 |
+| Ignored entries | 33 | 33 |
+| Explicitly unsupported commands | 9 | 8 |
+| Aliases | 4 | 4 |
+| Special resolver | 1 | 1 |
+| Exact-build native CPU forwards | 2 | 2 |
+| Missing routes | 1 | 1 |
 
 Counts describe registration only. MAIN references 730 names; mass lookup is not effective usage. Even non-stub entries may be partial. No menu or gameplay certification follows.
 
@@ -24,7 +24,7 @@ The combined getter is indexed at SDK RVA 0x662120; split getters at 0x662130 an
 
 ## Outstanding
 
-The remaining missing route is `nvnCommandBufferConvertCooperativeVectorMatrix`. The two device-level matrix helpers have exact-build CPU [forwarding](research/native-cpu-nvn.md). Texture and sampler [descriptor-table writes](research/native-descriptor-write.md) accept recognized Maxwell descriptors. Arbitrary Ampere and GPU-generated descriptor payloads still require translation. The nine explicitly unsupported commands at `08f8e89` cover seven Transform Feedback operations, `DrawTexture` and `SetProgramSubroutines`. Conditional compute and copies have [Maxwell replay paths](research/conditional-engines.md) awaiting physical qualification. Deferred binding, mesh replay and media require effective-call and lifetime evidence.
+The remaining missing route is `nvnCommandBufferConvertCooperativeVectorMatrix`. The two device-level matrix helpers have exact-build CPU [forwarding](research/native-cpu-nvn.md). Texture and sampler [descriptor-table writes](research/native-descriptor-write.md) accept recognized Maxwell descriptors. Arbitrary Ampere and GPU-generated descriptor payloads still require translation. Eight commands are explicitly unsupported: seven Transform Feedback operations and `SetProgramSubroutines`. `DrawTexture`, conditional compute and conditional copies have Maxwell replay paths awaiting physical qualification. Deferred binding, mesh replay and media require effective-call and lifetime evidence. [Conditional replay](research/conditional-engines.md)
 
 ## Reproduction with private catalog
 
