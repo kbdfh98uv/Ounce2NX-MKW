@@ -865,6 +865,7 @@ typedef struct {
     uint32_t ready; /* svc and r are written */
     uint32_t svc;
     uint64_t r[8];
+    const O2nIpcCall *ipc_call; /* call is live until send_request returns */
 } Inflight;
 
 static Inflight g_inflight[O2N_GATE_MAX_THREADS];
@@ -883,6 +884,7 @@ static Inflight *inflight_claim(uint32_t n, const uint64_t *r)
                                         __ATOMIC_RELAXED)) {
             e->svc = n;
             o2n_memcpy(e->r, r, sizeof(e->r));
+            __atomic_store_n(&e->ipc_call, NULL, __ATOMIC_RELAXED);
             __atomic_store_n(&e->ready, 1, __ATOMIC_RELEASE);
             return e;
         }
@@ -1013,6 +1015,10 @@ bool o2n_gate_inflight(O2nGateRangeFn fn, void *ctx)
         }
         uint32_t n = e->svc;
         const uint64_t *r = e->r;
+        const O2nIpcCall *ipc = __atomic_load_n(&e->ipc_call, __ATOMIC_ACQUIRE);
+        if (ipc) {
+            w.ok &= o2n_ipc_audio_attach_ranges(ipc, fn, ctx);
+        }
         for (size_t k = 0; k < O2N_ARRAY_SIZE(k_lazy_args); k++) {
             const LazyArg *a = &k_lazy_args[k];
             if (a->svc == n) {
@@ -1278,7 +1284,7 @@ static uint32_t runtime_send(void *ctx, uint32_t handle, void *msg, size_t cap)
    Switch 2 command with a Switch 1 equivalent, and answered by the runtime
    instead of being sent if the service must not see it (o2n_ipc_local). */
 static void send_request(uint64_t *r, uint32_t svc, uint32_t handle, void *msg, size_t cap,
-                         uint64_t site, uint64_t game_fp)
+                         uint64_t site, uint64_t game_fp, Inflight *inflight)
 {
     if (g_o2n_gate.lazy) {
         lazy_ipc(svc, msg, cap, svc == 0x22);
@@ -1287,6 +1293,9 @@ static void send_request(uint64_t *r, uint32_t svc, uint32_t handle, void *msg, 
     o2n_ipc_begin(&c, handle, msg, cap);
     c.send = runtime_send;
     c.send_ctx = &svc;
+    if (inflight) {
+        __atomic_store_n(&inflight->ipc_call, &c, __ATOMIC_RELEASE);
+    }
     o2n_ipc_translate(&c, msg, cap);
     uint32_t closes[O2N_IPC_MAX_HANDLES];
     uint32_t n_close = 0;
@@ -1307,10 +1316,13 @@ static void send_request(uint64_t *r, uint32_t svc, uint32_t handle, void *msg, 
         o2n_svc_invoke(r, svc);
     }
     o2n_ipc_end(&c, (uint32_t)r[0], msg, cap, g_o2n_gate.ipc_trace);
+    if (inflight) {
+        __atomic_store_n(&inflight->ipc_call, NULL, __ATOMIC_RELEASE);
+    }
     retry_check(&c, site, game_fp);
 }
 
-static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in);
+static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in, Inflight *inflight);
 
 /* One SVC of the presenting thread: its time by kind, and where the longest
    call since the last report came from. Runs on that game thread: tick
@@ -1367,7 +1379,7 @@ void o2n_gate_dispatch(O2nGateFrame *f, uint64_t game_fp)
     Inflight *e = track ? inflight_claim(n, in) : NULL;
     const bool timed = tls_base() == __atomic_load_n(&g_o2n_frame_tls, __ATOMIC_RELAXED);
     const uint64_t t0 = timed ? armGetSystemTick() : 0;
-    dispatch(f, game_fp, in);
+    dispatch(f, game_fp, in, e);
     if (timed) {
         frame_svc_time(n, armGetSystemTick() - t0, in[0], f, game_fp);
     }
@@ -1376,7 +1388,7 @@ void o2n_gate_dispatch(O2nGateFrame *f, uint64_t game_fp)
     }
 }
 
-static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in)
+static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in, Inflight *inflight)
 {
     uint32_t n = (uint32_t)f->num & 0xFFFF;
     uint64_t *r = f->x;
@@ -1633,11 +1645,11 @@ static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in)
     }
     case 0x21: /* SendSyncRequest */
         send_request(r, 0x21, (uint32_t)r[0], (void *)(uintptr_t)tls_base(), 0x100, site_of(f),
-                     game_fp);
+                     game_fp, inflight);
         break;
     case 0x22: /* SendSyncRequestWithUserBuffer */
         send_request(r, 0x22, (uint32_t)r[2], (void *)(uintptr_t)r[0], (size_t)r[1],
-                     site_of(f), game_fp);
+                     site_of(f), game_fp, inflight);
         break;
     case 0x23: { /* SendAsyncRequestWithUserBuffer: response arrives later */
         char name[O2N_IPC_NAME_MAX];

@@ -110,8 +110,15 @@ typedef struct {
     /* Scratch memory the request names in place of a game buffer (an album
        picture made smaller), freed by o2n_ipc_end. */
     void *scratch;
+    uint64_t audio_pools_addr, audio_pools_size; /* published while audren attaches pools */
+    uint8_t *audio_update; /* two translated revision words restored after the send */
+    uint32_t audio_revision;
 } O2nIpcCall;
 
+/* Visits the DSP attachments in a qualified renderer update while its
+   caller is paused. False if the published pool table cannot be read. */
+bool o2n_ipc_audio_attach_ranges(const O2nIpcCall *c, void (*fn)(void *, uint64_t, uint64_t),
+                                  void *ctx);
 
 void o2n_ipc_reset(void);
 void o2n_ipc_name_handle(uint32_t handle, const char *name);

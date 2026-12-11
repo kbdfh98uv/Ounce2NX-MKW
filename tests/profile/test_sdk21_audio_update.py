@@ -21,7 +21,14 @@ class AudioUpdate(unittest.TestCase):
 #include <stdint.h>
 #include <stdbool.h>
 #include <string.h>
-typedef struct { const char *name; struct {uint32_t cmd;} req; } O2nIpcCall;
+typedef struct {
+    const char *name;
+    struct { uint32_t cmd; } req;
+    uint64_t audio_pools_addr, audio_pools_size;
+    uint8_t *audio_update;
+    uint32_t audio_revision;
+    bool arg_changed;
+} O2nIpcCall;
 static uint32_t o2n_rd32(const void *p) { uint32_t n;memcpy(&n,p,4);return n; }
 static uint64_t o2n_rd64(const void *p) { uint64_t n;memcpy(&n,p,8);return n; }
 static void o2n_wr32(void *p,uint32_t n) { memcpy(p,&n,4); }
@@ -44,6 +51,16 @@ static unsigned commits;
 static uint32_t commit(uint64_t a,uint64_t n) {
     assert(a==0x100000 && n==0x4000);commits++;return 0;
 }
+static void visit(void *ctx, uint64_t a, uint64_t n) {
+    assert(a==0x100000 && n==0x4000);
+    ++*(unsigned *)ctx;
+}
+static void update(O2nIpcCall *c, uint64_t addr, uint64_t size) {
+    *c = (O2nIpcCall){.name = "audren:u:0", .req = {10}};
+    AudUpdate u = {.c = c};
+    aud_find_update(&u, addr, size);
+    aud_update_buffer(&u);
+}
 static void init(uint32_t rev) {
     memset(packet,0,sizeof(packet));
     o2n_wr32(packet,rev);
@@ -57,8 +74,7 @@ static void init(uint32_t rev) {
     read_limit=write_limit=sizeof(packet);commits=0;
 }
 int main(void) {
-    O2nIpcCall c={"audren:u:0",{10}};
-    AudUpdate u={&c,false};
+    O2nIpcCall c;
     const uint32_t s2=0x3f764552,s1=0x3f564552;
     o2n_ipc_set_commit(commit);
     for(unsigned digit='1';digit<='?';digit++) {
@@ -68,13 +84,17 @@ int main(void) {
         assert(o2n_rd32(packet)==((digit<<24)|AUD_REV_S1));
     }
     init(s2);
-    aud_update_buffer(&u,(uintptr_t)packet,sizeof(packet));
-    assert(u.changed&&commits==1&&o2n_rd32(packet)==s1&&o2n_rd32(packet+64)==s1);
-    u.changed=false;commits=0;
-    aud_update_buffer(&u,(uintptr_t)packet,112);
-    assert(!u.changed&&commits==1);
+    update(&c,(uintptr_t)packet,sizeof(packet));
+    assert(c.arg_changed&&commits==1&&o2n_rd32(packet)==s1&&o2n_rd32(packet+64)==s1);
+    unsigned held = 0;
+    assert(o2n_ipc_audio_attach_ranges(&c, visit, &held) && held == 1);
+    aud_restore_update(&c);
+    assert(!c.audio_update && o2n_rd32(packet)==s2 && o2n_rd32(packet+64)==s2);
+    init(s1);
+    update(&c,(uintptr_t)packet,112);
+    assert(!c.arg_changed&&commits==1);
     for(unsigned k=0;k<8;k++){
-        init(s2);u.changed=false;
+        init(s2);
         switch(k){
             case 0:o2n_wr32(packet+4,12);break;
             case 1:o2n_wr32(packet+8,31);break;
@@ -86,18 +106,24 @@ int main(void) {
             case 7:break;
         }
         uint8_t before[sizeof(packet)];memcpy(before,packet,sizeof(packet));
-        aud_update_buffer(&u,(uintptr_t)packet,k==7?111:sizeof(packet));
-        assert(!u.changed&&!commits&&!memcmp(before,packet,sizeof(packet)));
+        update(&c,(uintptr_t)packet,k==7?111:sizeof(packet));
+        assert(!c.arg_changed&&!commits&&!memcmp(before,packet,sizeof(packet)));
     }
     init(s2);write_limit=64;
-    aud_update_buffer(&u,(uintptr_t)packet,sizeof(packet));
-    assert(!u.changed&&commits==1&&o2n_rd32(packet)==s2&&o2n_rd32(packet+64)==s2);
+    update(&c,(uintptr_t)packet,sizeof(packet));
+    assert(!c.arg_changed&&commits==1&&o2n_rd32(packet)==s2&&o2n_rd32(packet+64)==s2);
     init(s2);read_limit=80;
-    aud_update_buffer(&u,(uintptr_t)packet,sizeof(packet));
-    assert(u.changed&&!commits); /* header readable, pool section not */
-    init(s2);u.changed=false;
-    aud_update_buffer(&u,UINT64_MAX-32,128);
-    assert(!u.changed&&!commits);
+    update(&c,(uintptr_t)packet,sizeof(packet));
+    assert(c.arg_changed&&!commits); /* header readable, pool section not */
+    assert(!o2n_ipc_audio_attach_ranges(&c, visit, &held) && held == 1);
+    init(s2);
+    update(&c,UINT64_MAX-32,128);
+    assert(!c.arg_changed&&!commits);
+    AudUpdate u = {.c = &c};
+    aud_find_update(&u,(uintptr_t)packet,sizeof(packet));
+    aud_find_update(&u,(uintptr_t)packet,sizeof(packet));
+    aud_update_buffer(&u);
+    assert(!c.arg_changed&&!commits && !c.audio_pools_size);
     init(0x30764552);assert(!aud_rev_fix(packet));
     return 0;
 }

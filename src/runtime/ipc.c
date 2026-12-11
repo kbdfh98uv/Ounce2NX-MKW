@@ -995,7 +995,7 @@ void o2n_ipc_set_writable(bool (*fn)(uint64_t addr, uint64_t size))
      first, then the behaviour section, which starts with the revision too
      (RequestUpdateAudioRenderer,
      BehaviorManager::UpdateInParameter). That buffer is the game's: it is
-     changed in place, and the SDK writes it anew for every update. */
+     translated for the synchronous send and restored before returning. */
 #define AUD_REV_MASK 0x00FFFFFFu
 #define AUD_REV_S2 0x00764552u /* "REv" */
 #define AUD_REV_S1 0x00564552u /* "REV" */
@@ -1032,7 +1032,8 @@ static void aud_rev_log(const O2nIpcCall *c, uint32_t bit, const char *where, ui
 
 typedef struct {
     O2nIpcCall *c;
-    bool changed;
+    uint64_t addr;
+    bool ambiguous;
 } AudUpdate;
 
 /* Audio memory pools. The update's memory pool section follows the header
@@ -1049,9 +1050,8 @@ typedef struct {
    So such a pool is mapped before the update goes out (with that, Fast
    Fusion's pools attached at the first update, seen on hardware). Once attached, the
    kernel marks it shared with a device, and reclaims leave it alone
-   (reclaim.c, plain). A reclaim that takes pages back before the service
-   maps them fails that one attach; the next update asks again and the pool
-   is mapped again. */
+   (reclaim.c, plain). Before the service maps it, the published attachment
+   ranges are part of the SVC's in-flight memory. */
 #define AUD_POOL_BYTES 0x20u
 #define AUD_POOL_REQUEST_ATTACH 4u
 #define AUD_POOL_LOGS 8u
@@ -1081,34 +1081,39 @@ void o2n_ipc_set_commit(uint32_t (*fn)(uint64_t addr, uint64_t size))
     g_commit = fn;
 }
 
-static void aud_pools(const AudUpdate *u, uint64_t addr, uint64_t size)
+bool o2n_ipc_audio_attach_ranges(const O2nIpcCall *c, void (*fn)(void *, uint64_t, uint64_t),
+                                  void *ctx)
 {
-    /* Called only after aud_update_layout checked the header and behavior. */
-    if (!g_commit || !g_readable) {
-        return;
+    uint64_t bytes = __atomic_load_n(&c->audio_pools_size, __ATOMIC_ACQUIRE);
+    if (!bytes) {
+        return true;
+    }
+    uint64_t addr = c->audio_pools_addr;
+    if (!g_readable || !g_readable(addr, bytes)) {
+        return false;
     }
     const uint8_t *p = (const uint8_t *)(uintptr_t)addr;
-    uint64_t at = AUD_UPDATE_HEADER + (uint64_t)o2n_rd32(p + 4);
-    uint64_t bytes = o2n_rd32(p + 8);
-    if (!bytes || bytes % AUD_POOL_BYTES || at + bytes > size || !g_readable(addr + at, bytes)) {
-        return;
-    }
-    for (uint64_t off = at; off < at + bytes; off += AUD_POOL_BYTES) {
+    for (uint64_t off = 0; off < bytes; off += AUD_POOL_BYTES) {
         uint64_t base = o2n_rd64(p + off), len = o2n_rd64(p + off + 8);
-        if (o2n_rd32(p + off + 16) != AUD_POOL_REQUEST_ATTACH || !len || base + len < base) {
-            continue;
+        if (o2n_rd32(p + off + 16) == AUD_POOL_REQUEST_ATTACH && len && len <= UINT64_MAX - base) {
+            fn(ctx, base, len);
         }
-        uint32_t rc = g_commit(base, len);
-        if (__atomic_fetch_add(&g_aud_pool_logs, 1, __ATOMIC_RELAXED) < AUD_POOL_LOGS) {
-            O2N_INFO("ipc %s command %u: memory pool [0x%llx, +0x%llx) to attach, mapped "
-                     "first for the audio DSP -> 0x%x",
-                     u->c->name, u->c->req.cmd, (unsigned long long)base,
-                     (unsigned long long)len, rc);
-        }
+    }
+    return true;
+}
+
+static void aud_commit_pool(void *ctx, uint64_t base, uint64_t len)
+{
+    const O2nIpcCall *c = ctx;
+    uint32_t rc = g_commit(base, len);
+    if (__atomic_fetch_add(&g_aud_pool_logs, 1, __ATOMIC_RELAXED) < AUD_POOL_LOGS) {
+        O2N_INFO("ipc %s command %u: memory pool [0x%llx, +0x%llx) to attach, mapped "
+                 "first for the audio DSP -> 0x%x",
+                 c->name, c->req.cmd, (unsigned long long)base, (unsigned long long)len, rc);
     }
 }
 
-static void aud_update_buffer(void *ctx, uint64_t addr, uint64_t size)
+static void aud_find_update(void *ctx, uint64_t addr, uint64_t size)
 {
     AudUpdate *u = ctx;
     const uint64_t prefix = AUD_UPDATE_HEADER + AUD_BEHAVIOR_BYTES;
@@ -1116,11 +1121,30 @@ static void aud_update_buffer(void *ctx, uint64_t addr, uint64_t size)
         !g_readable(addr, prefix)) {
         return;
     }
-    uint8_t *p = (uint8_t *)(uintptr_t)addr;
-    if (!aud_update_layout(p, size)) {
+    if (!aud_update_layout((const uint8_t *)(uintptr_t)addr, size)) {
         return;
     }
-    aud_pools(u, addr, size);
+    u->ambiguous |= u->addr != 0;
+    u->addr = addr;
+}
+
+static void aud_update_buffer(const AudUpdate *u)
+{
+    if (!u->addr || u->ambiguous) {
+        return;
+    }
+    const uint64_t prefix = AUD_UPDATE_HEADER + AUD_BEHAVIOR_BYTES;
+    uint8_t *p = (uint8_t *)(uintptr_t)u->addr;
+    uint64_t bytes = o2n_rd32(p + 8);
+    O2nIpcCall *c = u->c;
+    if (bytes) {
+        c->audio_pools_addr = u->addr + prefix;
+        __atomic_store_n(&c->audio_pools_size, bytes, __ATOMIC_RELEASE);
+        if (g_commit) {
+            o2n_ipc_audio_attach_ranges(c, aud_commit_pool, c);
+        }
+    }
+    uint64_t addr = u->addr;
     if (!g_writable || !g_writable(addr, prefix)) {
         if (g_readable && g_readable(addr, 4) &&
             (o2n_rd32((const uint8_t *)(uintptr_t)addr) & AUD_REV_MASK) == AUD_REV_S2 &&
@@ -1134,8 +1158,19 @@ static void aud_update_buffer(void *ctx, uint64_t addr, uint64_t size)
     uint32_t rev = o2n_rd32(p);
     if (aud_rev_fix(p)) {
         aud_rev_fix(p + AUD_UPDATE_HEADER);
-        u->changed = true;
-        aud_rev_log(u->c, 2, "the update header and its behaviour section", rev);
+        c->audio_update = p;
+        c->audio_revision = rev;
+        c->arg_changed = true;
+        aud_rev_log(c, 2, "the update header and its behaviour section", rev);
+    }
+}
+
+static void aud_restore_update(O2nIpcCall *c)
+{
+    if (c->audio_update) {
+        o2n_wr32(c->audio_update, c->audio_revision);
+        o2n_wr32(c->audio_update + AUD_UPDATE_HEADER, c->audio_revision);
+        c->audio_update = NULL;
     }
 }
 
@@ -1159,9 +1194,10 @@ static void aud_revision(O2nIpcCall *c, void *msg, size_t cap)
         }
     } else if ((o2n_strcmp(c->name, "audren:u:0") == 0 || o2n_strcmp(c->name, "audren:u:3") == 0) &&
                (cmd == 4 || cmd == 10)) {
-        AudUpdate u = {c, false};
-        walk_buffers(msg, cap, true, aud_update_buffer, &u);
-        c->arg_changed |= u.changed;
+        AudUpdate u = {.c = c};
+        if (walk_buffers(msg, cap, true, aud_find_update, &u) >= 0) {
+            aud_update_buffer(&u);
+        }
     }
 }
 
@@ -2623,6 +2659,7 @@ static const char *kind_of(const O2nIpcMsg *r)
 
 void o2n_ipc_end(O2nIpcCall *c, uint32_t kernel_rc, void *msg, size_t cap, int trace_mode)
 {
+    aud_restore_update(c);
     if (c->scratch) {
         if (g_scratch_free) {
             g_scratch_free(c->scratch);
