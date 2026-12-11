@@ -209,6 +209,8 @@ enum {
     ST_PROVOKING, /* mode: 0 first vertex, 1 last (NVN2) */
     ST_RENDER_CONDITIONAL, /* NVN mode, GPU address low/high */
     ST_STENCIL_CULL, /* comparison, reference, mask */
+    ST_COMPUTE_CONDITIONAL, /* mode, address low/high */
+    ST_COPY_CONDITIONAL, /* mode, address low/high */
 };
 
 typedef struct {
@@ -651,6 +653,8 @@ typedef struct {
        guest graphics commands, never the backend's own work. */
     uint8_t render_predicate; /* 0 inactive, 1 equal, 2 unequal, 3 invalid */
     uint64_t render_predicate_addr;
+    uint64_t compute_predicate_addr, copy_predicate_addr;
+    uint8_t compute_predicate, copy_predicate;
     uint32_t stencil_cull_word;
     bool stencil_cull_valid;
     /* NVN2 SetProvokingVertexMode: 0 as the polygon state says, 1 the first
