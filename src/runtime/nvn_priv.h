@@ -522,6 +522,7 @@ typedef struct {
     uint32_t gen;
     NvnRawTex raw_data;
     DkMemBlock owned_image; /* a native image with no game memory pool */
+    uint32_t native_video, native_gen;
 } NvnTexHost;
 
 typedef struct {
@@ -715,6 +716,7 @@ typedef struct {
        barriers since that work. Service thread. */
     bool cs_open;
     uint32_t cs_bits;
+    uint32_t native_video_ver;
     uint64_t cs_keys[8]; /* the open stretch's distinct compute shaders (the first 8) */
     uint8_t cs_nkeys;
 } NvnQueueHost;
