@@ -29,7 +29,9 @@ def u32(data, off):
     return struct.unpack_from("<I", data, off)[0]
 
 
-def inspect_nso(path, expected_id):
+def inspect_nso(path, expected_id, patch_words=None):
+    pending = dict(patch_words or {})
+    checked_patches = 0
     """Mirror runtime header constraints and require all three segment hashes."""
     with path.open("rb") as f:
         header = f.read(0x100)
@@ -66,7 +68,7 @@ def inspect_nso(path, expected_id):
             if u32(header, off)+u32(header, off+4) > segment_sizes[1]:
                 raise ValueError(path.name + ": dynamic table exceeds rodata")
         for i in range(3):
-            file_off, _, size = struct.unpack_from("<III", header, 0x10+16*i)
+            file_off, mem_off, size = struct.unpack_from("<III", header, 0x10+16*i)
             stored = u32(header, 0x60+4*i)
             f.seek(file_off)
             raw = f.read(stored)
@@ -78,7 +80,17 @@ def inspect_nso(path, expected_id):
                 raise ValueError(path.name + ": segment decompression failed") from exc
             if len(data) != size or hashlib.sha256(data).digest() != header[0xa0+32*i:0xc0+32*i]:
                 raise ValueError(path.name + ": segment hash/length mismatch")
-        return dict(mapped_bytes=mapped, bss_bytes=bss,
+            for off, expected in list(pending.items()):
+                if mem_off <= off and off+4 <= mem_off+size:
+                    actual = u32(data, off-mem_off)
+                    if actual != expected:
+                        raise ValueError(f"{path.name}+0x{off:x}: original patch word mismatch "
+                                         f"(expected 0x{expected:08x}, got 0x{actual:08x})")
+                    del pending[off]
+                    checked_patches += 1
+        if pending:
+            raise ValueError(path.name + ": patch outside initialized NSO segments")
+        return dict(mapped_bytes=mapped, bss_bytes=bss, checked_patches=checked_patches,
                     text_bytes=segment_sizes[0], checked_segments=3)
 
 
@@ -99,12 +111,29 @@ def inspect_npdm(path):
                 main_priority=d[14], main_core=d[15])
 
 
-def audit(exefs):
+def audit(exefs, patches=()):
     root = pathlib.Path(exefs)
-    modules = {m: inspect_nso(root/m, identity.EXPECTED_MODULE_IDS[m]) for m in ORDER}
+    words = {m: {} for m in ORDER}
+    for line in patches:
+        fields = line.split()
+        if len(fields) < 3:
+            raise ValueError("malformed patch declaration")
+        target, expected = fields[:2]
+        module, sep, offset = target.partition("+")
+        if not sep or module not in words:
+            raise ValueError("unsupported original patch target: " + target)
+        rva, original = int(offset, 0), int(expected, 0)
+        if rva < 0 or rva % 4 or not 0 <= original <= 0xffffffff:
+            raise ValueError("invalid original patch word: " + target)
+        if rva in words[module]:
+            raise ValueError("duplicate original patch target: " + target)
+        words[module][rva] = original
+    modules = {m: inspect_nso(root/m, identity.EXPECTED_MODULE_IDS[m], words[m])
+               for m in ORDER}
     npdm = inspect_npdm(root/"main.npdm")
     return dict(exefs_version=identity.VERSION, modules=modules,
                 verified_segments=sum(x["checked_segments"] for x in modules.values()),
+                verified_patch_words=sum(x["checked_patches"] for x in modules.values()),
                 mapped_module_bytes=sum(x["mapped_bytes"] for x in modules.values()),
                 npdm=npdm, hardware_verified=False, romfs_verified=False)
 
