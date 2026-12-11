@@ -436,6 +436,12 @@ static bool vdec_complete(bool log)
             O2N_ERR("vdec: %u of %u nn::codec decoder functions found (no %s); the SDK's "
                     "decoder stays, and it needs the Switch 2's decoder service",
                     found, required, missing);
+            for (uint32_t i = 0; i < g_o2n_vdec_hook_count; i++) {
+                const char *name = g_o2n_vdec_hooks[i].name;
+                if (!g_o2n_vdec_hook_optional[i] && name != missing && !find_sym(name, false)) {
+                    O2N_ERR("vdec: also missing %s", name);
+                }
+            }
         }
         return false;
     }
