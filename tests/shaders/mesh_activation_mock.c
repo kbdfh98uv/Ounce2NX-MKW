@@ -1,9 +1,11 @@
 /* Test actual extracted runtime routing; no GPU or ABI certification. */
 #include "o2n/mesh_session.h"
+#include "o2n/nvn_predicate.h"
 #include <assert.h>
 #include <string.h>
 
 typedef struct {bool mesh_resource_fault,have_rt,pgate,unshown;
+    uint8_t render_predicate;
     O2nMnSelection mesh_selection;O2nMbStage mesh_resources[2];O2nMbRevision mesh_revision[2];} NvnReplayState;
 typedef struct {NvnReplayState rs;DkQueue q;DkCmdBuf cb;unsigned in_error,scratch,draws;} NvnQueueHost;
 typedef struct {unsigned unused;} NvnShader;
@@ -16,7 +18,11 @@ static uint32_t g_mesh_record_errors,g_dk_errors,g_bisect_phase;
 static bool g_mesh_record_failed,g_mesh_disabled;
 static DkMemBlock g_support;
 #define SUPPORT_SIZE 256
-static unsigned mode,prepared,started,banks,bound,drawn,ordered,profiled;
+static unsigned mode,prepared,started,banks,bound,drawn,ordered,profiled,resets;
+void dkCmdBufReplayCmds(DkCmdBuf cb,const uint32_t*words,uint32_t n){
+    assert(cb==g_nvn.queues[0].cb&&n==1&&words[0]==O2N_NVN_PREDICATE_ALWAYS);
+    resets++;
+}
 static NvnShader frag;
 static O2nMeResident resident;
 static bool mesh_mapped(void *ctx,uint64_t addr,uint32_t n){(void)ctx;(void)addr;(void)n;return true;}
@@ -63,7 +69,7 @@ static void init(void){
     q->rs.have_rt=true;q->rs.mesh_selection=(O2nMnSelection){.key={1,2,3},.pixel_verified=true};
     g_mesh_activation=(O2nMnActivation){{1,2,3},true};
     g_mesh_disabled=g_mesh_record_failed=false;g_dk_errors=g_mesh_record_errors=g_bisect_phase=0;
-    mode=prepared=started=banks=bound=drawn=ordered=profiled=0;
+    mode=prepared=started=banks=bound=drawn=ordered=profiled=resets=0;
 }
 int main(void){
     O2nMpProgram p={.task_key=1,.mesh_key=2,.pixel_key=3,.task=0,.mesh=1,.vertex=2,.limits={1,8,3,1,3,20,0}};
@@ -77,6 +83,12 @@ int main(void){
     for(unsigned i=1;i<=9;i++){init();mode=i;assert(mesh_activate_draw(q,&d,&p)&&!q->draws&&!profiled);
         assert(drawn==(i>=7));assert(g_mesh_disabled==(i>=8));}
     init();assert(!mesh_activate_draw(q,&d,&p)&&prepared==1&&started==1&&banks==2&&bound==1&&drawn==1&&q->draws==1&&ordered==1&&profiled==1);
-    assert(!mesh_activate_draw(q,&d,&p)&&prepared==1&&started==2&&q->draws==2);
+    assert(!mesh_activate_draw(q,&d,&p)&&prepared==1&&started==2&&q->draws==2&&!resets);
+    init();q->rs.render_predicate=2;
+    assert(!mesh_activate_draw(q,&d,&p)&&resets==1);
+    for(unsigned i=7;i<=9;i++){
+        init();q->rs.render_predicate=2;mode=i;
+        assert(mesh_activate_draw(q,&d,&p)&&resets==1);
+    }
     return 0;
 }

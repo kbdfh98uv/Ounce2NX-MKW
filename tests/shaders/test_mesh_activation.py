@@ -40,11 +40,14 @@ class Activation(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("O2N_DEKO_INCLUDE"), "Deko3D header path not supplied")
     def test_actual_runtime_activation_route(self):
         src = (ROOT / "src/runtime/nvn_dk.c").read_text()
-        start = src.index("static const char *mesh_activate_draw(")
-        end = src.index("\n}",start)+2
+        funcs = []
+        for name in ("static inline void render_predicate_end(",
+                     "static const char *mesh_activate_draw("):
+            start = src.index(name)
+            funcs.append(src[start:src.index("\n}",start)+2])
         with tempfile.TemporaryDirectory() as tmp:
             p=pathlib.Path(tmp)
-            (p/"activation_hook.h").write_text(src[start:end]+"\n")
+            (p/"activation_hook.h").write_text("\n".join(funcs)+"\n")
             exe=p/"activate"
             subprocess.run(["cc","-std=c11","-O2","-Wall","-Wextra","-Werror","-Iinclude","-I"+tmp,
                             "-isystem",os.environ["O2N_DEKO_INCLUDE"],"tests/shaders/mesh_activation_mock.c",

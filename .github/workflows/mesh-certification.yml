@@ -15,6 +15,7 @@ on:
       - 'src/runtime/shaders/mesh_*'
       - 'src/common/mesh_*'
       - 'include/o2n/mesh_*'
+      - 'include/o2n/nvn_predicate.h'
       - 'tools/host/o2n_mesh_pack.py'
       - 'tools/host/o2n_mesh_activate.py'
       - 'tools/host/o2n_mesh_real_pack.py'

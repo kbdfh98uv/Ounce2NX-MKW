@@ -1,4 +1,5 @@
 #include "o2n/mesh_restore.h"
+#include "o2n/nvn_predicate.h"
 #include <deko3d.h>
 #include <assert.h>
 #include <stddef.h>
@@ -10,6 +11,8 @@ typedef struct { DkShader shader; uint32_t scratch; } NvnShader;
 typedef struct {
     O2nMrState mesh_restore;
     bool mesh_resource_fault;
+    uint8_t render_predicate;
+    uint64_t render_predicate_addr;
     uint32_t dirty;
     NvnShader *programs[DkStage_MaxGraphics];
 } NvnReplayState;
@@ -18,7 +21,12 @@ static struct { NvnQueueHost queues[2]; } g_nvn;
 static struct { uint32_t sbuf_m; } g_bc[2][DkStage_MaxGraphics];
 static struct { unsigned state; DkQueue queue; unsigned stream; } g_mesh_gpu;
 static uint64_t g_bc_calls;
-static unsigned invalidate_calls, shader_calls, restart_calls, last_mask, last_n;
+static unsigned invalidate_calls, shader_calls, restart_calls, last_mask, last_n, predicate_calls;
+void dkCmdBufReplayCmds(DkCmdBuf cb,const uint32_t*words,uint32_t n){
+    assert(cb==g_nvn.queues[0].cb&&n==4);
+    assert(words[0]==0x20030554&&words[1]==0x12&&words[2]==0x34567890&&words[3]==4);
+    predicate_calls++;
+}
 static bool restart_on;
 static uint32_t restart_index, zero_ubo, zero_ssbo;
 static void o2n_me_invalidate(unsigned *s) { *s=0; invalidate_calls++; }
@@ -64,7 +72,11 @@ int main(void) {
     assert(mesh_observe(q,q->cb,O2N_ME_TOUCH_GRAPHICS,false));
     assert(restart_calls==1&&!restart_on&&g_bc[0][DkStage_Vertex].sbuf_m==0xfffe);
     assert(mesh_observe(q,q->cb,O2N_ME_TOUCH_GRAPHICS,true));
-    assert(restart_calls==1&&g_bc[0][DkStage_Vertex].sbuf_m==0xfff8);
+    assert(restart_calls==1&&g_bc[0][DkStage_Vertex].sbuf_m==0xfff8&&!predicate_calls);
+    q->rs.render_predicate=2;q->rs.render_predicate_addr=0x1234567890ull;
+    assert(mesh_observe(q,q->cb,O2N_ME_TOUCH_COMPUTE,false)&&!predicate_calls);
+    assert(mesh_observe(q,q->cb,O2N_ME_TOUCH_GRAPHICS,true)&&predicate_calls==1);
+    q->rs.render_predicate=0;
     assert(g_bc[0][DkStage_Fragment].sbuf_m==0xffff&&g_bc[1][DkStage_Vertex].sbuf_m==0xffff);
     assert(!mesh_restore_graphics(q)&&!shader_calls&&restart_calls==1);
     NvnShader vs={0}, ps={0}, cs={0}, gs={.scratch=513};
