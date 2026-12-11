@@ -4024,8 +4024,12 @@ static bool desc_write(const NvnDescPool *dp, int id, int64_t offset, uint64_t s
     if (!source) return false;
     uint64_t end = start + size;
     uintptr_t src = (uintptr_t)source;
-    uintptr_t table = (uintptr_t)dp->pool->mem + (uint64_t)dp->off;
-    if (src > UINTPTR_MAX - size || table > UINTPTR_MAX - end) return false;
+    uintptr_t base = (uintptr_t)dp->pool->mem;
+    uint64_t table_bytes = (uint64_t)dp->n * 32u;
+    if (base > UINTPTR_MAX - (uint64_t)dp->off ||
+        src > UINTPTR_MAX - size) return false;
+    uintptr_t table = base + (uint64_t)dp->off;
+    if (table > UINTPTR_MAX - table_bytes) return false;
     /* The original API is a forward copy, not an overlapping memmove.
        Reject a partially overlapping source rather than corrupt the input. */
     if (src != table + start && src < table + end && table + start < src + size)
