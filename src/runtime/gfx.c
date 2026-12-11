@@ -908,6 +908,10 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
     {"_ZN2nn4chat8FinalizeEv", FN(o2n_s2_chat_finalize)},
     {"_ZN2nn4chat10IsChattingEv", FN(o2n_s2_chat_is_chatting)},
     {"_ZN2nn4chat11GetRoomInfoEPNS0_8RoomInfoE", FN(hk_chat_room_info)},
+    {"_ZN2nn4chat13ShowChatStartERKNS_7account3UidE", FN(o2n_s2_chat_show_start)},
+    {"_ZN2nn4chat22ShowCameraSharingGuideEv", FN(o2n_s2_chat_show_guide)},
+    {"_ZN2nn4chat36ShowLocalCameraConfigurationVersion0ENS0_25CameraImageProcessingModeE",
+     FN(o2n_s2_chat_show_config)},
     {"_ZN2nn4chat46BeginFullScreenWithLocalCameraAvailableSectionEb", FN(o2n_s2_chat_full_screen)},
     {"_ZN2nn4chat44EndFullScreenWithLocalCameraAvailableSectionEv", FN(o2n_s2_chat_end_full_screen)},
     {"_ZN2nn4chat13SetSharingKeyERKNS0_10SharingKeyE", FN(o2n_s2_chat_set_sharing_key)},
@@ -982,6 +986,9 @@ bool o2n_gfx_hook_enabled(uint32_t index)
     uint64_t target = g_o2n_gfx_hooks[index].target;
     if (g_chat_room_bytes) return true;
     return target != (uint64_t)(uintptr_t)&hk_chat_room_info &&
+           target != (uint64_t)(uintptr_t)&o2n_s2_chat_show_start &&
+           target != (uint64_t)(uintptr_t)&o2n_s2_chat_show_guide &&
+           target != (uint64_t)(uintptr_t)&o2n_s2_chat_show_config &&
            target != (uint64_t)(uintptr_t)&o2n_s2_chat_full_screen &&
            target != (uint64_t)(uintptr_t)&o2n_s2_chat_end_full_screen &&
            target != (uint64_t)(uintptr_t)&o2n_s2_chat_set_sharing_key &&

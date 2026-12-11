@@ -63,6 +63,11 @@ int main(void)
     o2n_s2_chat_stop_local();
     assert(o2n_s2_chat_start_remote(NULL) == 0x4e2);
     o2n_s2_chat_stop_remote(NULL);
+    assert(o2n_s2_chat_show_start(NULL) == 0x32e2);
+    o2n_s2_chat_show_guide();
+    for (uint32_t mode = 0; mode < 3; ++mode)
+        assert(o2n_s2_chat_show_config(mode) == 0x32e2);
+    assert(!o2n_s2_chat_is_chatting());
     assert(!o2n_s2_chat_is_chatting());
 
     /* Reproduce SDK 21's builder writes by byte offset, not field name.

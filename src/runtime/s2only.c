@@ -238,6 +238,30 @@ void o2n_s2_chat_stop_remote(const void *account)
     /* No remote stream was started. */
 }
 
+/* No compatible library applet exists. The original applet helpers return
+   0x32e2 if the applet did not accept the request. Do not report a successful
+   chat start or configuration, or retain the supplied account ID. */
+#define CHAT_RC_APPLET_CANCELLED 0x32e2u
+
+uint32_t o2n_s2_chat_show_start(const void *uid)
+{
+    (void)uid;
+    FIRST("nn::chat: start applet unavailable; request cancelled");
+    return CHAT_RC_APPLET_CANCELLED;
+}
+
+void o2n_s2_chat_show_guide(void)
+{
+    FIRST("nn::chat: camera sharing guide unavailable offline");
+}
+
+uint32_t o2n_s2_chat_show_config(uint32_t mode)
+{
+    (void)mode;
+    FIRST("nn::chat: camera configuration applet unavailable; request cancelled");
+    return CHAT_RC_APPLET_CANCELLED;
+}
+
 /* --- nn::streamplay (GameShare) ------------------------------------------------ */
 
 uint64_t o2n_s2_stpl_memory_size(int type, int mode, int n)

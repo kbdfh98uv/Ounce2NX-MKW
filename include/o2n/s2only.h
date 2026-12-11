@@ -64,6 +64,9 @@ void o2n_s2_chat_start_local(void);
 void o2n_s2_chat_stop_local(void);
 uint32_t o2n_s2_chat_start_remote(const void *account);
 void o2n_s2_chat_stop_remote(const void *account);
+uint32_t o2n_s2_chat_show_start(const void *uid);
+void o2n_s2_chat_show_guide(void);
+uint32_t o2n_s2_chat_show_config(uint32_t mode);
 
 /* nn::nifm: the SDK functions the network profile hook calls. Boot finds
    them by name before the game runs; 0 when the game's SDK lacks one. */
