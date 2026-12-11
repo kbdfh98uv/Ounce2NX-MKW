@@ -15,7 +15,6 @@ CHECK = r"""
 #include "o2n/s2only.h"
 
 void o2n_log(int level, const char *message, ...) { (void)level; (void)message; }
-void o2n_spin_yield(void) {}
 
 int main(void)
 {
