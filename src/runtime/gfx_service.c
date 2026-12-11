@@ -387,6 +387,10 @@ uint32_t o2n_nv_status(uint32_t sizes[4], uint32_t *nv_error)
 
 void o2n_nv_status_text(char *buf, size_t cap)
 {
+    if (o2n_nv_resource_stopped()) {
+        snprintf(buf, cap, "GPU driver work stopped after resource exhaustion");
+        return;
+    }
     uint32_t sz[4], err;
     uint32_t rc = o2n_nv_status(sz, &err);
     if (rc) {
