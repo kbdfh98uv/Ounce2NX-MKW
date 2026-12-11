@@ -6,7 +6,7 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
-from mkw_nvn_surface import classify, matrix
+from mkw_nvn_surface import classify, matrix, resolver_slots, crossrefs
 
 RUNTIME = '''S2(nvnStub, S2_X)
 static const Entry g_entries[] = {
@@ -50,6 +50,37 @@ class Surface(unittest.TestCase):
             self.assertIn('nvnStub', extra)
             with self.assertRaisesRegex(ValueError, "catalog entries"):
                 matrix(db, entries, {'sdk': 'synthetic'}, 3)
+
+    def test_resolver_reference_dedup_and_fail_closed(self):
+        with sqlite3.connect(":memory:") as db:
+            db.executescript("""
+                CREATE TABLE code_strings(module,rva,text);
+                CREATE TABLE relocations(module,rva,kind,addend);
+                CREATE TABLE static_refs(module,site,source_function,target);
+                CREATE TABLE ghidra_refs(module,site,caller,target);
+                INSERT INTO code_strings VALUES ('main',16,'Real'),('main',32,'nvnStub');
+                INSERT INTO relocations VALUES ('main',256,1027,512),('main',264,1027,520);
+                INSERT INTO static_refs VALUES ('main',4096,100,256),('main',4097,200,512),
+                    ('main',4098,99,512),('sdk',4099,100,512);
+                INSERT INTO ghidra_refs VALUES ('main',4096,100,512),('main',4100,200,256),
+                    ('main',4101,NULL,512),('main',4102,99,256);
+                """)
+            source = """v=(*param_2)(param_1,&DAT_10); *DAT_100 = v;
+                        v=(*param_2)(param_1,&DAT_20); *DAT_108 = v;"""
+            slots = resolver_slots(db, 99, source, ["nvnReal", "nvnStub"])
+            self.assertEqual(slots, {"nvnReal": (16,256,512), "nvnStub": (32,264,520)})
+            rows = [(0,"nvnReal","0x10",1,"runtime","unknown"),
+                    (1,"nvnStub","0x20",1,"s2_stub","unknown")]
+            refs = crossrefs(db, rows, 99, slots)
+            self.assertEqual(refs[0][7:10], (4,2,"0x64;0xc8"))
+            self.assertEqual(refs[1][7:10], (0,0,""))
+            with self.assertRaisesRegex(ValueError,"coverage mismatch"):
+                resolver_slots(db,99,source,["nvnReal"])
+            with self.assertRaisesRegex(ValueError,"duplicate"):
+                resolver_slots(db,99,source+source,["nvnReal","nvnStub"])
+            db.execute("INSERT INTO relocations VALUES ('main',256,1027,900)")
+            with self.assertRaisesRegex(ValueError,"ambiguous"):
+                resolver_slots(db,99,source,["nvnReal","nvnStub"])
 
     def test_checkout_tables_parse(self):
         # Detect changes in registration grammar, not a frozen count of APIs.

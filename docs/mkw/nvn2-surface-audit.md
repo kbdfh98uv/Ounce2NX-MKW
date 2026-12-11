@@ -31,3 +31,15 @@ python3 scripts/mkw_nvn_surface.py private/catalog.sqlite --output private/nvn2-
 ```
 
 The script validates the five profile build IDs, rejects duplicate or unknown registration syntax, and separates state, runtime, aliases, explicit stubs, ignored operations and missing entries. Output stays outside the public checkout or in its ignored private directory; it must not overwrite an existing file. Execution remains unknown for every static row. Synthetic tests require no proprietary input.
+
+## Resolved pointer references (not execution)
+
+The private MAIN bulk resolver at RVA 0xdd0da0 has 731 recoverable named destinations, corroborated by the SQLite strings and RELATIVE relocations. Excluding the resolver itself, the union of the native and Ghidra slot reference indexes yielded 278 referenced API slots and 8,344 reference sites (sum per API), not 8,344 calls. The other 453 slots had no indexed reference outside the resolver, which is not proof of non-use. Indirect aliases, missing references and decompiler errors remain possible.
+
+Run the optional cross-reference mode on the extracted private handoff:
+
+```sh
+python3 scripts/mkw_nvn_surface.py private/exefs-handoff.sqlite --pseudocode-root private --resolver-rva 0xdd0da0 --crossrefs-output private/nvn2-slot-refs.tsv
+```
+
+The resolver's pseudocode is loaded by its exact function index, and coverage must match all catalog names. The output reclassifies each API against the current checkout. A runtime entry is not necessarily complete: for example, the new stencil cull path is a native candidate awaiting physical certification. No private TSV is included in this commit.

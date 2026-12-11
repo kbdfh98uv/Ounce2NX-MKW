@@ -6,6 +6,7 @@ No database, raw instructions or proprietary output belongs in the public tree.
 import argparse
 import collections
 import csv
+import gzip
 import pathlib
 import re
 import sqlite3
@@ -67,12 +68,105 @@ def matrix(db, entries, expected_ids, expected_count=731):
     return result, sorted(entries.keys() - {r[1] for r in rows})
 
 
+def resolver_slots(db, resolver, source, names):
+    """Find named proc slots from one resolver function, never from all text.
+    Fail closed on changed decompiler format or ambiguous relocations.
+    """
+    assignments = re.findall(
+        r"\(\*param_2\)\(param_1,&DAT_([0-9a-fA-F]+)\);\s*\*DAT_([0-9a-fA-F]+)\s*=\s*\w+;",
+        source)
+    slots = {}
+    got_seen, target_seen = set(), set()
+    for name_rva, got_rva in assignments:
+        a, b = int(name_rva, 16), int(got_rva, 16)
+        name_rows = db.execute(
+            "SELECT text FROM code_strings WHERE module='main' AND rva=?", (a,)).fetchall()
+        target_rows = db.execute(
+            "SELECT addend FROM relocations WHERE module='main' AND rva=? AND kind=1027",
+            (b,)).fetchall()  # R_AARCH64_RELATIVE
+        if len(name_rows) != 1 or len(target_rows) != 1:
+            raise ValueError("ambiguous resolver name or slot relocation")
+        name = name_rows[0][0]
+        name = name if name.startswith("nvn") else "nvn" + name
+        target = target_rows[0][0]
+        if name in slots or b in got_seen or target in target_seen or target is None or target <= 0:
+            raise ValueError("duplicate or invalid resolver name/slot")
+        slots[name] = (a, b, target)
+        got_seen.add(b)
+        target_seen.add(target)
+    if set(slots) != set(names):
+        raise ValueError(f"resolver coverage mismatch ({len(slots)}/{len(names)})")
+    if got_seen & target_seen:
+        raise ValueError("resolver GOT and destination slots overlap")
+    return slots
+
+
+def resolver_source(db, root, rva):
+    record = db.execute(
+        "SELECT c_file,status FROM functions WHERE module='main' AND rva=?", (rva,)).fetchone()
+    if not record or record[1] != "ok" or not record[0]:
+        raise ValueError("resolver pseudocode unavailable or not decompiled")
+    root = root.resolve()
+    path = (root / record[0]).resolve()
+    if not path.is_relative_to(root):
+        raise ValueError("resolver pseudocode path escaped private root")
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        text = f.read()
+    marker = re.compile(r"/\* ==== main\+0x" + format(rva, "x") + r"\b")
+    matches = list(marker.finditer(text))
+    if len(matches) != 1:
+        raise ValueError("resolver function section missing or duplicate")
+    m = matches[0]
+    end = text.find("/* ====", m.end())
+    return text[m.start():end if end >= 0 else len(text)]
+
+
+def crossrefs(db, rows, resolver, slots):
+    """Merge reference sites from native and Ghidra indexes. These are
+    references to slots, not calls, and not proof of execution.
+    """
+    result = []
+    for idx, name, sdk, _name_refs, category, _execution in rows:
+        a, b, target = slots[name]
+        sites = set()
+        callers = set()
+        for table_name, caller in (("static_refs", "source_function"), ("ghidra_refs", "caller")):
+            for site, func in db.execute(
+                f"SELECT site,{caller} FROM {table_name} WHERE module='main' "
+                f"AND target IN (?,?) AND ({caller} IS NULL OR {caller}<>?)",
+                (b, target, resolver)):
+                sites.add(site)
+                if func is not None and func >= 0:
+                    callers.add(func)
+        result.append((idx, name, sdk, category, hex(a), hex(b), hex(target),
+                       len(sites), len(callers),
+                       ";".join(hex(x) for x in sorted(callers)[:12]),
+                       "static non-loader references; not execution" if sites else
+                       "no indexed non-loader refs; not proof unused"))
+    return result
+
+
+def private_output(path, root, database):
+    out = path.resolve()
+    if out.is_relative_to(root) and not out.is_relative_to(root / "private"):
+        raise ValueError("output must stay outside public checkout")
+    if out == database.resolve():
+        raise ValueError("output must not overwrite database")
+    return out
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("database", type=pathlib.Path)
     p.add_argument("--output", type=pathlib.Path, help="private TSV; outside checkout or in private/")
     p.add_argument("--root", type=pathlib.Path, default=ROOT)
+    p.add_argument("--pseudocode-root", type=pathlib.Path, help="private extracted handoff root")
+    p.add_argument("--resolver-rva", type=lambda s: int(s, 0), help="MAIN bulk resolver RVA")
+    p.add_argument("--crossrefs-output", type=pathlib.Path, help="private slot reference TSV")
     args = p.parse_args()
+    if any(x is not None for x in (args.pseudocode_root, args.resolver_rva, args.crossrefs_output)) and not all(
+            x is not None for x in (args.pseudocode_root, args.resolver_rva, args.crossrefs_output)):
+        p.error("cross-reference mode requires --pseudocode-root, --resolver-rva and --crossrefs-output")
     root = args.root.resolve()
     profile = (root / "games/mario-kart-world/versions/917504/version.ini").read_text()
     ids = dict(re.findall(r"^module_id\s*=\s*(\w+)\s+([0-9a-f]{64})\s*$", profile, re.M))
@@ -82,17 +176,30 @@ def main():
                          ("src/runtime/nvn.c", "src/common/nvn_state.c", "src/runtime/gfx.c")])
     with sqlite3.connect(args.database.resolve().as_uri() + "?mode=ro", uri=True) as db:
         rows, extra = matrix(db, entries, ids)
+        refs = None
+        if args.crossrefs_output:
+            source = resolver_source(db, args.pseudocode_root, args.resolver_rva)
+            slots = resolver_slots(db, args.resolver_rva, source, [r[1] for r in rows])
+            refs = crossrefs(db, rows, args.resolver_rva, slots)
     print("catalog entries:", len(rows))
     for category, count in sorted(collections.Counter(r[4] for r in rows).items()):
         print(f"{category}: {count}")
     print("runtime-only:", len(extra))
     print("MAIN name references (not call evidence):", sum(r[3] > 0 for r in rows))
+    if refs is not None:
+        print("APIs with non-resolver references:", sum(r[7] > 0 for r in refs))
+        print("Reference sites (sum per API):", sum(r[7] for r in refs))
+        for category, count in sorted(collections.Counter(r[3] for r in refs if r[7]).items()):
+            print(f"referenced {category}: {count}")
+        out = private_output(args.crossrefs_output, root, args.database)
+        with out.open("x", newline="", encoding="utf-8") as stream:
+            w = csv.writer(stream, delimiter="\t")
+            w.writerow(("idx", "name", "sdk_rva", "entry_kind", "main_name_rva", "main_got_rva",
+                        "main_slot_rva", "non_resolver_reference_sites", "non_resolver_functions",
+                        "sample_caller_rvas", "evidence_limit"))
+            w.writerows(refs)
     if args.output:
-        out = args.output.resolve()
-        if out.is_relative_to(root) and not out.is_relative_to(root / "private"):
-            raise ValueError("output must stay outside public checkout")
-        if out == args.database.resolve():
-            raise ValueError("output must not overwrite database")
+        out = private_output(args.output, root, args.database)
         with out.open("x", newline="", encoding="utf-8") as stream:
             w = csv.writer(stream, delimiter="\t")
             w.writerow(("idx", "name", "sdk_rva", "main_name_xrefs", "entry_kind", "execution"))
