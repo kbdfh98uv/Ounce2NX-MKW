@@ -21,3 +21,24 @@ static inline bool o2n_nvn_predicate_packet(uint64_t addr, uint32_t mode, uint32
     out[3] = 3u + mode;
     return true;
 }
+
+/* NVIDIA Maxwell classes B197 (3D), B1C0 (compute), 902D (2D), B0B5 (copy).
+   deko3d helpers.h assigns these engines to subchannels 0, 1, 3, 4.
+   Scope each predicate to the operation which consumes it, not to a queue. */
+typedef enum {
+    O2N_PRED_3D, O2N_PRED_COMPUTE, O2N_PRED_2D, O2N_PRED_COPY
+} O2nPredicateEngine;
+
+static inline bool o2n_nvn_engine_predicate(O2nPredicateEngine engine, uint64_t addr,
+                                           uint32_t mode, uint32_t out[4], uint32_t *always)
+{
+    static const uint16_t method[] = {0x1550, 0x1550, 0x0264, 0x0254};
+    static const uint8_t channel[] = {0, 1, 3, 4};
+    if ((unsigned)engine >= 4 || !always ||
+        !o2n_nvn_predicate_packet(addr, mode, out)) return false;
+    out[0] = (1u << 29) | (3u << 16) | ((uint32_t)channel[engine] << 13) |
+             (method[engine] / 4u);
+    *always = (4u << 29) | (1u << 16) | ((uint32_t)channel[engine] << 13) |
+              ((method[engine] + 8u) / 4u);
+    return true;
+}
