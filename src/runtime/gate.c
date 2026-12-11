@@ -123,30 +123,64 @@ const char *o2n_gate_svc_name(uint32_t n)
 
 /* 0: free slot. A closed handle is cleared; a value the kernel reuses for
    another object fails the stall report's thread calls, which skip it. */
-static uint32_t g_threads[O2N_GATE_MAX_THREADS];
+/* Adapted from the MIT Ounce2NX Bananza snapshot. Encode the handle and
+   unstarted state in one atomic word so slot reuse cannot inherit a flag. */
+#define THREAD_UNSTARTED (1ull << 32)
+static uint64_t g_threads[O2N_GATE_MAX_THREADS];
 static uint32_t g_threads_full; /* a game thread the list could not hold */
 
-void o2n_gate_note_thread(uint32_t handle)
+static void note_thread(uint32_t handle, bool unstarted)
 {
+    uint64_t value = handle | (unstarted ? THREAD_UNSTARTED : 0);
     for (uint32_t i = 0; handle && i < O2N_GATE_MAX_THREADS; i++) {
-        uint32_t z = 0;
-        if (__atomic_compare_exchange_n(&g_threads[i], &z, handle, false, __ATOMIC_ACQ_REL,
+        uint64_t z = 0;
+        if (__atomic_compare_exchange_n(&g_threads[i], &z, value, false, __ATOMIC_ACQ_REL,
                                         __ATOMIC_RELAXED)) {
             return;
         }
     }
     if (handle) {
-        /* A reclaim could not pause it: none runs from here on. */
         __atomic_store_n(&g_threads_full, 1, __ATOMIC_RELEASE);
     }
+}
+
+void o2n_gate_note_thread(uint32_t handle)
+{
+    note_thread(handle, false);
+}
+
+static void mark_thread_started(uint32_t handle)
+{
+    for (uint32_t i = 0; handle && i < O2N_GATE_MAX_THREADS; i++) {
+        uint64_t expected = (uint64_t)handle | THREAD_UNSTARTED;
+        if (__atomic_compare_exchange_n(&g_threads[i], &expected, (uint64_t)handle,
+                                        false, __ATOMIC_SEQ_CST, __ATOMIC_ACQUIRE)) {
+            return;
+        }
+    }
+}
+
+bool o2n_gate_thread_unstarted(uint32_t handle)
+{
+    for (uint32_t i = 0; handle && i < O2N_GATE_MAX_THREADS; i++) {
+        if (__atomic_load_n(&g_threads[i], __ATOMIC_SEQ_CST) ==
+            ((uint64_t)handle | THREAD_UNSTARTED)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static void forget_thread(uint32_t handle)
 {
     for (uint32_t i = 0; handle && i < O2N_GATE_MAX_THREADS; i++) {
-        uint32_t h = handle;
-        __atomic_compare_exchange_n(&g_threads[i], &h, 0, false, __ATOMIC_ACQ_REL,
-                                    __ATOMIC_RELAXED);
+        uint64_t h = __atomic_load_n(&g_threads[i], __ATOMIC_ACQUIRE);
+        while ((uint32_t)h == handle) {
+            if (__atomic_compare_exchange_n(&g_threads[i], &h, 0, false, __ATOMIC_ACQ_REL,
+                                            __ATOMIC_ACQUIRE)) {
+                break;
+            }
+        }
     }
 }
 
@@ -154,7 +188,7 @@ uint32_t o2n_gate_threads(uint32_t *out, uint32_t max)
 {
     uint32_t n = 0;
     for (uint32_t i = 0; i < O2N_GATE_MAX_THREADS && n < max; i++) {
-        uint32_t h = __atomic_load_n(&g_threads[i], __ATOMIC_ACQUIRE);
+        uint32_t h = (uint32_t)__atomic_load_n(&g_threads[i], __ATOMIC_ACQUIRE);
         if (h) {
             out[n++] = h;
         }
@@ -170,6 +204,7 @@ void o2n_gate_reset(void)
     o2n_memset(g_svc_logged, 0, sizeof(g_svc_logged));
     o2n_memset(g_unimpl_logged, 0, sizeof(g_unimpl_logged));
     o2n_memset(g_threads, 0, sizeof(g_threads));
+    __atomic_store_n(&g_threads_full, 0, __ATOMIC_RELEASE);
     __atomic_store_n(&g_stop_claimed, 0, __ATOMIC_RELEASE);
 }
 
@@ -1532,7 +1567,7 @@ static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in, Infl
         const char *how = core >= 3 ? " (folded)" : "";
         if (r[0] == 0) {
             svcGetThreadId(&tid, (Handle)r[1]);
-            o2n_gate_note_thread((uint32_t)r[1]);
+            note_thread((uint32_t)r[1], true);
             /* -2: the process's default core, which the kernel makes the
                thread's only core. The game's main thread is pinned there
                too, and the kernel never switches between threads of one
@@ -1553,6 +1588,12 @@ static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in, Infl
                  (unsigned long)tid);
         break;
     }
+    case 0x09: /* StartThread */
+        /* Clear before the syscall: from now on a pause must treat it as
+           potentially runnable, even if StartThread fails. */
+        mark_thread_started((uint32_t)r[0]);
+        o2n_svc_invoke(r, 0x09);
+        break;
     case 0x0B: /* SleepThread */
         /* 0, -1 and -2 are yields, which hand the core only to threads of
            the same priority. The game spins on locks with yields (its
