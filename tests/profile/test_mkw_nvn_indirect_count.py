@@ -156,21 +156,73 @@ int main(void)
 }
 '''
 
+VPOOL = r'''
+#include <assert.h>
+#include "o2n/nvn_abi.h"
+#include "o2n/nvn_vmap.h"
+
+enum { NVN_MAX_POOLS = 2, KIND_PITCH = 0 };
+typedef struct { O2nVmapRun r; bool pending; } VpRun;
+struct NvnVPool { VpRun *run; uint32_t n; };
+typedef struct { struct NvnVPool *vp; uint64_t size; bool used; } NvnPoolHost;
+static struct { NvnPoolHost pools[NVN_MAX_POOLS]; } g_nvn;
+static uint32_t map_error;
+static uint32_t o2n_nvn_vpool_ensure(uint32_t slot, uint64_t off, uint64_t size)
+{
+    assert(slot == 1 && o2n_nvn_range_fits(g_nvn.pools[0].size, off, size));
+    return map_error;
+}
+'''
+
+VPOOL_CASES = r'''
+int main(void)
+{
+    VpRun runs[] = {
+        {.r = {.voff = 0x20000, .size = 0x10000}},
+        {.r = {.voff = 0, .size = 0x10000}},
+        {.r = {.voff = 0x10000, .size = 0x10000}},
+    };
+    struct NvnVPool pool = {runs, 3};
+    g_nvn.pools[0] = (NvnPoolHost){&pool, 0x30000, true};
+    assert(o2n_nvn_vpool_buffer_mapped(1, 0xfffc, 0x10008));
+    assert(o2n_nvn_vpool_buffer_mapped(1, 0x2fffc, 4));
+    assert(!o2n_nvn_vpool_buffer_mapped(1, 0x2fffc, 8));
+    assert(!o2n_nvn_vpool_buffer_mapped(0, 0, 4));
+    runs[2].pending = true;
+    assert(!o2n_nvn_vpool_buffer_mapped(1, 0xfffc, 8));
+    runs[2].pending = false;
+    runs[2].r.kind = 1;
+    assert(!o2n_nvn_vpool_buffer_mapped(1, 0xfffc, 8));
+    runs[2].r.kind = KIND_PITCH;
+    map_error = 1;
+    assert(!o2n_nvn_vpool_buffer_mapped(1, 0xfffc, 8));
+    return 0;
+}
+'''
+
 
 class IndirectCount(unittest.TestCase):
+    def compile_and_run(self, *source):
+        with tempfile.TemporaryDirectory() as tmp:
+            test = Path(tmp) / 'indirect.c'
+            binary = test.with_suffix('')
+            test.write_text('\n'.join(source))
+            subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-O2', '-Wall', '-Wextra',
+                            '-Werror', '-Iinclude', str(test), '-o', str(binary)],
+                           cwd=ROOT, check=True)
+            subprocess.run([str(binary)], check=True)
+
     def test_full_span_and_queue_order(self):
         recorder = (ROOT / 'src/runtime/nvn.c').read_text()
         backend = (ROOT / 'src/runtime/nvn_dk.c').read_text()
         record = re.search(r'^static void multi_draw\(.*?^}', recorder, re.M | re.S)[0]
         replay = re.search(r'^static void multi_draw_count\(.*?^}', backend, re.M | re.S)[0]
-        with tempfile.TemporaryDirectory() as tmp:
-            test = Path(tmp) / 'indirect.c'
-            binary = test.with_suffix('')
-            test.write_text('\n'.join((COMMON, RECORDER, record, REPLAY, replay, CASES)))
-            subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-O2', '-Wall', '-Wextra',
-                            '-Werror', '-Iinclude', str(test), '-o', str(binary)],
-                           cwd=ROOT, check=True)
-            subprocess.run([str(binary)], check=True)
+        self.compile_and_run(COMMON, RECORDER, record, REPLAY, replay, CASES)
+
+    def test_virtual_buffer_covers_every_run(self):
+        vpool = (ROOT / 'src/runtime/nvn_vpool.c').read_text()
+        mapped = re.search(r'^bool o2n_nvn_vpool_buffer_mapped\(.*?^}', vpool, re.M | re.S)[0]
+        self.compile_and_run(VPOOL, mapped, VPOOL_CASES)
 
 
 if __name__ == '__main__':
