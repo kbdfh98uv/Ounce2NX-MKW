@@ -26,3 +26,9 @@ Full compressed-memory packing, reserve allocation and headroom changes, additio
 ## Validation
 
 Host regression exercises tracked thread state, slot reuse, second pause checks, census changes and overflow, shared block lifetime, real subrange GPU offsets, pinned spans, overlap/cold-window rejection, and failure fallback. Synthetic tests do not certify firmware behavior. Cross build, public tree and profile validation are required before a physical run.
+
+## Eighth physical result and ninth probe
+
+The eighth physical run retained the 96-thread limit even though the pm:shell request succeeded; a second identical CreateThread failure was followed by the SDK abort. The thread-state correction did allow 46 MiB to be reclaimed in seven passes with nine pauses (versus zero bytes previously). The last sampled RAM was 3144 MiB used / 140 MiB free. The observed 2152 GPU blocks were unchanged because the profile generator omitted gpu_pool_share_kib. Commit 5226ee7 and its parent fix that path; the profile and runtime workflows passed.
+
+A firmware-independent engine change is preferable to retrying the same boost: see [native core budget](native-core-budget.md). This adjusts the guest's own logical worker count, not the kernel result. Physical certification of the ninth probe remains outstanding.
