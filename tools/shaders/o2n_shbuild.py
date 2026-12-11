@@ -779,6 +779,11 @@ def invalidate_translation(work, keys):
         os.replace(path + ".tmp", path)
 
 
+def has_translation(work, key):
+    stem = os.path.join(work, "glsl", key)
+    return nonempty(stem + ".json") and (nonempty(stem + ".glsl.gz") or nonempty(stem + ".glsl"))
+
+
 def translation_plan(work, jobs, xlate, stamped, fails, todo):
     """(jobs to translate, fails, keys done before) for the translator
     xlate. stamped is the translator tools.json names (None without one);
@@ -790,8 +795,13 @@ def translation_plan(work, jobs, xlate, stamped, fails, todo):
     done_hash, done = read_done(work)
     if stamped != xlate:
         if done_hash == xlate:
-            return ([j for j in jobs if j["key"] not in done],
-                    {k: v for k, v in fails.items() if k in done}, len(done))
+            recorded_fails = {k: v for k, v in fails.items() if k in done}
+            pending = []
+            for job in jobs:
+                key = job["key"]
+                if key not in done or (key not in recorded_fails and not has_translation(work, key)):
+                    pending.append(job)
+            return pending, recorded_fails, len(jobs) - len(pending)
         with open(os.path.join(work, DONE_NAME), "w") as f:
             f.write(xlate + "\n")
         return list(jobs), {}, 0
@@ -1605,7 +1615,7 @@ def main():
     new_xlate = before.get("xlate") != opts.tools["xlate"]
     new, fails, resumed = translation_plan(
         opts.work, jobs, opts.tools["xlate"], before.get("xlate"), fails,
-        lambda j: not os.path.exists(os.path.join(gd, j["key"] + ".json")) and j["key"] not in fails)
+        lambda j: j["key"] not in fails and not has_translation(opts.work, j["key"]))
     if resumed:
         print("o2n_shbuild: going on with the translation a stopped build began (%d shaders "
               "done)" % resumed, flush=True)

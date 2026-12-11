@@ -15,6 +15,27 @@ import o2n_shbuild as build
 
 
 class ShaderReuse(unittest.TestCase):
+    def test_interrupted_pass_retries_incomplete_outputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = pathlib.Path(tmp)
+            glsl = work / "glsl"
+            glsl.mkdir()
+            intact, missing, empty, failed, pending = [f"{i:016x}" for i in range(5)]
+            keys = (intact, missing, empty, failed, pending)
+            jobs = [{"key": key} for key in keys]
+            (work / build.DONE_NAME).write_text("next\n" + "\n".join(keys[:-1]))
+            for key in (intact, missing, empty):
+                (glsl / (key + ".json")).write_text("{}")
+            (glsl / (intact + ".glsl")).write_text("shader")
+            (glsl / (empty + ".glsl.gz")).touch()
+            fails = {failed: ("unsupported instruction", ""), pending: ("old failure", "")}
+
+            retry, kept_fails, resumed = build.translation_plan(work, jobs, "next", "old", fails, None)
+
+            self.assertEqual([job["key"] for job in retry], [missing, empty, pending])
+            self.assertEqual(kept_fails, {failed: fails[failed]})
+            self.assertEqual(resumed, 2)
+
     def test_reuse_requires_identical_constants_and_options(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
