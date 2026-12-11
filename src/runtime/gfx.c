@@ -707,6 +707,44 @@ static uint32_t hk_vi_swap_ext(void *layer, int32_t a, int32_t b)
     return 0;
 }
 
+/* Capability queries must recognize the runtime's opaque display, not
+   pass it to SDK DefaultDisplay methods. Switch 1 output is SDR, fixed
+   refresh. The original query's non-default display result is 0x272. */
+static uint32_t hk_vi_query_vrr(bool *out, const void *display)
+{
+    if (!out) return RC_BAD_INPUT;
+    if (display != &g_display) return 0x272;
+    *out = false;
+    return 0;
+}
+
+static uint32_t hk_vi_query_hdr(bool *enabled, uint32_t *format, uint16_t *max_luminance,
+                                const void *display)
+{
+    if (!enabled || !format || !max_luminance) return RC_BAD_INPUT;
+    if (display != &g_display) return 0x272;
+    *enabled = false;
+    *format = 0; /* SDR */
+    *max_luminance = 0; /* no HDR luminance metadata */
+    return 0;
+}
+
+static uint32_t hk_vi_query_paper_white(uint16_t *out, const void *display)
+{
+    if (!out) return RC_BAD_INPUT;
+    if (display != &g_display) return 0x272;
+    /* HDR paper white is unavailable in SDR mode. MAIN consumes the
+       output even when it ignores the result: initialize it as absent. */
+    *out = 0;
+    return 0x272;
+}
+
+static void hk_vi_clear_swap_ext(void *layer)
+{
+    (void)layer;
+    /* There is no extended interval to clear: the runtime owns pacing. */
+}
+
 /* HDR luminance metadata for the next frame. The Switch 1 has no HDR output,
    so there is nothing to set; the game does not read a result. */
 static void hk_vi_hdr_extended(void *layer, uint16_t a, uint16_t b)
@@ -832,6 +870,11 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
                          FN(hk_vi_buffer_max)},
     [H_VI_SWAP_EXT] = {"_ZN2nn2vi28SetLayerExtendedSwapIntervalEPNS0_5LayerEii",
                        FN(hk_vi_swap_ext)},
+    {"_ZN2nn2vi24QueryDisplayVrrSupportedEPbPKNS0_7DisplayE", FN(hk_vi_query_vrr)},
+    {"_ZN2nn2vi21QueryDisplayHdrStatusEPbPNS0_15HdrOutputFormatEPtPKNS0_7DisplayE",
+     FN(hk_vi_query_hdr)},
+    {"_ZN2nn2vi25QueryDisplayHdrPaperWhiteEPtPKNS0_7DisplayE", FN(hk_vi_query_paper_white)},
+    {"_ZN2nn2vi30ClearLayerExtendedSwapIntervalEPNS0_5LayerE", FN(hk_vi_clear_swap_ext)},
 
     /* Switch 2 SDK features with no Switch 1 service (s2only.c): no GameShare
        guest, no Joy-Con 2 mouse sensor. Unhooked, their SDK code waits forever
