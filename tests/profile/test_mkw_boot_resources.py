@@ -70,6 +70,53 @@ class BootResources(unittest.TestCase):
             self.assertEqual(mask6.bit_count() - mask3.bit_count(), 3)
 
 
+    def test_reused_finalized_pool_cannot_be_evicted_on_oom(self):
+        source = (ROOT / "src/runtime/reclaim.c").read_text()
+        code = r'''
+#include <stdint.h>
+#include <stdbool.h>
+#include <assert.h>
+typedef uint64_t u64;
+typedef struct {uint64_t addr, size;} O2nGbKept;
+typedef struct {O2nGbKept e[4]; uint32_t n;} O2nGbKeep;
+static O2nGbKeep g_o2n_gb_keep = {.e={{0x1000, 0x1000},{0x2000,0x1000}}, .n=2};
+static int g_o2n_gb, k_ops, o2n_gb_hash;
+static struct {unsigned kept_locked, kept_skipped, kept_reused_left, kept_runs,
+    kept_bytes, kept_changed, kept_busy, kept_failed;} g_stat;
+static unsigned evictions;
+static bool o2n_nvn_kept_trylock(void) {return true;}
+static void o2n_nvn_kept_unlock(void) {}
+static bool in_spans(uint64_t a, uint64_t b) {return false;}
+static bool held_by_svc(uint64_t a, uint64_t b) {return false;}
+static bool o2n_gb_kept_reused(O2nGbKeep *k, int *g, uint64_t addr, uint64_t size) {
+    return addr == 0x1000;
+}
+enum {O2N_RECLAIM_DONE, O2N_RECLAIM_NOT_ZERO, O2N_RECLAIM_BUSY, O2N_RECLAIM_FAILED};
+static int o2n_gb_reclaim_kept(O2nGbKeep *k, int *g, const O2nGbKept *e, int *ops, int hash) {
+    assert(e->addr != 0x1000);
+    evictions++;
+    return O2N_RECLAIM_DONE;
+}
+static void o2n_gb_keep_remove(O2nGbKeep *k, int *g, uint32_t i) {
+    for (uint32_t j=i+1; j<k->n; j++) k->e[j-1]=k->e[j];
+    k->n--;
+}
+static void o2n_nvn_kept_given(uint64_t n) {}
+static u64 armGetSystemTick(void) {return 1;}
+static u64 armTicksToNs(u64 t) {return t;}
+''' + between(source, "static int kept_batch(", "/* Adapted from the MIT Bananza") + r'''
+int main(void) {
+    uint32_t next = 0; uint64_t got = 0;
+    assert(kept_batch(&next, 0x3000, &got, 0, 100) == 0);
+    assert(evictions == 1 && got == 0x1000);
+    assert(g_stat.kept_reused_left == 1 && g_stat.kept_runs == 1);
+    assert(g_o2n_gb_keep.n == 0);
+    return 0;
+}
+'''
+        run_c(code)
+        self.assertNotIn("kind <= (failed ? 2 : 1)", source)
+
     def test_thread_state_and_reclaim_second_check(self):
         gate = (ROOT / "src/runtime/gate.c").read_text()
         reclaim = (ROOT / "src/runtime/reclaim.c").read_text()
