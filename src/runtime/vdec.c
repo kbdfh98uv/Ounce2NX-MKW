@@ -407,6 +407,16 @@ static uint32_t dec_init(void *t, int codec, uint16_t w, uint16_t h, uint32_t in
     if (!t) {
         return O2N_VD_RC_BAD_ARG;
     }
+    /* The supervisor owns libnx threadCreate/malloc. Do not spend a
+       scarce guest thread slot until a real decoder is opened. */
+    uint32_t want = VD_WORKER_DEFERRED;
+    if (__atomic_compare_exchange_n(&g_vd.worker_want, &want, VD_WORKER_REQUESTED, false,
+                                    __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE) ||
+        want == VD_WORKER_REQUESTED) {
+        for (int i = 0; i < 300 &&
+                        __atomic_load_n(&g_vd.worker_want, __ATOMIC_ACQUIRE) == VD_WORKER_REQUESTED;
+             i++) svcSleepThread(10000000LL);
+    }
     if (!__atomic_load_n(&g_vd.worker_up, __ATOMIC_ACQUIRE)) {
         if (once(ONCE_NO_WORKER)) {
             O2N_ERR("vdec: the decoder's worker is not running: no %s decoder", k_codec[codec]);
