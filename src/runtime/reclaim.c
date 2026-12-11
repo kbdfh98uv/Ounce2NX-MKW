@@ -23,7 +23,7 @@
    (GPU_MAP_HEADROOM), so this leaves room for GPU memory on top. */
 /* Start the background scan before the steep startup allocation ramp.
    The seven-boot probe crossed 512 MiB and reached 90 MiB within two passes. */
-#define RECLAIM_BELOW (768ull << 20)
+#define RECLAIM_BELOW ((uint64_t)O2N_RECLAIM_BELOW_MIB << 20)
 /* At most this much per pass, and passes at least this far apart (ns). */
 #define RECLAIM_MAX_PASS (512ull << 20)
 #define RECLAIM_EVERY_NS (2000ull * 1000000ull)
