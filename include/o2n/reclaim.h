@@ -16,6 +16,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* Single source for the real threshold and its boot telemetry. */
+#define O2N_RECLAIM_BELOW_MIB 768u
+
 /* Allocates the pass's bookkeeping and turns partial-chunk reclaims on.
    Launcher thread, after the lazy heap is set up. Returns false (and logs)
    if it cannot; reclaims are then off. */
@@ -33,8 +36,8 @@ void o2n_reclaim_tick(void);
 
 /* A pass now, for at least want bytes, from any runtime thread (the NVN
    service before it refuses GPU memory). failed: a map has failed or is
-   refused without enough, so data finalized pools left that the game used
-   again may go too (last). Returns
+   refused without enough. Reused finalized pool data stays protected.
+   Returns
    the bytes given back. Rate limited; never on a game thread. */
 uint64_t o2n_reclaim_now(uint64_t want, bool failed);
 
