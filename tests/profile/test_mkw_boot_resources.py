@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -24,6 +25,14 @@ def run_c(code):
 
 
 class BootResources(unittest.TestCase):
+    def test_mkw_profile_emits_gpu_pool_sharing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / "game.ini"
+            subprocess.run([sys.executable, "-I", str(ROOT / "scripts/sdftp.py"),
+                            "write-ini", str(ROOT / "games/mario-kart-world"), str(dst)],
+                           cwd=ROOT, check=True)
+            self.assertIn("gpu_pool_share_kib = 256", dst.read_text().splitlines())
+
     def test_thread_state_and_reclaim_second_check(self):
         gate = (ROOT / "src/runtime/gate.c").read_text()
         reclaim = (ROOT / "src/runtime/reclaim.c").read_text()
