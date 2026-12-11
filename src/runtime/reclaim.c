@@ -21,7 +21,9 @@
 /* A pass runs when less than this is free in the process. The NVN service
    keeps 128 MiB free for the game's own heap when it maps GPU memory
    (GPU_MAP_HEADROOM), so this leaves room for GPU memory on top. */
-#define RECLAIM_BELOW (512ull << 20)
+/* Start the background scan before the steep startup allocation ramp.
+   The seven-boot probe crossed 512 MiB and reached 90 MiB within two passes. */
+#define RECLAIM_BELOW (768ull << 20)
 /* At most this much per pass, and passes at least this far apart (ns). */
 #define RECLAIM_MAX_PASS (512ull << 20)
 #define RECLAIM_EVERY_NS (2000ull * 1000000ull)
@@ -953,7 +955,11 @@ void o2n_reclaim_tick(void)
        while passes give back RECLAIM_NOW_WORTH or more (an urgent pass
        prescans at the supervisor's priority, up to 1 GiB, so four a second
        that find nothing would be the old periodic stutter again). */
-    uint64_t every = left < RECLAIM_URGENT && g_last_got >= RECLAIM_NOW_WORTH
+    /* During boot, there is no guest frame to protect from a short scan.
+       When allocations are approaching the hard limit, retry even if the
+       previous scan was empty; the scan cursor and newly zeroed pages change.
+       Retain the established pacing once the game starts presenting. */
+    uint64_t every = left < RECLAIM_URGENT && (g_last_got >= RECLAIM_NOW_WORTH || frame <= 1)
                          ? RECLAIM_NOW_EVERY_NS
                          : RECLAIM_EVERY_NS;
     if (!oom && g_last_pass && armTicksToNs(now - g_last_pass) < every) {
