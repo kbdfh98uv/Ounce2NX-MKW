@@ -117,7 +117,7 @@ def preflight(profile, exefs=None, inventory=None, graphics=False, deep=False):
     deep_report = None
     if deep:
         from mkw_exefs_audit import audit
-        deep_report = audit(exefs)
+        deep_report = audit(exefs, values.get("patch", []))
     packs = values.get("shader_pack", [])
     if len(packs) > 1:
         raise ValueError("ambiguous local shader_pack")
@@ -134,6 +134,7 @@ def preflight(profile, exefs=None, inventory=None, graphics=False, deep=False):
                 identity="PASS", version=report["version"],
                 matching_modules=len(report["modules"]),
                 verified_segments=deep_report["verified_segments"] if deep_report else 0,
+                verified_patch_words=deep_report["verified_patch_words"] if deep_report else 0,
                 mapped_module_bytes=deep_report["mapped_module_bytes"] if deep_report else None,
                 pack_stages=counts, pack_entries=len(actual),
                 inventory_keys=len(expected), inventory_missing=len(missing),
@@ -149,7 +150,7 @@ def main():
     parser.add_argument("--inventory", type=pathlib.Path,
                         help="private extraction shaders.tsv")
     parser.add_argument("--graphics", action="store_true")
-    parser.add_argument("--deep", action="store_true", help="verify every NSO segment hash and full NPDM")
+    parser.add_argument("--deep", action="store_true", help="verify every NSO segment hash, original patch word and full NPDM")
     args = parser.parse_args()
     try:
         report = preflight(args.profile, args.exefs, args.inventory, args.graphics, args.deep)
