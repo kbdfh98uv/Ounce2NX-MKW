@@ -649,6 +649,38 @@ static int kept_batch(uint32_t *next, uint64_t want, uint64_t *got, u64 t0, uint
     return more;
 }
 
+/* Adapted from the MIT Bananza snapshot. Only skip known unstarted
+   threads, then check again once every other thread has been paused.
+   Reject a changed census; a newly created thread was not paused. */
+static bool pause_unstarted(const uint32_t *handles, bool *paused, const bool *unstarted,
+                            uint32_t n)
+{
+    for (uint32_t i = 0; i < n; i++) {
+        if (!unstarted[i] || o2n_gate_thread_unstarted(handles[i])) {
+            continue;
+        }
+        Result rc = svcSetThreadActivity(handles[i], ThreadActivity_Paused);
+        paused[i] = R_SUCCEEDED(rc);
+        s32 idx = -1;
+        if (!paused[i] && rc != KERNELRESULT(InvalidHandle) &&
+            R_FAILED(svcWaitSynchronization(&idx, &handles[i], 1, 0))) {
+            return false;
+        }
+    }
+    uint32_t now[O2N_GATE_MAX_THREADS];
+    uint32_t count = o2n_gate_threads(now, O2N_GATE_MAX_THREADS);
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t j = 0;
+        while (j < n && handles[j] != now[i]) {
+            j++;
+        }
+        if (j == n) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /* One pause: the game's threads stopped, the runs from *next on reclaimed
    until the time is up or want is met (kept: the data finalized pools left
    instead, 1 without the reused runs and 2 with them, *more as kept_batch
@@ -659,6 +691,7 @@ static bool batch(uint32_t *next, uint64_t want, uint64_t *got, uint64_t pause_n
 {
     uint32_t handles[O2N_GATE_MAX_THREADS];
     bool paused[O2N_GATE_MAX_THREADS];
+    bool unstarted[O2N_GATE_MAX_THREADS] = {0};
     uint32_t n = o2n_gate_threads(handles, O2N_GATE_MAX_THREADS);
     bool ok = true;
     u64 self = 0;
@@ -678,14 +711,21 @@ static bool batch(uint32_t *next, uint64_t want, uint64_t *got, uint64_t pause_n
         if (paused[i] || rc == KERNELRESULT(InvalidHandle)) {
             continue; /* a closed handle: the thread exited */
         }
+        if (rc == KERNELRESULT(InvalidState) && o2n_gate_thread_unstarted(handles[i])) {
+            unstarted[i] = true;
+            continue;
+        }
         /* A thread that has exited (its handle is signalled) cannot be
-           paused, and does not run; anything else (a thread not started yet,
-           or paused by someone else) stops the pass. */
+           paused. An unknown or externally paused thread stops the pass. */
         s32 idx = -1;
         if (R_FAILED(svcWaitSynchronization(&idx, &handles[i], 1, 0))) {
             g_stat.last_rc = rc;
             ok = false;
         }
+    }
+    if (ok && !pause_unstarted(handles, paused, unstarted, n)) {
+        g_stat.last_rc = KERNELRESULT(InvalidState);
+        ok = false;
     }
     bool own_ok = false;
     if (ok) {
