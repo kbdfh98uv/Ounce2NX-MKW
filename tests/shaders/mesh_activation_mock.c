@@ -6,7 +6,8 @@
 
 typedef struct {bool mesh_resource_fault,have_rt,pgate,unshown;
     uint8_t render_predicate;
-    O2nMnSelection mesh_selection;O2nMbStage mesh_resources[2];O2nMbRevision mesh_revision[2];} NvnReplayState;
+    O2nMnSelection mesh_selection;O2nMbStage mesh_resources[2];O2nMbRevision mesh_revision[2];
+    O2nMbPush mesh_push[2];uint64_t mesh_push_revision[2];} NvnReplayState;
 typedef struct {NvnReplayState rs;DkQueue q;DkCmdBuf cb;unsigned in_error,scratch,draws;} NvnQueueHost;
 typedef struct {unsigned unused;} NvnShader;
 static struct {DkDevice dev;NvnQueueHost queues[2];} g_nvn;
@@ -42,7 +43,11 @@ bool o2n_mb_activation_ranges(const uint8_t *p,size_t n,unsigned st,const O2nMbS
     (void)p;(void)n;(void)s;assert(st==6||st==7);assert(fn==mesh_mapped&&!ctx);return mode!=5;
 }
 bool o2n_mng_resources(O2nMnGpu *s,unsigned st,uint32_t id,const O2nMbStage *state,const O2nMbRevision *rev,uint32_t bi,const O2nMbPush *push,uint64_t pr,O2nMbPrivate *out){
-    (void)id;(void)state;(void)rev;assert(s==&g_mesh_gpu&&(st==6||st==7)&&!bi&&!push&&!pr&&out->support.addr==0x1000);banks++;return mode!=6;
+    (void)id;(void)state;(void)rev;
+    NvnReplayState *rs=&g_nvn.queues[0].rs;
+    assert(s==&g_mesh_gpu&&(st==6||st==7)&&!bi&&out->support.addr==0x1000);
+    assert(push==&rs->mesh_push[0]&&pr==rs->mesh_push_revision[0]&&pr!=rs->mesh_push_revision[1]);
+    banks++;return mode!=6;
 }
 static void emit_bindings_impl(DkCmdBuf cb,NvnReplayState *rs,bool compute,uint32_t qi,
                                NvnShader *pixel,DkGpuAddr c24_snapshot){
@@ -67,6 +72,7 @@ static void init(void){
     g_nvn.dev=(DkDevice)(uintptr_t)1;g_support=(DkMemBlock)(uintptr_t)2;
     NvnQueueHost *q=g_nvn.queues;q->q=(DkQueue)(uintptr_t)3;q->cb=(DkCmdBuf)(uintptr_t)4;q->scratch=512;
     q->rs.have_rt=true;q->rs.mesh_selection=(O2nMnSelection){.key={1,2,3},.pixel_verified=true};
+    q->rs.mesh_push_revision[0]=5;q->rs.mesh_push_revision[1]=7;
     g_mesh_activation=(O2nMnActivation){{1,2,3},true};
     g_mesh_disabled=g_mesh_record_failed=false;g_dk_errors=g_mesh_record_errors=g_bisect_phase=0;
     mode=prepared=started=banks=bound=drawn=ordered=profiled=resets=0;

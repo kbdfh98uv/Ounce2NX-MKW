@@ -7101,6 +7101,8 @@ static NvnShader *mesh_pixel_shader(NvnQueueHost *q,const O2nMpProgram *p)
         }else if(bank==0){
             if(!rs->c0_gpu)return NULL;
             for(unsigned j=0;j<16;j++)if((rs->ssbo[ns][j][0]||rs->ssbo[ns][j][1])&&!mesh_pixel_span(rs->ssbo[ns][j],false))return NULL;
+        }else if(bank==O2N_PACK_CBUF_PUSH){
+            if(!rs->c0_gpu)return NULL;
         }else if(bank!=O2N_PACK_CBUF_OWN)return NULL;
     }
     for(unsigned k=0;k<s->nsbuf;k++){
@@ -7150,7 +7152,12 @@ static const char *mesh_activate_draw(NvnQueueHost *q,const O2nMnDraw *r,const O
         const O2nMeResident *m=o2n_me_module(&g_mesh_gpu.modules,id);
         if(!m||!o2n_mb_activation_ranges(m->plan,m->plan_bytes,st,&rs->mesh_resources[i],mesh_mapped,NULL))return "mesh resources unqualified";
         priv[i].support=(O2nMbExtent){dkMemBlockGetGpuAddr(g_support),SUPPORT_SIZE,0};
-        if(!o2n_mng_resources(&g_mesh_gpu,st,id,&rs->mesh_resources[i],&rs->mesh_revision[i],0,NULL,0,&priv[i]))return "constant page or bank";
+        /* Task and mesh belong to the graphics push group even though the
+           Maxwell wrappers run as compute shaders. The lease retains the
+           snapshot while the GPU consumes it. */
+        if(!o2n_mng_resources(&g_mesh_gpu,st,id,&rs->mesh_resources[i],&rs->mesh_revision[i],0,
+                              &rs->mesh_push[0],rs->mesh_push_revision[0],&priv[i]))
+            return "constant page or bank";
     }
     /* Bind the exact fragment's conventional resources without loading the
        mixed task/mesh program through prog_load. Mesh observer marks graphics

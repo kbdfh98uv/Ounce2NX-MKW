@@ -108,7 +108,9 @@ static void ranges_test(void){
     assert(o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));
     s.ssbo[7]=(O2nMbExtent){0x1fff,2,0};assert(!o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));s.ssbo[7]=(O2nMbExtent){0};
     s.ubo[1].addr=0x1f00;assert(!o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));s.ubo[1].addr=0x1000;
-    p[14]=4;assert(!o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));p[14]=3;assert(!o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));p[14]=1;
+    p[14]=4;assert(o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));
+    p[16]=1;assert(!o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));p[16]=0;
+    p[14]=3;assert(!o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));p[14]=1;
     p[28]=2;p[30]=8;assert(!o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));
 }
 int main(int argc,char **argv){assert(argc==7);uint64_t ts=strtoull(argv[3],NULL,16),ms=strtoull(argv[4],NULL,16),direct=strtoull(argv[5],NULL,16);switch(atoi(argv[6])){case 0:file_test(argv[1],argv[2],ts,ms,direct);break;case 1:record_test();break;case 2:bind_test(ts,ms,direct);break;case 3:ranges_test();break;default:assert(0);}return 0;}

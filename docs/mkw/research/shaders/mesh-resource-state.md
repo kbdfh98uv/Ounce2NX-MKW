@@ -26,3 +26,9 @@ These tests exercise the binding implementation with a simulated upload page. Th
 - Implement indirect and other pending draw variants, and prove full-draw continuation/splitting semantics before enabling them.
 
 Do not advertise mesh capability or claim hardware performance until these gates are met.
+
+## Graphics push bank in the opt-in draw path
+
+MKW's reference captures use graphics selector 0 for data that fragment shaders consume, and a separate compute push group. The NVN recorder already captures these writes for ordinary graphics and compute. Authorized Task and Mesh draws now pass the graphics snapshot and its revision to the existing fenced upload page, even though Maxwell executes both wrappers as compute. The exact paired fragment entry can bind bank 24 through the ordinary graphics path. Texture and image descriptor plans still require their own qualification.
+
+The host routing test gives graphics and compute different revisions and requires both logical stages to select graphics. The plan test accepts the private push bank and rejects invalid operands and the independent C2 descriptor bank. The next physical gate is the private paired geometry with its actual push values and a following ordinary draw. [MKW graphics push capture](https://github.com/adriadam10/mkw-recomp/blob/5675ef1598637ced4f81ca9067e44956a81991ea/runtime/gfx/nvn/api/nvn_api_cmd.c#L365).

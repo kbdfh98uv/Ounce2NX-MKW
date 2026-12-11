@@ -247,13 +247,14 @@ static bool activation_extent(O2nMbExtent e,bool uniform,O2nMbMappedFn fn,void *
 bool o2n_mb_activation_ranges(const uint8_t *p,size_t len,unsigned st,const O2nMbStage *s,
                               O2nMbMappedFn mapped,void *ctx) {
     unsigned banks;
-    if(!s||!mapped||!o2n_mb_bank_mask(p,len,st,&banks)||(banks&(O2N_MB_BANK_C2|O2N_MB_BANK_PUSH)))return false;
+    if(!s||!mapped||!o2n_mb_bank_mask(p,len,st,&banks)||(banks&O2N_MB_BANK_C2))return false;
     uint32_t u=0,b=0;
     for(unsigned i=12;i<len;i+=8){
         const uint8_t *r=p+i;unsigned src=r[2],a=rd16(r+4);
         if(r[0]>1)return false;
         switch(src){
         case SUPPORT:case C0:case C1:case SCRATCH:break;
+        case PUSH:if(r[0]||a||rd16(r+6))return false;break;
         case UBO:if(r[0]||a>=16)return false;u|=1u<<a;break;
         case SSBO:if(r[0]!=1||a>=slots(st))return false;b|=1u<<a;break;
         default:return false;
