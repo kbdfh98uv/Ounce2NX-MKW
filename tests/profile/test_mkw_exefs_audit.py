@@ -79,6 +79,20 @@ class ExefsAudit(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, msg):
                 audit.audit(self.exefs)
 
+    def test_original_patch_words(self):
+        word = struct.unpack("<I", b"test")[0]
+        line = f"main+0x4 0x{word:08x} 0xd503201f note"
+        self.assertEqual(audit.audit(self.exefs, [line])["verified_patch_words"], 1)
+        for patch, message in [
+            ("main+0x4 0x00000000 0xd503201f", "original patch word mismatch"),
+            ("main+0x800 0x00000000 0xd503201f", "outside initialized"),
+            ("main+0x1 0x00000000 0xd503201f", "invalid original"),
+        ]:
+            with self.assertRaisesRegex(ValueError, message):
+                audit.audit(self.exefs, [patch])
+        with self.assertRaisesRegex(ValueError, "duplicate original"):
+            audit.audit(self.exefs, [line, line])
+
     def test_invalid_npdm(self):
         p = self.exefs/"main.npdm"
         d = npdm(); d[0x380] = 0; p.write_bytes(d)
@@ -90,7 +104,9 @@ class ExefsAudit(unittest.TestCase):
         p = self.profile/"versions"/"917504"/"version.ini"
         with p.open("a") as f:
             f.write("memory = lazy_required\nlazy_heap_mib = 9728\nlazy_chunk_kib = 64\n")
+            f.write("patch = main+0x4 0x74736574 0xd503201f\n")
         r = boot.preflight(self.profile, deep=True)
+        self.assertEqual(r["verified_patch_words"], 1)
         self.assertEqual(r["verified_segments"], 15)
         self.assertFalse(r["hardware_boot_verified"])
 
