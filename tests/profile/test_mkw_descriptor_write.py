@@ -41,8 +41,10 @@ static NvnRegEntry *g_nvn_reg_dir[2][2] = {
 static NvnRegEntry *reg_entry(bool image,uint32_t id) {return id < 8 ? &entries[image][id] : 0;}
 static uint8_t g_nvn_dummy_tex[32],g_nvn_dummy_samp[32];
 static bool g_nvn_dummy_ok = true;
-static void o2n_spin_lock(uint32_t *p) {assert(!*p);*p=1;}
-static void o2n_spin_unlock(uint32_t *p) {assert(*p);*p=0;}
+typedef struct {uint32_t value;} O2nSpin;
+#define O2N_SPIN_INIT {0}
+static void o2n_spin_lock(O2nSpin *p) {assert(!p->value);p->value=1;}
+static void o2n_spin_unlock(O2nSpin *p) {assert(p->value);p->value=0;}
 static unsigned flushes;
 static void cache_flush(const NvnPool *p,int64_t off,uint64_t n) {
     assert(off>=0 && (uint64_t)off+n<=p->size);flushes++;
