@@ -63,8 +63,16 @@ bool o2n_mng_batch(O2nMnGpu *s,const O2nMeDraw *d,uint32_t *n){
     if(mode==9)g_dk_errors++;
     *n=d->tasks;return true;
 }
-static void compute_order(NvnQueueHost *q){assert(q==&g_nvn.queues[0]);ordered++;}
-static void fp_draw(NvnQueueHost *q){assert(q==&g_nvn.queues[0]);profiled++;}
+static void compute_order(NvnQueueHost *q, bool use_shaders)
+{
+    assert(q == &g_nvn.queues[0] && use_shaders);
+    ordered++;
+}
+static void fp_draw(NvnQueueHost *q, bool use_shaders)
+{
+    assert(q == &g_nvn.queues[0] && use_shaders);
+    profiled++;
+}
 #include "activation_hook.h"
 
 static void init(void){
