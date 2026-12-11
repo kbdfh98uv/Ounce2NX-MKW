@@ -32,6 +32,7 @@
 #include "o2n/fpsblock.h"
 #include "o2n/log.h"
 #include "o2n/s2only.h"
+#include "o2n/vdec.h"
 #include "o2n/nvn_fmt.h"
 #include "o2n/nvn_state.h"
 #include "o2n/nvn_vmap.h"
@@ -3298,6 +3299,7 @@ static bool nvnTextureInitialize(NvnTex *t, const NvnTexBuilder *b)
 }
 
 #define NVN_NATIVE_IMAGE_MAGIC NVN_MAGIC('O', 'N', 'I', 'M')
+#define NVN_NATIVE_VIDEO_MAGIC NVN_MAGIC('O', 'N', 'V', 'D')
 
 bool o2n_nvn_native_initialize(NvnNativeImage *image, const NvnNativeImageBuilder *b)
 {
@@ -3305,6 +3307,26 @@ bool o2n_nvn_native_initialize(NvnNativeImage *image, const NvnNativeImageBuilde
     if (!image || !b || !b->dev) {
         ONCE("NVN: nvnNativeImageInitialize needs an image, builder and device");
         return false;
+    }
+    uint16_t w, h;
+    if (o2n_vdec_native_info(b->handle, &w, &h)) {
+        uint32_t fmt = b->format ? b->format : 0x25;
+        switch (fmt) {
+        case 0x25: case 0x37: case 0x38:
+        case 0x99: case 0x9a: case 0x9b: case 0x9c:
+            break;
+        default:
+            ONCE("NVN: unsupported native video format 0x%x", fmt);
+            return false;
+        }
+        if (!w || !h || (uint64_t)w*h*4 > (32u << 20)) return false;
+        value.dev = b->dev;
+        value.format = fmt;
+        value.handle = b->handle;
+        value.height = h;
+        value.magic = NVN_NATIVE_VIDEO_MAGIC;
+        o2n_memcpy(image, &value, sizeof(value));
+        return true;
     }
     if (!o2n_s2_chat_image_size(b->handle, &value.width, &value.height)) {
         ONCE("NVN: nvnNativeImageInitialize: invalid camera handle 0x%x (format 0x%x)",
@@ -3327,6 +3349,24 @@ void o2n_nvn_native_finalize(NvnNativeImage *image)
 
 bool o2n_nvn_native_texture(NvnTex *tex, const NvnNativeImage *image)
 {
+    if (tex && image && image->magic == NVN_NATIVE_VIDEO_MAGIC) {
+        uint16_t w, h;
+        if (!o2n_vdec_native_info(image->handle, &w, &h)) return false;
+        ensure_device();
+        NvnTex rec = {.magic = NVN_TEX_MAGIC, .target = NVN_TARGET_2D,
+                      .format = image->format, .width = w, .height = h,
+                      .depth = 1, .levels = 1};
+        NvnCall c = {.op = NC_TEX_INIT, .a = {0, 0, 0, 0, 1, image->handle}, .p = {&rec}};
+        if (rpc(&c) != 0) {
+            o2n_memset(tex, 0, sizeof(*tex));
+            return false;
+        }
+        rec.slot = (uint32_t)c.a[0];
+        rec.storage_size = c.a[1];
+        rec.gpu = c.a[2];
+        o2n_memcpy(tex, &rec, sizeof(rec));
+        return true;
+    }
     if (!tex || !image || image->magic != NVN_NATIVE_IMAGE_MAGIC) {
         return false;
     }
