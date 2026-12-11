@@ -889,6 +889,7 @@ static void supervise(Handle game_thread)
         } else {
             svcSleepThread(o2n_stall_wait_ns());
         }
+        o2n_vdec_tick();
         o2n_reclaim_tick();
         o2n_stall_gap_tick();
         o2n_diagfile_tick(); /* one write of a diagnostic file, if one is queued */
@@ -1881,7 +1882,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         o2n_movie_start();
     }
     if (vdec_hooks > 0) {
-        o2n_vdec_start();
+        o2n_vdec_defer();
     }
     for (uint32_t m = 0; m < g_b.lay.count; m++) {
         const O2nModuleLayout *ml = &g_b.lay.mod[m];
