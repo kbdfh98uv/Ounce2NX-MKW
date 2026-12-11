@@ -398,6 +398,12 @@ void o2n_s2_jcms_start(const uint32_t *handle)
     FIRST("nn::hid::StartJcms: no sensor to start");
 }
 
+void o2n_s2_jcms_stop(const uint32_t *handle)
+{
+    (void)handle;
+    FIRST("nn::hid::StopJcms: no sensor to stop");
+}
+
 /* A JcmsState is 32 bytes; cleared means sampling number 0, no movement,
    attributes 0 (not connected). */
 void o2n_s2_jcms_state(void *out, const uint32_t *handle)
@@ -407,6 +413,16 @@ void o2n_s2_jcms_state(void *out, const uint32_t *handle)
     if (out) {
         o2n_memset(out, 0, 32);
     }
+}
+
+/* The qualified SDK returns the number of available samples. No sensor
+   means zero samples. MAIN also reads the first sample number regardless
+   of that return value, so clear exactly one slot when capacity permits.
+   Do not produce a connected sample or touch unrequested storage. */
+int o2n_s2_jcms_states(void *out, int n, const uint32_t *handle)
+{
+    if (out && n > 0) o2n_s2_jcms_state(out, handle);
+    return 0;
 }
 
 /* SDK 21 initializes and queries the pointer ranges even with no mouse.
@@ -508,6 +524,25 @@ bool o2n_s2_nmouse_states(int *count, void *out, int n, uint64_t handle)
         *count = 0;
     }
     return true;
+}
+
+/* These public SDK wrappers return false on an invalid/unavailable
+   pointer, rather than aborting or issuing an unsupported HID command. */
+bool o2n_s2_nmouse_enable(uint64_t handle, bool enable)
+{
+    (void)handle;
+    (void)enable;
+    FIRST("nn::hid::EnableNmousePointer: no pointer device");
+    return false;
+}
+
+bool o2n_s2_nmouse_position(uint64_t handle, int x, int y)
+{
+    (void)handle;
+    (void)x;
+    (void)y;
+    FIRST("nn::hid::SetNmousePointerPosition: no pointer device");
+    return false;
 }
 
 void o2n_s2_nmouse_config(const void *config)

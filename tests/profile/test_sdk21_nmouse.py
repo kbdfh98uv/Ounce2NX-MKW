@@ -9,6 +9,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 FIXTURE = r"""
 #include <assert.h>
+#include <string.h>
 #include "o2n/log.h"
 #include "o2n/s2only.h"
 
@@ -28,6 +29,25 @@ int main(void)
     assert(width == 1280 && height == 720);
     assert(!o2n_s2_nmouse_standard(&handle) && handle == 0x1234);
 
+    /* Two actual MAIN consumers read the first sampling number even
+       when no samples are returned. Keep the rest of the array untouched. */
+    uint8_t samples[16 * 32 + 2];
+    uint32_t id = 0, type = 1;
+    uint32_t jcms = o2n_s2_jcms_handle(&id, &type);
+    o2n_s2_jcms_start(&jcms);
+    memset(samples, 0xa5, sizeof(samples));
+    assert(o2n_s2_jcms_states(samples + 1, 16, &jcms) == 0);
+    assert(samples[0] == 0xa5);
+    for (unsigned i = 1; i <= 32; ++i) assert(samples[i] == 0);
+    for (unsigned i = 33; i < sizeof(samples); ++i) assert(samples[i] == 0xa5);
+    assert(o2n_s2_jcms_states(samples + 33, 0, &jcms) == 0);
+    assert(o2n_s2_jcms_states(samples + 33, -1, &jcms) == 0);
+    assert(o2n_s2_jcms_states(NULL, 16, &jcms) == 0);
+    assert(samples[33] == 0xa5);
+    o2n_s2_jcms_stop(&jcms);
+    assert(!o2n_s2_nmouse_enable(0, true));
+    assert(!o2n_s2_nmouse_enable(handle, false));
+    assert(!o2n_s2_nmouse_position(handle, 100, -10));
     o2n_s2_nmouse_finalize();
     o2n_s2_nmouse_get_ranges(&width, &height);
     assert(width == 0 && height == 0);
@@ -45,7 +65,7 @@ class Sdk21Nmouse(unittest.TestCase):
             subprocess.run([
                 os.environ.get("CC", "cc"), "-std=gnu11", "-O2", "-Wall", "-Wextra",
                 "-Werror", "-ffunction-sections", "-fdata-sections", "-Iinclude", str(src),
-                "src/runtime/s2only.c", "-Wl,--gc-sections", "-o", str(out),
+                "src/runtime/s2only.c", "src/common/util.c", "-Wl,--gc-sections", "-o", str(out),
             ], cwd=ROOT, check=True)
             subprocess.run([str(out)], check=True)
 

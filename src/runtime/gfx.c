@@ -877,12 +877,18 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
     {"_ZN2nn3hid12FinalizeJcmsEv", FN(o2n_s2_jcms_finalize)},
     {"_ZN2nn3hid13GetJcmsHandleERKjRKNS0_8JcmsTypeE", FN(o2n_s2_jcms_handle)},
     {"_ZN2nn3hid9StartJcmsERKNS0_10JcmsHandleE", FN(o2n_s2_jcms_start)},
+    {"_ZN2nn3hid8StopJcmsERKNS0_10JcmsHandleE", FN(o2n_s2_jcms_stop)},
+    {"_ZN2nn3hid13GetJcmsStatesEPNS0_9JcmsStateEiRKNS0_10JcmsHandleE",
+     FN(o2n_s2_jcms_states)},
     {"_ZN2nn3hid12GetJcmsStateEPNS0_9JcmsStateERKNS0_10JcmsHandleE", FN(o2n_s2_jcms_state)},
     {"_ZN2nn3hid16InitializeNmouseEPvmii", FN(o2n_s2_nmouse_initialize)},
     {"_ZN2nn3hid16InitializeNmouseEPvmiiNS0_17NmousePointerTypeE",
      FN(o2n_s2_nmouse_initialize_typed)},
     {"_ZN2nn3hid14FinalizeNmouseEv", FN(o2n_s2_nmouse_finalize)},
     {"_ZN2nn3hid22SetNmousePointerRangesEii", FN(o2n_s2_nmouse_set_ranges)},
+    {"_ZN2nn3hid19EnableNmousePointerENS0_12NmouseHandleEb", FN(o2n_s2_nmouse_enable)},
+    {"_ZN2nn3hid24SetNmousePointerPositionENS0_12NmouseHandleEii",
+     FN(o2n_s2_nmouse_position)},
     {"_ZN2nn3hid22GetNmousePointerRangesEPiS1_", FN(o2n_s2_nmouse_get_ranges)},
     {"_ZN2nn3hid28SetNmousePointerMovementAreaEiiii", FN(o2n_s2_nmouse_movement_area)},
     {"_ZN2nn3hid28GetStandardMouseNmouseHandleEPNS0_12NmouseHandleE", FN(o2n_s2_nmouse_standard)},
@@ -985,7 +991,11 @@ bool o2n_gfx_hook_enabled(uint32_t index)
     if (index >= g_o2n_gfx_hook_count) return false;
     uint64_t target = g_o2n_gfx_hooks[index].target;
     if (g_chat_room_bytes) return true;
-    return target != (uint64_t)(uintptr_t)&hk_chat_room_info &&
+    return target != (uint64_t)(uintptr_t)&o2n_s2_jcms_states &&
+           target != (uint64_t)(uintptr_t)&o2n_s2_jcms_stop &&
+           target != (uint64_t)(uintptr_t)&o2n_s2_nmouse_enable &&
+           target != (uint64_t)(uintptr_t)&o2n_s2_nmouse_position &&
+           target != (uint64_t)(uintptr_t)&hk_chat_room_info &&
            target != (uint64_t)(uintptr_t)&o2n_s2_chat_show_start &&
            target != (uint64_t)(uintptr_t)&o2n_s2_chat_show_guide &&
            target != (uint64_t)(uintptr_t)&o2n_s2_chat_show_config &&
