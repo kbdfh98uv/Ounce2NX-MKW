@@ -2126,6 +2126,19 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         gm->start = g_b.dst + g_b.lay.mod[m].offset;
         gm->end = gm->start + g_b.lay.mod[m].size;
     }
+    /* The original SDK has already been loaded, rewritten and protected.
+       Only these explicitly audited CPU helpers can bypass the NVN backend. */
+    o2n_gfx_set_native_cpu_sdk(NULL, 0, 0, 0);
+    if (np->switch2) {
+        for (uint32_t m = 0; m < g_b.lay.count; m++) {
+            const O2nModuleLayout *ml = &g_b.lay.mod[m];
+            if (!strcmp(ml->name, "sdk")) {
+                o2n_gfx_set_native_cpu_sdk(ml->hdr.module_id, g_b.dst + ml->offset,
+                                           ml->hdr.seg[0].mem_off, ml->hdr.seg[0].size);
+                break;
+            }
+        }
+    }
     g_o2n_gate.modules_start = g_b.dst;
     g_o2n_gate.modules_end = g_b.dst + g_b.lay.patch_offset;
     O2nGateModule *hid = g_o2n_gate.hidden;
