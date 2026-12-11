@@ -583,7 +583,8 @@ static uint64_t pool_gpu(const NvnPool *p)
 static uint64_t slot_range_addr(uint32_t slot, int64_t off, uint64_t size, bool standin)
 {
     NvnPoolHost *h = slot && slot <= NVN_MAX_POOLS ? &g_nvn.pools[slot - 1] : NULL;
-    if (!h || off < 0) {
+    if (!h || off < 0 || !__atomic_load_n(&h->used, __ATOMIC_ACQUIRE) ||
+        !o2n_nvn_range_fits(h->size, (uint64_t)off, size)) {
         return 0;
     }
     if (!size) {
@@ -634,6 +635,10 @@ static uint64_t slot_data_addr(uint32_t slot, int64_t off, uint64_t size, bool s
     if (!h || off < 0 || !(h->flags & NVN_POOL_SHADER_CODE)) {
         return slot_range_addr(slot, off, size, standin);
     }
+    if (!__atomic_load_n(&h->used, __ATOMIC_ACQUIRE) ||
+        !o2n_nvn_range_fits(h->size, (uint64_t)off, size)) {
+        return 0;
+    }
     if (!size) {
         size = 1;
     }
@@ -666,7 +671,7 @@ static uint64_t shader_pool_data(uint64_t a, uint64_t n, const char *what)
     const NvnPoolHost *h = slot && slot <= NVN_MAX_POOLS ? &g_nvn.pools[slot - 1] : NULL;
     if (!h || !__atomic_load_n(&h->used, __ATOMIC_ACQUIRE) ||
         !(h->flags & NVN_POOL_SHADER_CODE) || __atomic_load_n(&h->state, __ATOMIC_ACQUIRE) != 1 ||
-        h->gpu != NVN_SHADER_POOL_GPU(slot) || off + (n ? n : 1) > h->size) {
+        h->gpu != NVN_SHADER_POOL_GPU(slot) || !o2n_nvn_range_fits(h->size, off, n)) {
         ONCE("NVN: %s: address 0x%lx lies where shader code pools are named but in none of "
              "them; the address is left as it is",
              what, (unsigned long)a);
@@ -2801,7 +2806,9 @@ static uint64_t nvnMemoryPoolGetBufferAddress(const NvnPool *p)
     if (h && (h->flags & NVN_POOL_VIRTUAL)) {
         /* Any address in a virtual pool may follow: every run is mapped,
            now and from now on. */
-        (void)slot_range_addr(p->slot, 0, h->size, false);
+        if (!slot_range_addr(p->slot, 0, h->size, false)) {
+            return 0;
+        }
     }
     if (!a) {
         static bool logged;
@@ -5437,7 +5444,7 @@ static void nvnCommandBufferReportCounter(O2nNvnCmd *c, int type, uint64_t addr)
     if (r) {
         r->stage = (uint32_t)type;
         r->slot = 0;
-        r->addr = game_buf_addr(addr, 16, "ReportCounter destination", &noted);
+        r->addr = game_buf_addr(addr, O2N_NVN_REPORT_BYTES, "ReportCounter destination", &noted);
         r->size = 0;
     }
 }
@@ -5870,8 +5877,8 @@ static void nvnCommandBufferReportValue(O2nNvnCmd *c, uint32_t value, uint64_t a
     if (r) {
         r->stage = 0;
         r->slot = value;
-        r->addr = game_buf_addr(a, 4, "ReportValue destination", &noted);
-        r->size = 4;
+        r->addr = game_buf_addr(a, O2N_NVN_REPORT_BYTES, "ReportValue destination", &noted);
+        r->size = O2N_NVN_REPORT_BYTES;
     }
 }
 
@@ -5880,7 +5887,11 @@ static void nvnCommandBufferReportValue(O2nNvnCmd *c, uint32_t value, uint64_t a
 static void nvnCommandBufferUpdateUniformBuffer(O2nNvnCmd *c, uint64_t ubo, size_t ubo_size,
                                                 int64_t off, size_t n, const void *data)
 {
-    if (!data || off < 0 || ubo_size > 0x10000 || (uint64_t)off + n > ubo_size) {
+    if (!n) {
+        return;
+    }
+    if (!data || off < 0 || ubo_size > 0x10000 ||
+        !o2n_nvn_range_fits(ubo_size, (uint64_t)off, n) || (off & 3) || (n & 3)) {
         ONCE("NVN: a uniform buffer update outside its buffer (offset 0x%lx, 0x%lx bytes, "
              "buffer 0x%lx); skipped",
              (unsigned long)off, (unsigned long)n, (unsigned long)ubo_size);

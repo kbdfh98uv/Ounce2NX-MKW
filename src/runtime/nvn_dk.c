@@ -3934,14 +3934,18 @@ static uint64_t range_gpu(uint32_t slot, uint64_t off, uint64_t size, bool data)
         return 0;
     }
     NvnPoolHost *h = &g_nvn.pools[slot - 1];
+    if (!h->used || !o2n_nvn_range_fits(h->size, off, size)) {
+        return 0;
+    }
+    if (!size) size = 1;
     if ((h->flags & (NVN_POOL_SHADER_CODE | NVN_POOL_VIRTUAL)) && h->state == 0) {
         pool_block(slot, false); /* a virtual pool's range */
     }
     if (h->state == 1 && !(data && (h->flags & NVN_POOL_SHADER_CODE))) {
-        if (h->vp && off < h->size) {
-            (void)o2n_nvn_vpool_ensure(slot, off, size); /* runs waiting for their first use */
+        if (h->vp && o2n_nvn_vpool_ensure(slot, off, size)) {
+            return 0; /* a pending run failed to map: do not expose it */
         }
-        return off < h->size ? h->gpu + off : 0;
+        return h->gpu ? h->gpu + off : 0;
     }
     NvnRange *e = range_get(slot, off, size);
     return e ? e->gpu + (off - e->lo) : 0;
@@ -12552,8 +12556,12 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             } else {
                 ONCE("NVN: ResetCounter type %u is unknown; skipped", r->stage);
             }
+        } else if (!o2n_nvn_report_address(r->addr)) {
+            ONCE("NVN: ReportCounter has an invalid 16-byte destination 0x%lx; skipped",
+                 (unsigned long)r->addr);
+            g_nvn.unsupported[OP_COUNTER]++;
         } else if (r->stage < 17) {
-            wlog_buf(q, W_REPORT, r->addr, 16);
+            wlog_buf(q, W_REPORT, r->addr, O2N_NVN_REPORT_BYTES);
             dkCmdBufReportCounter(cb, (DkCounter)map[r->stage], r->addr);
             if (r->stage == 0 || r->stage == 16) {
                 ts_note(q, r->addr);
@@ -12561,7 +12569,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         } else {
             ONCE("NVN: ReportCounter type %u is unknown; a timestamp is written instead",
                  r->stage);
-            wlog_buf(q, W_REPORT, r->addr, 16);
+            wlog_buf(q, W_REPORT, r->addr, O2N_NVN_REPORT_BYTES);
             dkCmdBufReportCounter(cb, DkCounter_Timestamp, r->addr);
             ts_note(q, r->addr);
         }
@@ -12642,9 +12650,13 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     }
     case OP_REPORT_VALUE: {
         const RecBuffer *r = pl;
-        if (r->addr && !(r->addr & 3)) {
-            wlog_buf(q, W_REPORT, r->addr, 4);
+        if (o2n_nvn_report_address(r->addr) && r->size == O2N_NVN_REPORT_BYTES) {
+            wlog_buf(q, W_REPORT, r->addr, O2N_NVN_REPORT_BYTES);
             dkCmdBufReportValue(cb, r->slot, r->addr);
+        } else {
+            ONCE("NVN: ReportValue has an invalid 16-byte destination 0x%lx; skipped",
+                 (unsigned long)r->addr);
+            g_nvn.unsupported[OP_REPORT_VALUE]++;
         }
         break;
     }
@@ -17159,14 +17171,23 @@ static uint32_t service_call(NvnCall *c)
         r = o2n_nvn_vmap(vs, c->p[0], (uint32_t)c->a[1]);
         break;
     }
-    case NC_RANGE:
-        c->a[3] = range_gpu((uint32_t)c->a[0], c->a[1], c->a[2],
-                            (c->a[4] & NVN_RANGE_DATA) != 0);
-        if (!c->a[3] && (c->a[4] & NVN_RANGE_STANDIN)) {
-            c->a[3] = standin_gpu((uint32_t)c->a[0], c->a[1], c->a[2]);
+    case NC_RANGE: {
+        uint32_t slot = (uint32_t)c->a[0];
+        NvnPoolHost *h = slot && slot <= NVN_MAX_POOLS ? &g_nvn.pools[slot - 1] : NULL;
+        c->a[3] = 0;
+        if (!h || !h->used || !o2n_nvn_range_fits(h->size, c->a[1], c->a[2])) {
+            r = k_fail;
+            break;
+        }
+        c->a[3] = range_gpu(slot, c->a[1], c->a[2], (c->a[4] & NVN_RANGE_DATA) != 0);
+        /* Preserve the existing physical allocation fallback, but never
+           substitute it for an invalid range or a failed sparse mapping. */
+        if (!c->a[3] && !h->vp && (c->a[4] & NVN_RANGE_STANDIN)) {
+            c->a[3] = standin_gpu(slot, c->a[1], c->a[2]);
         }
         r = c->a[3] ? 0 : k_fail;
         break;
+    }
     case NC_QUEUE_INIT:
         r = qok ? queue_init(q, (uint32_t)c->a[1]) : k_fail;
         break;

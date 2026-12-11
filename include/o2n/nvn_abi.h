@@ -24,6 +24,21 @@
 #define NVN_MAGIC(a, b, c, d)                                                                      \
     ((uint32_t)(a) | (uint32_t)(b) << 8 | (uint32_t)(c) << 16 | (uint32_t)(d) << 24)
 
+/* A zero-length address request still names a byte. Avoid addition overflow
+   and reject an endpoint at (or outside) the end of a live pool. */
+static inline bool o2n_nvn_range_fits(uint64_t total, uint64_t off, uint64_t size)
+{
+    return off < total && (size ? size : 1) <= total - off;
+}
+
+/* A Maxwell four-word report occupies 16 aligned bytes in the 40-bit VA. */
+#define O2N_NVN_REPORT_BYTES 16u
+static inline bool o2n_nvn_report_address(uint64_t gpu)
+{
+    return gpu && !(gpu & (O2N_NVN_REPORT_BYTES - 1u)) &&
+           o2n_nvn_range_fits(1ull << 40, gpu, O2N_NVN_REPORT_BYTES);
+}
+
 /* --- enums ----------------------------------------------------------------- */
 
 enum {
