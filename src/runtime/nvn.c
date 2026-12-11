@@ -5703,6 +5703,19 @@ static void nvnCommandBufferSetProvokingVertexMode(O2nNvnCmd *c, int mode)
     put_state1(c, ST_PROVOKING, mode != 0);
 }
 
+/* Separate from the ordinary stencil test. Preserve the NVN compare enum
+   and the eight-bit reference and mask in the recorded command. */
+static void nvnCommandBufferSetStencilCullCriteria(O2nNvnCmd *c, int compare,
+                                                   uint32_t ref, int mask)
+{
+    if (compare < 1 || compare > 8) {
+        NOTE_ONCE("NVN: invalid stencil cull compare %d", compare);
+        return;
+    }
+    uint32_t v[3] = {(uint32_t)compare, ref & 255u, (uint32_t)mask & 255u};
+    put_state(c, ST_STENCIL_CULL, 3, v);
+}
+
 static void nvnCommandBufferSetOuterTessellationLevels(O2nNvnCmd *c, const float *l)
 {
     if (l) {
@@ -7163,7 +7176,6 @@ S2(nvnCommandBufferSetGraphicsWorkloadPriority, S2_HINT)
 S2(nvnCommandBufferSetRepresentativeFragmentTest, S2_S2U)
 S2(nvnCommandBufferSetResourceOccupancy, S2_HINT)
 S2(nvnCommandBufferSetShadingRatePaletteMode, S2_VRS)
-S2(nvnCommandBufferSetStencilCullCriteria, S2_S2U)
 S2(nvnCommandBufferSetZCullZF32CompressionEnable, S2_S2U)
 S2(nvnCommandBufferShadingRateImagePalette, S2_VRS)
 S2(nvnCommandBufferSubmitDeviceCommands, S2_DEVCMD)

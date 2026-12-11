@@ -30,6 +30,7 @@
 
 #include "nvn_priv.h"
 #include "o2n/nvn_predicate.h"
+#include "o2n/nvn_stencil_cull.h"
 #include "o2n/arena.h"
 #include "o2n/boot.h"
 #include "o2n/commit.h"
@@ -10770,6 +10771,24 @@ static void state_op(NvnQueueHost *q, const RecWords *r)
     case ST_PROVOKING:
         rs->provoking = (w1 & 1) ? 2 : 1;
         rast_bind(cb, rs);
+        break;
+    }
+    case ST_STENCIL_CULL: {
+        uint32_t words[2];
+        if (r->n != 4 || !o2n_nvn_stencil_cull_packet(w1, r->words[2], r->words[3], words)) {
+            ONCE("NVN: malformed stencil cull state");
+            g_nvn.unsupported[OP_STATE]++;
+            break;
+        }
+        /* The criterion is a Zcull hint, not the normal stencil function.
+           Avoid repeat writes (which can invalidate hierarchical state).
+           The Deko3D queue initializes its criterion; no ordinary stencil
+           state binding changes it. Queue initialization clears this cache. */
+        if (!rs->stencil_cull_valid || rs->stencil_cull_word != words[1]) {
+            dkCmdBufReplayCmds(cb, words, 2);
+            rs->stencil_cull_word = words[1];
+            rs->stencil_cull_valid = true;
+        }
         break;
     }
     case ST_TESS_OUTER:
