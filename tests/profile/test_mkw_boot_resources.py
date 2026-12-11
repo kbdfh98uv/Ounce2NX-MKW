@@ -1,0 +1,209 @@
+"""Host models for the eighth-boot thread and small-pool resource fixes."""
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def between(source, first, last):
+    a = source.index(first)
+    return source[a:source.index(last, a)]
+
+
+def run_c(code):
+    with tempfile.TemporaryDirectory() as tmp:
+        src = Path(tmp) / "test.c"
+        exe = Path(tmp) / "test"
+        src.write_text(code)
+        subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra",
+                        "-Werror", "-Wno-unused-parameter", str(src), "-o", str(exe)], check=True)
+        subprocess.run([str(exe)], check=True)
+
+
+class BootResources(unittest.TestCase):
+    def test_thread_state_and_reclaim_second_check(self):
+        gate = (ROOT / "src/runtime/gate.c").read_text()
+        reclaim = (ROOT / "src/runtime/reclaim.c").read_text()
+        code = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stddef.h>
+#define O2N_GATE_MAX_THREADS 8
+typedef uint32_t Result;
+typedef int32_t s32;
+#define ThreadActivity_Paused 1
+#define InvalidHandle 0xe401
+#define InvalidState 0xfa01
+#define KERNELRESULT(x) (x)
+#define R_SUCCEEDED(x) ((x) == 0)
+#define R_FAILED(x) ((x) != 0)
+''' + between(gate, "#define THREAD_UNSTARTED", "void o2n_gate_reset(void)") + r'''
+static unsigned attempts;
+static Result pause_result;
+static Result svcSetThreadActivity(uint32_t h, int activity) {
+    assert(h && activity == ThreadActivity_Paused);
+    attempts++;
+    return pause_result;
+}
+static Result svcWaitSynchronization(s32 *idx, const uint32_t *h, int count, int timeout) {
+    return 1; /* not signalled */
+}
+''' + between(reclaim, "static bool pause_unstarted(", "/* One pause:") + r'''
+int main(void) {
+    uint32_t handles[8];
+    bool paused[8] = {0}, skipped[8] = {0};
+    o2n_gate_note_thread(11);
+    note_thread(22, true);
+    assert(!o2n_gate_thread_unstarted(11) && o2n_gate_thread_unstarted(22));
+    assert(o2n_gate_threads(handles, 8) == 2 && handles[0] == 11 && handles[1] == 22);
+    paused[0] = true; skipped[1] = true;
+    assert(pause_unstarted(handles, paused, skipped, 2) && !attempts);
+    mark_thread_started(22);
+    assert(!o2n_gate_thread_unstarted(22));
+    assert(pause_unstarted(handles, paused, skipped, 2) && attempts == 1 && paused[1]);
+    pause_result = InvalidState;
+    assert(!pause_unstarted(handles, paused, skipped, 2) && attempts == 2 && !paused[1]);
+    pause_result = 0;
+    note_thread(33, true);
+    assert(!pause_unstarted(handles, paused, skipped, 2)); /* census changed */
+    forget_thread(33);
+    forget_thread(22);
+    o2n_gate_note_thread(22);
+    assert(!o2n_gate_thread_unstarted(22)); /* reused slot has no stale flag */
+    forget_thread(22);
+    note_thread(44, true);
+    assert(o2n_gate_thread_unstarted(44) && !o2n_gate_thread_unstarted(22));
+    for (unsigned h = 50; h < 57; h++) note_thread(h, true);
+    assert(g_threads_full); /* refuse unsafe reclamation on overflow */
+    return 0;
+}
+'''
+        run_c(code)
+
+    def test_resident_small_pool_sharing_and_lifetime(self):
+        source = (ROOT / "src/runtime/nvn_dk.c").read_text()
+        code = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+#define NVN_POOL_SHADER_CODE 1
+#define NVN_POOL_VIRTUAL 2
+#define NVN_POOL_PHYSICAL 4
+#define NVN_POOL_COMPRESSIBLE 8
+#define DkMemBlockFlags_GpuAccessMask 0x30
+#define DkMemBlockFlags_CpuAccessMask 0x03
+#define DkMemBlockFlags_CpuCached 1
+#define DkMemBlockFlags_CpuUncached 2
+#define MemAttr_IsUncached 8
+#define O2N_INFO(...) ((void)0)
+#define R_FAILED(x) ((x) != 0)
+typedef uint32_t Result;
+typedef struct FakeBlock {uint64_t gpu;} *DkMemBlock;
+typedef struct {void *storage; uint32_t flags, size;} DkMemBlockMaker;
+typedef struct NvnRange {
+    uint64_t lo, hi, gpu;
+    DkMemBlock mb;
+    bool image, share_uc;
+    uint32_t share;
+    struct NvnRange *next;
+} NvnRange;
+typedef struct {
+    bool used;
+    uint8_t *cpu;
+    uint64_t size, win_bytes, range_bytes;
+    uint32_t alias, nwin, nranges, flags;
+    NvnRange *ranges, **win;
+} NvnPoolHost;
+typedef struct {int dummy;} O2nCommit;
+static O2nCommit g_o2n_commit;
+static struct {NvnPoolHost pools[6]; void *dev; uint64_t pool_bytes;} g_nvn;
+static uint32_t g_space_pool;
+static uint64_t g_blk_ticks, g_nvn_blocks_made;
+static unsigned made, destroyed, attr_set, attr_clear, locked, pin_walk;
+static uint64_t cold;
+static bool fail_attr, fail_make, exhausted;
+static uint32_t nvn_pools_top(void) {return 6;}
+static bool o2n_nvn_own_images(void) {return true;}
+static bool o2n_nv_resource_stopped(void) {return exhausted;}
+static bool o2n_commit_inside(O2nCommit *c, uint64_t a) {return a >= 0x100000 && a < 0x200000;}
+static uint64_t o2n_commit_unmapped(O2nCommit *c, uint64_t a, uint64_t n) {assert(locked); return cold;}
+static uint32_t pool_dk_flags(const NvnPoolHost *p) {return 0x10 | DkMemBlockFlags_CpuUncached;}
+static void o2n_pause_lock(void) {assert(!locked); locked = 1;}
+static void o2n_pause_unlock(void) {assert(locked); locked = 0;}
+static uint64_t armGetSystemTick(void) {return 10;}
+static void dkMemBlockMakerDefaults(DkMemBlockMaker *m, void *d, uint32_t n) {m->size = n;}
+static DkMemBlock memblock_create(DkMemBlockMaker *m) {
+    assert(!locked && m->size == 0x40000 && m->flags == 0x11);
+    if (fail_make) return NULL;
+    DkMemBlock b = malloc(sizeof(*b));
+    b->gpu = 0x800000 + (uint64_t)made++ * 0x40000;
+    return b;
+}
+static uint64_t dkMemBlockGetGpuAddr(DkMemBlock m) {return m->gpu;}
+static void dkMemBlockDestroy(DkMemBlock m) {destroyed++; free(m);}
+static void armDCacheFlush(void *p, uint64_t size) {}
+static Result svcSetMemoryAttribute(void *p, uint64_t n, uint32_t mask, uint32_t attr) {
+    if (fail_attr && attr) return 1;
+    if (attr) attr_set++; else attr_clear++;
+    return 0;
+}
+static void pool_attr_check(uint32_t slot, const uint8_t *p, uint64_t n, uint32_t flags) {}
+static void o2n_nvn_gpu_span_add(uint32_t slot, uint64_t gpu, uint64_t n) {assert(gpu && n);}
+''' + between(source, "#define SHARE_POOL_MAX", "/* The partial block of pool") + r'''
+static NvnRange *wins[6];
+static void init(unsigned i, uint64_t addr, uint64_t n) {
+    NvnPoolHost *p = &g_nvn.pools[i];
+    *p = (NvnPoolHost){.used = true, .cpu = (uint8_t *)(uintptr_t)addr,
+        .size = n, .win = &wins[i], .nwin = 1};
+}
+static void walk(void *ctx, uint64_t addr, uint64_t n) {
+    assert(addr == 0x100000 && n == 0x40000); pin_walk++;
+}
+int main(void) {
+    o2n_nvn_set_pool_share(256);
+    init(0, 0x101000, 0x4000);
+    init(1, 0x107000, 0x4000);
+    cold = 0x10000;
+    assert(!share_range(1, &g_nvn.pools[0]) && !made && g_share_cold == 1);
+    cold = 0;
+    NvnRange *a = share_range(1, &g_nvn.pools[0]);
+    NvnRange *b = share_range(2, &g_nvn.pools[1]);
+    assert(a && b && a->mb == b->mb && made == 1 && g_share_joins == 2);
+    assert(a->gpu == 0x801000 && b->gpu == 0x807000 && attr_set == 2);
+    share_spans(walk, NULL);
+    assert(pin_walk == 1);
+    init(2, 0x102000, 0x4000);
+    assert(!share_range(3, &g_nvn.pools[2])); /* overlapping member */
+    g_nvn.pools[2].used = false;
+    init(3, 0x13f000, 0x4000);
+    assert(!share_range(4, &g_nvn.pools[3])); /* straddles window */
+    share_leave(&g_nvn.pools[0], a); free(a);
+    g_nvn.pools[0].used = false;
+    assert(!destroyed && g_share_live == 1 && attr_clear == 1);
+    share_leave(&g_nvn.pools[1], b); free(b);
+    g_nvn.pools[1].used = false;
+    assert(destroyed == 1 && !g_share_live && attr_clear == 2);
+    share_spans(walk, NULL);
+    assert(pin_walk == 1); /* unpinned after last reference */
+    init(4, 0x141000, 0x4000);
+    fail_make = true;
+    assert(!share_range(5, &g_nvn.pools[4]) && !g_share_live);
+    fail_make = false;
+    fail_attr = true;
+    assert(!share_range(5, &g_nvn.pools[4]) && !g_share_live && destroyed == 2);
+    exhausted = true;
+    assert(!share_range(5, &g_nvn.pools[4]) && made == 2);
+    return 0;
+}
+'''
+        run_c(code)
+
+
+if __name__ == "__main__":
+    unittest.main()
