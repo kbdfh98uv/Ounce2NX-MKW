@@ -5491,6 +5491,37 @@ static inline void render_predicate_end(NvnQueueHost *q)
     }
 }
 
+/* Predication is attached to guest work only. In particular, cbuf uploads,
+   indirect-count copies, internal compute and all fences are unconditional.
+   Packet helpers return the reset method so the same subchannel is restored. */
+static uint32_t engine_predicate_begin(DkCmdBuf cb, O2nPredicateEngine engine,
+                                       uint8_t state, uint64_t addr)
+{
+    uint32_t words[4], always;
+    if (state && o2n_nvn_engine_predicate(engine, addr, state - 1u, words, &always)) {
+        dkCmdBufReplayCmds(cb, words, 4);
+        return always;
+    }
+    return 0;
+}
+
+static void engine_predicate_end(DkCmdBuf cb, uint32_t always)
+{
+    if (always) dkCmdBufReplayCmds(cb, &always, 1);
+}
+
+static uint32_t copy_predicate_begin(NvnQueueHost *q, O2nPredicateEngine engine)
+{
+    return engine_predicate_begin(q->cb, engine, q->rs.copy_predicate,
+                                  q->rs.copy_predicate_addr);
+}
+
+static uint32_t compute_predicate_begin(NvnReplayState *rs, DkCmdBuf cb)
+{
+    return engine_predicate_begin(cb, O2N_PRED_COMPUTE, rs->compute_predicate,
+                                  rs->compute_predicate_addr);
+}
+
 static void ring_begin(NvnQueueHost *q)
 {
     QueueRing *r = &g_rings[q - g_nvn.queues];
@@ -6953,7 +6984,9 @@ static bool big_dispatch(NvnQueueHost *q, const NvnShader *cs, const uint32_t gr
         dkCmdBufBarrier(cb, DkBarrier_None, DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache);
     }
     emit_bindings_impl(cb, rs, true, NVN_MAX_QUEUES, NULL, c24_snapshot);
+    uint32_t pred_reset = compute_predicate_begin(rs, cb);
     dkCmdBufDispatchCompute(cb, groups[0], groups[1], groups[2]);
+    engine_predicate_end(cb, pred_reset);
     dkCmdBufSignalFence(cb, &b->done[qi], true);
     dkCmdBufSignalFence(cb, &b->slice_done[si], false);
     dkQueueSubmitCommands(b->q, dkCmdBufFinishList(cb));
@@ -10475,7 +10508,9 @@ static void copy_image(NvnQueueHost *q, const RecTarget *src, DkImageView *sv, D
         sv->layerOffset = (uint16_t)at;
         sr.z = 0;
     }
+    uint32_t pred_reset = copy_predicate_begin(q, O2N_PRED_COPY);
     dkCmdBufCopyImage(q->cb, sv, &sr, dv, &dr, flags & DkBlitFlag_FlipZ);
+    engine_predicate_end(q->cb, pred_reset);
 }
 
 /* A 2D image of a queue block (2D engine use) of the view's format, w x h,
@@ -10521,7 +10556,9 @@ static void blit_image(NvnQueueHost *q, const RecTarget *src, const DkImageView 
     bool s3 = sh && sh->target == NVN_TARGET_3D, d3 = dh && dh->target == NVN_TARGET_3D;
     DkCmdBuf cb = q->cb;
     if (!s3 && !d3) {
+        uint32_t pred_reset = copy_predicate_begin(q, O2N_PRED_2D);
         dkCmdBufBlitImage(cb, sv, &sr, dv, &dr, flags, 0);
+        engine_predicate_end(cb, pred_reset);
         return;
     }
     static bool logged;
@@ -11107,10 +11144,43 @@ static void state_op(NvnQueueHost *q, const RecWords *r)
     }
     case ST_COMPUTE_ENABLE:
         rs->compute_off = w1 == 0;
+        rs->compute_predicate = 0;
+        rs->compute_predicate_addr = 0;
         break;
     case ST_COPY_ENABLE:
         rs->copy_off = w1 == 0;
+        rs->copy_predicate = 0;
+        rs->copy_predicate_addr = 0;
         break;
+    case ST_COMPUTE_CONDITIONAL:
+    case ST_COPY_CONDITIONAL: {
+        if (r->n != 4 || w1 > 1) break;
+        uint64_t addr = r->words[2] | ((uint64_t)r->words[3] << 32);
+        DkMemBlock mb;
+        uint32_t off, words[4], always;
+        bool compute = r->words[0] == ST_COMPUTE_CONDITIONAL;
+        uint8_t state = 3;
+        if (o2n_nvn_engine_predicate(compute ? O2N_PRED_COMPUTE : O2N_PRED_COPY,
+                                     addr, w1, words, &always) &&
+            gpu_block(addr, O2N_NVN_PREDICATE_BYTES, &mb, &off)) {
+            state = (uint8_t)(w1 + 1u);
+        } else {
+            O2N_ERR("NVN: invalid %s predicate at 0x%lx", compute ? "compute" : "copy",
+                    (unsigned long)addr);
+            g_nvn.unsupported[OP_STATE]++;
+            o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, addr, 0, "invalid GPU predicate");
+        }
+        if (compute) {
+            rs->compute_off = 0;
+            rs->compute_predicate = state;
+            rs->compute_predicate_addr = addr;
+        } else {
+            rs->copy_off = 0;
+            rs->copy_predicate = state;
+            rs->copy_predicate_addr = addr;
+        }
+        break;
+    }
     case ST_DISCARD_COLOR:
         if (w1 < 8) {
             dkCmdBufDiscardColor(cb, w1);
@@ -12125,8 +12195,8 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
          (op == OP_CLEAR_COLOR || op == OP_CLEAR_DS || op == OP_CLEAR_TEX || op == OP_DRAW ||
           op == OP_DRAW_IDX || op == OP_DRAW_INDIRECT || op == OP_DRAW_IDX_INDIRECT ||
           op == OP_MULTI_DRAW_COUNT || op == OP_MESH_DRAW)) ||
-        (rs->compute_off && (op == OP_DISPATCH || op == OP_DISPATCH_INDIRECT)) ||
-        (rs->copy_off && (op == OP_COPY_BUF || op == OP_COPY_B2T || op == OP_COPY_T2B ||
+        ( (rs->compute_off || rs->compute_predicate == 3) && (op == OP_DISPATCH || op == OP_DISPATCH_INDIRECT)) ||
+        ( (rs->copy_off || rs->copy_predicate == 3) && (op == OP_COPY_BUF || op == OP_COPY_B2T || op == OP_COPY_T2B ||
                           op == OP_COPY_T2T || op == OP_CLEAR_BUF))) {
         o2n_cs_reset(&g_cs);
         return;
@@ -12640,7 +12710,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         compute_order_cs(q, cs ? cs->key : 0);
         fp_dispatch(q, cs ? cs->key : 0, r->words);
         bool oq = oq_start(q, cs ? cs->key : 0);
+        uint32_t pred_reset = compute_predicate_begin(rs, cb);
         dkCmdBufDispatchCompute(cb, r->words[0], r->words[1], r->words[2]);
+        engine_predicate_end(cb, pred_reset);
         if (oq) {
             oq_end(q);
         }
@@ -12676,7 +12748,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         fp_note(q, true);
         if (r->size && r->size <= 0xFFFFFFFFull) {
             wlog_buf(q, W_BUF, r->dst, r->size);
+            uint32_t pred_reset = copy_predicate_begin(q, O2N_PRED_COPY);
             dkCmdBufCopyBuffer(cb, r->src, r->dst, (uint32_t)r->size);
+            engine_predicate_end(cb, pred_reset);
         }
         break;
     }
@@ -12690,8 +12764,10 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
                is a buffer copy. */
             if (r->r.x >= 0 && r->r.width > 0 && r->r.height <= 1 && r->r.depth <= 1 &&
                 (uint64_t)r->r.x + (uint64_t)r->r.width <= dh->width) {
+                uint32_t pred_reset = copy_predicate_begin(q, O2N_PRED_COPY);
                 dkCmdBufCopyBuffer(cb, r->src, dh->gpu + (uint64_t)r->r.x * dh->tbuf_bpp,
                                    (uint32_t)r->r.width * dh->tbuf_bpp);
+                engine_predicate_end(cb, pred_reset);
             } else {
                 ONCE("NVN: a buffer-to-texture copy into a texel buffer with region %d+%d x %d "
                      "x %d does not fit its %u texels; skipped",
@@ -12711,7 +12787,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
                          r->image > 0 ? (uint32_t)r->image : 0};
         DkImageRect dr = rect(&r->r);
         dr.z += view_slice(&r->dst);
+        uint32_t pred_reset = copy_predicate_begin(q, O2N_PRED_COPY);
         dkCmdBufCopyBufferToImage(cb, &src, &v, &dr, copy_flags(r->flags) & DkBlitFlag_Flip_Mask);
+        engine_predicate_end(cb, pred_reset);
         break;
     }
     case OP_COPY_T2B: {
@@ -12723,8 +12801,10 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         if (sh && sh->ok && sh->buffer && sh->tbuf_bpp) {
             if (r->r.x >= 0 && r->r.width > 0 && r->r.height <= 1 && r->r.depth <= 1 &&
                 (uint64_t)r->r.x + (uint64_t)r->r.width <= sh->width) {
+                uint32_t pred_reset = copy_predicate_begin(q, O2N_PRED_COPY);
                 dkCmdBufCopyBuffer(cb, sh->gpu + (uint64_t)r->r.x * sh->tbuf_bpp, r->dst,
                                    (uint32_t)r->r.width * sh->tbuf_bpp);
+                engine_predicate_end(cb, pred_reset);
             } else {
                 ONCE("NVN: a texture-to-buffer copy from a texel buffer with region %d+%d x %d "
                      "x %d does not fit its %u texels; skipped",
@@ -12742,7 +12822,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         DkImageRect sr = rect(&r->r);
         sr.z += view_slice(&r->src);
         wlog_buf(q, W_BUF, r->dst, 0);
+        uint32_t pred_reset = copy_predicate_begin(q, O2N_PRED_COPY);
         dkCmdBufCopyImageToBuffer(cb, &v, &sr, &dst, copy_flags(r->flags) & DkBlitFlag_Flip_Mask);
+        engine_predicate_end(cb, pred_reset);
         static uint32_t logged;
         if (logged++ < 4) {
             O2N_INFO("NVN: texture %u read back into a buffer: region %d,%d,%d %dx%dx%d, "
@@ -12761,7 +12843,14 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             break;
         }
         color_seen_note(q, r->dst.tex, &r->dst.view);
-        if (r->mark == REC_T2T_DLSS && (g_o2n_gfx.scene_upscale || g_o2n_gfx.scene_fxaa) &&
+        const NvnTexHost *sh = nvn_tex_host(r->src.tex), *dh = nvn_tex_host(r->dst.tex);
+        if (rs->copy_predicate && ((sh && sh->target == NVN_TARGET_3D) ||
+                                   (dh && dh->target == NVN_TARGET_3D))) {
+            O2N_ERR("NVN: conditional 3D slice copy needs scoped staging");
+            o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, 0, 0, "conditional 3D copy");
+            break;
+        }
+        if (!rs->copy_predicate && r->mark == REC_T2T_DLSS && (g_o2n_gfx.scene_upscale || g_o2n_gfx.scene_fxaa) &&
             dlss_upscale(q, r)) {
             wlog_tex(q, W_DLSS, r->dst.tex, &r->dst.view, &r->dr);
             break;
@@ -12932,6 +13021,13 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         clear_texture(q, pl);
         break;
     case OP_CLEAR_BUF:
+        /* PushData seeds ClearBuffer through the inline engine, which has
+           no qualified predicate. Do not write that seed unconditionally. */
+        if (rs->copy_predicate) {
+            O2N_ERR("NVN: conditional ClearBuffer needs predicated seed upload");
+            o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, 0, 0, "conditional buffer clear");
+            break;
+        }
         clear_buffer(q, pl);
         break;
     case OP_DISPATCH_INDIRECT: {
@@ -12975,7 +13071,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             c0_cs_copy_groups(cb, r->addr);
         }
         bool oq = oq_start(q, cs ? cs->key : 0);
+        uint32_t pred_reset = compute_predicate_begin(rs, cb);
         dkCmdBufDispatchComputeIndirect(cb, r->addr);
+        engine_predicate_end(cb, pred_reset);
         if (oq) {
             oq_end(q);
         }
