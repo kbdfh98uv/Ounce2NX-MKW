@@ -1151,6 +1151,15 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
             } else if (!gi->cached_pools_bad_line) {
                 gi->cached_pools_bad_line = lineno;
             }
+        } else if (strcmp(key, "gpu_pool_share_kib") == 0) {
+            char *end = NULL;
+            unsigned long v = strtoul(val, &end, 10);
+            if (end && end != val && !*end &&
+                (!v || (v >= 128 && v <= 4096 && !(v & (v - 1))))) {
+                gi->gpu_pool_share_kib = (uint32_t)v;
+            } else if (!gi->gpu_pool_share_bad_line) {
+                gi->gpu_pool_share_bad_line = lineno;
+            }
         } else if (strcmp(key, "gpu_ordered_dither") == 0) {
             static const char *const k_di[] = {"keep", "flat"};
             int i2 = lookup(val, k_di, 2);
