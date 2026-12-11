@@ -10898,6 +10898,13 @@ static void clear_buffer(NvnQueueHost *q, const RecClearBuf *r)
     wlog_buf(q, W_BUF, r->dst, r->size);
     uint64_t done = r->size < sizeof(fill) ? r->size : sizeof(fill);
     if (q->rs.copy_predicate) {
+        uint64_t pred = q->rs.copy_predicate_addr;
+        /* A multi-step fill must not modify its own comparison record. */
+        if (r->dst > UINT64_MAX - r->size ||
+            (r->dst < pred + O2N_NVN_PREDICATE_BYTES && pred < r->dst + r->size)) {
+            o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, 0, 0, "clear aliases predicate");
+            return;
+        }
         /* Inline DMA has no qualified predicate. Seed only private GPU
            staging, then copy to the guest under the copy-engine predicate. */
         QueueBlock *staging = &g_rings[q - g_nvn.queues].stg;
