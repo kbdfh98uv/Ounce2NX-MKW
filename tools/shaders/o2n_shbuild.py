@@ -810,29 +810,94 @@ def finish_translation(work, tools):
         os.unlink(os.path.join(work, DONE_NAME))
 
 
+def translation_signature(job):
+    """Exact current inputs, including all translator options except paths/key.
+    Adapted from the MIT shader-perf PR. Never reuse a previous invocation's
+    cache entry merely because its runtime key agrees."""
+    with open(job["code"], "rb") as f:
+        code = hashlib.sha256(f.read()).digest()
+    c1 = None
+    if "c1" in job:
+        with open(job["c1"], "rb") as f:
+            c1 = hashlib.sha256(f.read()).digest()
+    options = {k: v for k, v in job.items() if k not in ("key", "code", "c1")}
+    return code, c1, json.dumps(options, sort_keys=True, separators=(",", ":"))
+
+
+def share_translation(opts, source, key, fails):
+    """Copy only results produced in this translation pass. Preserve each
+    runtime key and publish atomically, without mutable hardlink aliases."""
+    if source in fails:
+        fails[key] = fails[source]
+        return
+    gd = os.path.join(opts.work, "glsl")
+    with open(os.path.join(gd, source + ".json"), encoding="utf-8") as f:
+        meta = json.load(f)
+    if meta.get("key") != source:
+        raise ValueError("translator output key mismatch: " + source)
+    meta["key"] = key
+    dst = glsl_gz(opts, key)
+    shutil.copyfile(glsl_gz(opts, source), dst + ".tmp")
+    os.replace(dst + ".tmp", dst)
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(os.path.join(gd, key + ".glsl"))
+    dst = os.path.join(gd, key + ".json")
+    with open(dst + ".tmp", "w", encoding="utf-8") as f:
+        json.dump(meta, f)
+    os.replace(dst + ".tmp", dst)
+    fails.pop(key, None)
+
+
 def translate(opts, jobs, fails, log=False):
-    """Runs the translator on jobs, in batches of J processes: their inputs
-    are written first, their GLSL compressed and their inputs deleted after.
-    Fills fails with {key: (message, where)} and removes the keys it
-    translated. With log, each finished batch's keys are added to the work
-    dir's unfinished pass (translation_plan)."""
+    """Translate identical current code/constants/options once per pass.
+    The completion journal still accounts for every runtime key."""
     if not jobs:
         return
     step = BATCH * opts.j
+    reps = {}
+    reused = 0
     for b in range(0, len(jobs), step):
         batch = jobs[b:b + step]
         write_inputs(opts, batch)
+        primary, aliases = [], []
         try:
-            translate_batch(opts, batch, fails)
+            for j in batch:
+                sig = translation_signature(j)
+                k = j["key"]
+                if sig in reps:
+                    aliases.append((reps[sig], k))
+                else:
+                    reps[sig] = k
+                    primary.append(j)
+            if primary:
+                # Do not accept stale translator files after an unsuccessful
+                # process: only this invocation may supply shared results.
+                gd = os.path.join(opts.work, "glsl")
+                for j in primary:
+                    for ext in (".glsl", ".glsl.gz", ".json"):
+                        with contextlib.suppress(FileNotFoundError):
+                            os.unlink(os.path.join(gd, j["key"] + ext))
+                translate_batch(opts, primary, fails)
+                pack_all_glsl(opts, [j["key"] for j in primary])
+                for j in primary:
+                    k = j["key"]
+                    if k not in fails and (not nonempty(glsl_gz(opts, k)) or
+                                          not nonempty(os.path.join(gd, k + ".json"))):
+                        fails[k] = ("translator produced no complete output", "")
+            for source, key in aliases:
+                share_translation(opts, source, key, fails)
+                reused += 1
+            write_fails(opts.work, fails)
         finally:
             drop_inputs(batch)
-        pack_all_glsl(opts, [j["key"] for j in batch])
         if log:
             with open(os.path.join(opts.work, DONE_NAME), "a") as f:
                 f.write("".join(j["key"] + "\n" for j in batch))
         if len(jobs) > step:
             print("o2n_shbuild: %stranslated %d of %d" % (
                 getattr(opts, "label", ""), min(b + step, len(jobs)), len(jobs)), flush=True)
+    if reused:
+        print("o2n_shbuild: reused %d exact-input translations" % reused, flush=True)
 
 
 def translate_batch(opts, jobs, fails):
