@@ -152,7 +152,23 @@ static void codec_close(uint32_t k)
 static bool codec_open(VdDec *d, uint32_t k)
 {
     const char *name = k_codec[d->codec];
-    vpx_codec_dec_cfg_t cfg = {.threads = O2N_VPX_THREADS, .w = d->w, .h = d->h};
+    unsigned threads = O2N_VPX_THREADS;
+    u64 handle = 0;
+    if (R_SUCCEEDED(svcGetInfo(&handle, InfoType_ResourceLimit, INVALID_HANDLE, 0)) && handle) {
+        s64 current = -1, limit = -1;
+        svcGetResourceLimitCurrentValue(&current, (Handle)handle, LimitableResource_Threads);
+        svcGetResourceLimitLimitValue(&limit, (Handle)handle, LimitableResource_Threads);
+        svcCloseHandle((Handle)handle);
+        if (current >= 0 && limit >= current) {
+            /* Leave four slots for the guest; one libvpx thread means work
+               runs on the existing decoder worker, no extra VPX workers. */
+            s64 available = limit - current;
+            if (available < (s64)threads + 4) {
+                threads = available > 4 ? (unsigned)(available - 4) : 1;
+            }
+        }
+    }
+    vpx_codec_dec_cfg_t cfg = {.threads = threads, .w = d->w, .h = d->h};
     vpx_codec_iface_t *iface = d->codec == VD_VP8 ? vpx_codec_vp8_dx() : vpx_codec_vp9_dx();
     vpx_codec_err_t e = vpx_codec_dec_init(&g_vpx[k], iface, &cfg, 0);
     if (e) {
@@ -175,7 +191,7 @@ static bool codec_open(VdDec *d, uint32_t k)
     }
     g_vpx_on[k] = true;
     O2N_INFO("vdec: decoder %u: libvpx %s, %s decoder, %d threads", d->key & 0xff,
-             vpx_codec_version_str(), name, O2N_VPX_THREADS);
+             vpx_codec_version_str(), name, threads);
     return true;
 }
 
@@ -452,4 +468,17 @@ bool o2n_vdec_start(void)
                  WORKER_PRIO, WORKER_CORES, O2N_VPX_THREADS, bad ? "FAILED" : "ok");
     }
     return ok;
+}
+
+void o2n_vdec_defer(void)
+{
+    __atomic_store_n(&g_vd.worker_want, VD_WORKER_DEFERRED, __ATOMIC_RELEASE);
+    O2N_INFO("vdec: decoder worker deferred until first use");
+}
+
+void o2n_vdec_tick(void)
+{
+    if (__atomic_load_n(&g_vd.worker_want, __ATOMIC_ACQUIRE) != VD_WORKER_REQUESTED) return;
+    o2n_vdec_start();
+    __atomic_store_n(&g_vd.worker_want, VD_WORKER_TRIED, __ATOMIC_RELEASE);
 }
