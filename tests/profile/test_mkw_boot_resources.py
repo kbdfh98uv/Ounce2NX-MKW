@@ -183,6 +183,7 @@ int main(void) {
     g_nvn.pools[2].used = false;
     init(3, 0x13f000, 0x4000);
     assert(!share_range(4, &g_nvn.pools[3])); /* straddles window */
+    g_nvn.pools[3].used = false;
     share_leave(&g_nvn.pools[0], a); free(a);
     g_nvn.pools[0].used = false;
     assert(!destroyed && g_share_live == 1 && attr_clear == 1);
