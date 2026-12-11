@@ -53,6 +53,9 @@ extern const O2nHookDef g_o2n_vdec_hooks[];
 /* true: hooked when the game defines it, and not needed for the set. */
 extern const bool g_o2n_vdec_hook_optional[];
 extern const uint32_t g_o2n_vdec_hook_count;
+typedef struct { const char *name; const char *variants[4]; } O2nVdecAbiGroup;
+extern const O2nVdecAbiGroup g_o2n_vdec_abi_groups[];
+extern const uint32_t g_o2n_vdec_abi_group_count;
 
 /* Boot, launcher thread, before the hooks are installed. */
 void o2n_vdec_set_sdk(const O2nVdecSdk *sdk);
