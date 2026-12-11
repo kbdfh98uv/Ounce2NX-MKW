@@ -1,7 +1,9 @@
 # Mario Kart World 1.8.0 — remaining work and acceptance checklist
 
-**Status snapshot:** 2026-12-10  
-**Target:** Mario Kart World 1.8.0 on stock Nintendo Switch V1 (Maxwell GPU, Cortex-A57, 4 GB physical RAM).  
+**Status snapshot:** 2026-12-11
+
+**Target:** Mario Kart World 1.8.0 on stock Nintendo Switch V1 (Maxwell GPU, Cortex-A57, 4 GB physical RAM).
+
 **Primary acceptance goal:** complete one race from menu to results without a crash or out-of-memory failure. A stable 30 FPS is a target, not a demonstrated result.
 
 This is the consolidated engineering backlog. It deliberately separates **implemented**, **host-tested**, **cross-built**, **console-tested**, and **gameplay-verified** work. A parser test, synthetic GPU test, successful NRO link, or host-side scan must never be described as proof of game execution. The first physical guest run is now documented separately from gameplay.
@@ -27,7 +29,8 @@ The checkboxes below are open work items, not claims that every listed feature i
 - The earlier Mesh certification helper collision was fixed by renaming u32 to read_le32 in commit [4b57363](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/4b57363c133316d8f3ef35105305d8774cd2ca6e). The follow-up [Mesh certification workflow](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48181454933) completed successfully and uploaded the standalone synthetic NRO artifact.
 - Actual deep local preflight and first physical guest execution passed: see [hardware report](first-boot-2026-12-10.md). Original MAIN reached graphics initialization, then data-aborted at `main+0x69c020` (FAR `0x20`, X9 zero). No usable game image, menu, race, gameplay memory fit or FPS result. Conventional shader pack absent in this run.
 - The second physical run confirmed NVN2 `231.39` and passed `main+0x69c020`. MAIN then waited at `+0x69c078` with an initialization worker blocked opening `chat:u`. The boot changes and the 1,472 MiB sampled peak are recorded in the [second physical boot report](second-boot-2026-12-10.md).
-- The third physical run loaded 3,893 shaders, created the fifth queue and reached offline GameChat camera initialization, then aborted in its worker. Matching SDK and MAIN analysis confirms reversed native-image builder fields (handle at 0x08, format at 0x10); see [third physical boot report](third-boot-2026-12-10.md). Physical validation of the correction, first guest draw and full shader coverage are still pending.
+- The third physical run loaded 3,893 shaders, created the fifth queue and reached offline GameChat camera initialization, then aborted in its worker. Matching SDK and MAIN analysis confirms reversed native-image builder fields. The fourth run confirmed native camera image resolution. [Third physical boot](third-boot-2026-12-10.md) · [Fourth physical boot](fourth-boot-2026-12-10.md)
+- The eighth run still hit `CreateThread` result `0x10801` at a 96-thread limit after a successful boost request. Seven reclaim passes recovered 46 MiB, with 140 MiB free at the final sample. The ninth probe carries the smaller guest worker budget and the corrected propagation of the small-pool sharing setting. First guest draw, present and menu remain open. [Eighth run](research/fork-resource-integration.md#eighth-physical-result-and-ninth-probe) · [Worker budget](research/native-core-budget.md)
 
 Relevant implementation/evidence: [project status](README.md), [local 1.8.0 inventory](research/local-inventory-180.md), [identity reference](research/identity.md), [profile verifier](../../scripts/verify_mkw_identity.py), [memory implementation](research/ounce2nx/memory-implementation.md), [packed RomFS](research/ounce2nx/romfs-implementation.md), [Mesh hardware certification](research/shaders/mesh-hardware-certification.md).
 
@@ -118,9 +121,9 @@ The current lazy heap configuration is a foundation, not proof that a Switch 1 c
 
 ## Shader extraction, translation and compilation
 
-The local census reports 11,565 unique stage keys across Vertex, Pixel, Compute, Mesh and Task. These are discovered keys, not successfully translated or compiled shaders. One NDSR container remains a key extraction gap in the supplied report.
+The local census reports 11,565 unique keys across Vertex, Pixel, Compute, Mesh and Task. The private conventional pack loaded on console contains 483 vertex, 3300 pixel and 110 compute entries. The corrected NDSR reader recovered 36 keys in one real AGL archive. Bank 24 now survives packing, and the 30 compute shaders that hit the normal UAM temporary limit have isolated DKSH candidates. Full RomFS coverage, the other GLSL emission failure and the candidates' numerical fidelity remain open. [Pack review](research/fork-pr-integration.md#actual-private-pack) · [NDSR and HMMA results](nvn2-boot-2026-12-10.md#private-agl-archive-results)
 
-- [ ] Validate the NDSR reader against the actual private 1.8.0 container and identify the exact previously skipped container.
+- [x] Validate the NDSR reader against the supplied private 1.8.0 AGL archive and identify the records it previously skipped.
 - [ ] Reconcile normalized stage/key/control/variation sets against the reference inventory; investigate the 36-key numerical difference rather than treating a ratio as extraction recall.
 - [ ] Confirm all shader variants and VS/PS pairings, including keys with multiple controls.
 - [ ] Run the complete extraction and shader build pipeline on the local 1.8.0 data with the documented tool revisions.
@@ -228,8 +231,8 @@ Performance patches come after correctness and must preserve simulation timing.
 
 The next concrete actions, based on current evidence, are:
 
-1. Update the exact 917504 profile's game.ini with `push-ini`, reusing the fourth run's runtime, shader pack and RomFS. Verify the eight camera profile words, SDK local event construction, worker progress, first guest draw and remaining pool-address error. See [fourth physical boot](fourth-boot-2026-12-10.md).
-2. Trace the exact readiness field in verified MAIN if the wait persists. Use the enhanced pool diagnostics to identify the caller of any invalid pool-address request.
+1. Run the ninth probe with the current runtime and generated 917504 profile. Verify that the exact worker budget patch passes preflight, that `gpu_pool_share_kib` reaches the runtime, and that the guest passes the failed `CreateThread` and completes its work. Record the resource limit, failure code if any, and committed RAM. [Worker budget](research/native-core-budget.md)
+2. Capture the first guest draw and present, or the first failure before them. Cross the failing command or service with the [current NVN2 audit](nvn2-surface-audit.md) and the exact module build.
 3. Complete the conventional pack from the full RomFS extraction. Validate the 30 HMMA candidates against numerical reference outputs and verify bank 24 bindings on hardware.
 4. Continue toward menu and a complete offline race. Validate the remaining paired Mesh/Task cases and actual game replay when the path reaches them.
 
