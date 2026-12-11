@@ -575,7 +575,7 @@ static __attribute__((noinline)) DkMemBlock memblock_make(const DkMemBlockMaker 
 {
     uint32_t pool = g_space_pool;
     g_space_pool = 0;
-    if (__atomic_load_n(&g_nv_oom, __ATOMIC_ACQUIRE)) {
+    if (__atomic_load_n(&g_nv_oom, __ATOMIC_ACQUIRE) || o2n_nv_resource_stopped()) {
         return NULL;
     }
     if (mm->size % DK_MEMBLOCK_ALIGNMENT) {
@@ -3149,6 +3149,189 @@ uint64_t o2n_nvn_uncommitted(uint64_t addr, uint64_t size)
 /* Partial blocks made so far (the frame pacing report). */
 static uint64_t g_nvn_blocks_made;
 
+/* Adapted from Ounce2NX EVT127 (MIT, Copyright 2026 Ounce2NX contributors).
+   Unlike the reference, never commit additional RAM for a shared window:
+   Mario Kart World is already near the physical limit. Only tiny regular
+   pools in resident lazy memory qualify. The window remains pinned until
+   its last member leaves, and each member keeps its own cache attributes. */
+#define SHARE_POOL_MAX 0x10000ull
+#define SHARE_MAX 2048u
+typedef struct {
+    uint64_t lo, size;
+    DkMemBlock mb;
+    uint64_t gpu;
+    uint32_t gflags, refs;
+} ShareWin;
+static ShareWin g_share[SHARE_MAX];
+static uint32_t g_share_top;
+static uint64_t g_share_win;
+static uint32_t g_share_live, g_share_made, g_share_joins, g_share_cold;
+
+void o2n_nvn_set_pool_share(uint32_t kib)
+{
+    g_share_win = (uint64_t)kib << 10;
+}
+
+static void share_drop(ShareWin *s)
+{
+    if (s->mb) {
+        dkMemBlockDestroy(s->mb);
+        g_share_live--;
+    }
+    s->mb = NULL;
+    s->refs = 0;
+    __atomic_store_n(&s->size, 0, __ATOMIC_RELEASE);
+}
+
+static void share_leave(NvnPoolHost *h, NvnRange *e)
+{
+    ShareWin *s = &g_share[e->share - 1];
+    if (e->share_uc) {
+        svcSetMemoryAttribute(h->cpu + e->lo, e->hi - e->lo, MemAttr_IsUncached, 0);
+    }
+    if (--s->refs == 0) {
+        share_drop(s);
+    }
+}
+
+/* Service thread. A different physical pool overlapping this member could
+   still need its cache attributes on teardown; leave such pools private. */
+static bool share_disjoint(uint32_t slot, uint64_t cpu, uint64_t size)
+{
+    for (uint32_t i = 1, top = nvn_pools_top(); i <= top; i++) {
+        const NvnPoolHost *p = &g_nvn.pools[i - 1];
+        uint64_t lo = (uint64_t)(uintptr_t)p->cpu;
+        if (i != slot && p->used && lo && p->size &&
+            cpu < lo + p->size && lo < cpu + size) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static NvnRange *share_range(uint32_t slot, NvnPoolHost *h)
+{
+    O2nCommit *c = &g_o2n_commit;
+    uint64_t cpu = (uint64_t)(uintptr_t)h->cpu, size = h->size;
+    if (!g_share_win || size > SHARE_POOL_MAX || h->alias || h->ranges ||
+        !o2n_nvn_own_images() || h->nwin != 1 ||
+        (h->flags & (NVN_POOL_SHADER_CODE | NVN_POOL_VIRTUAL | NVN_POOL_PHYSICAL |
+                     NVN_POOL_COMPRESSIBLE)) ||
+        !o2n_commit_inside(c, cpu) || !share_disjoint(slot, cpu, size) ||
+        o2n_nv_resource_stopped()) {
+        return NULL;
+    }
+    uint64_t wlo = cpu & ~(g_share_win - 1);
+    uint64_t whi = wlo + g_share_win;
+    if (size > whi - cpu || !o2n_commit_inside(c, wlo) ||
+        !o2n_commit_inside(c, whi - 1)) {
+        return NULL;
+    }
+    uint32_t pf = pool_dk_flags(h);
+    uint32_t gf = pf & DkMemBlockFlags_GpuAccessMask;
+    bool uc = (pf & DkMemBlockFlags_CpuAccessMask) != DkMemBlockFlags_CpuCached;
+    uint32_t k = SHARE_MAX, free_k = SHARE_MAX;
+    for (uint32_t i = 0; i < g_share_top; i++) {
+        ShareWin *s = &g_share[i];
+        if (!s->size) {
+            if (free_k == SHARE_MAX) free_k = i;
+        } else if (s->mb && s->lo == wlo && s->size == g_share_win && s->gflags == gf) {
+            k = i;
+            break;
+        }
+    }
+    if (k == SHARE_MAX) {
+        if (free_k == SHARE_MAX) {
+            if (g_share_top >= SHARE_MAX) return NULL;
+            free_k = g_share_top;
+        }
+        ShareWin *s = &g_share[free_k];
+        /* Publish the entire pinned interval before releasing the pause
+           lock. Never turn a cold window into a physical allocation. */
+        o2n_pause_lock();
+        if (o2n_commit_unmapped(c, wlo, g_share_win)) {
+            o2n_pause_unlock();
+            g_share_cold++;
+            return NULL;
+        }
+        s->lo = wlo;
+        s->gflags = gf;
+        s->refs = 0;
+        s->mb = NULL;
+        __atomic_store_n(&s->size, g_share_win, __ATOMIC_RELEASE);
+        if (free_k == g_share_top) {
+            __atomic_store_n(&g_share_top, free_k + 1, __ATOMIC_RELEASE);
+        }
+        o2n_pause_unlock();
+        uint64_t t0 = armGetSystemTick();
+        DkMemBlockMaker mm;
+        dkMemBlockMakerDefaults(&mm, g_nvn.dev, (uint32_t)g_share_win);
+        mm.storage = (void *)(uintptr_t)wlo;
+        mm.flags = DkMemBlockFlags_CpuCached | gf;
+        g_space_pool = slot;
+        s->mb = memblock_create(&mm);
+        if (!s->mb) {
+            share_drop(s);
+            return NULL;
+        }
+        s->gpu = dkMemBlockGetGpuAddr(s->mb);
+        g_blk_ticks += armGetSystemTick() - t0;
+        g_nvn_blocks_made++;
+        g_share_made++;
+        g_share_live++;
+        k = free_k;
+    }
+    ShareWin *s = &g_share[k];
+    NvnRange *e = calloc(1, sizeof(*e));
+    if (!e) {
+        if (!s->refs) share_drop(s);
+        return NULL;
+    }
+    if (uc) {
+        armDCacheFlush(h->cpu, size);
+        Result rc = svcSetMemoryAttribute(h->cpu, size, MemAttr_IsUncached, MemAttr_IsUncached);
+        if (R_FAILED(rc)) {
+            free(e);
+            if (!s->refs) share_drop(s);
+            return NULL;
+        }
+        pool_attr_check(slot, h->cpu, size, DkMemBlockFlags_CpuUncached);
+    }
+    s->refs++;
+    e->lo = 0;
+    e->hi = size;
+    e->mb = s->mb;
+    e->gpu = s->gpu + cpu - s->lo;
+    e->image = false;
+    e->share = k + 1;
+    e->share_uc = uc;
+    o2n_nvn_gpu_span_add(slot, e->gpu, size);
+    e->next = h->ranges;
+    h->ranges = e;
+    h->win_bytes += size;
+    __atomic_store_n(&h->win[0], e, __ATOMIC_RELEASE);
+    h->nranges++;
+    h->range_bytes += size;
+    g_nvn.pool_bytes += size;
+    g_share_joins++;
+    if (g_share_joins <= 4 || !(g_share_joins & (g_share_joins - 1))) {
+        O2N_INFO("NVN: shared GPU windows: %u live, %u made, %u pools joined, %u cold refused",
+                 g_share_live, g_share_made, g_share_joins, g_share_cold);
+    }
+    return e;
+}
+
+static void share_spans(void (*fn)(void *, uint64_t, uint64_t), void *ctx)
+{
+    uint32_t n = __atomic_load_n(&g_share_top, __ATOMIC_ACQUIRE);
+    for (uint32_t i = 0; i < n; i++) {
+        uint64_t size = __atomic_load_n(&g_share[i].size, __ATOMIC_ACQUIRE);
+        if (size) {
+            fn(ctx, __atomic_load_n(&g_share[i].lo, __ATOMIC_RELAXED), size);
+        }
+    }
+}
+
 /* The partial block of pool `slot` that covers [off, off + size), made if no
    block covers it yet. Service thread. */
 static NvnRange *range_get(uint32_t slot, uint64_t off, uint64_t size)
@@ -3183,6 +3366,9 @@ static NvnRange *range_get(uint32_t slot, uint64_t off, uint64_t size)
     if (make_device(g_nvn.origin, g_nvn.depth) != 0) {
         return NULL;
     }
+    NvnRange *shared = share_range(slot, h);
+    if (shared) return shared;
+    if (o2n_nv_resource_stopped()) return NULL;
     uint64_t lo = w0 << NVN_RANGE_SHIFT, hi = (w1 + 1) << NVN_RANGE_SHIFT;
     if (hi > h->size) {
         hi = h->size;
@@ -3838,7 +4024,11 @@ static void ranges_destroy(NvnPoolHost *h)
         o2n_nvn_ximg_destroy(e->ximg);
         /* Last before the destroy: the wrap then does not note it again. */
         o2n_nvn_gone_note((uint32_t)(h - g_nvn.pools) + 1, e->gpu, e->hi - e->lo);
-        dkMemBlockDestroy(e->mb);
+        if (e->share) {
+            share_leave(h, e);
+        } else {
+            dkMemBlockDestroy(e->mb);
+        }
         g_nvn.pool_bytes -= e->hi - e->lo;
         free(e);
         e = n;
@@ -10149,7 +10339,7 @@ static bool gpu_block(uint64_t gpu, uint64_t size, DkMemBlock *mb, uint32_t *off
         for (const NvnRange *r = h->ranges; r; r = r->next) {
             if (r->mb && gpu >= r->gpu && o2n_nvn_range_fits(r->hi - r->lo, gpu - r->gpu, size)) {
                 *mb = r->mb;
-                *off = (uint32_t)(gpu - r->gpu);
+                *off = (uint32_t)(gpu - dkMemBlockGetGpuAddr(r->mb));
                 return true;
             }
         }
@@ -17630,6 +17820,7 @@ static uint32_t service_call(NvnCall *c)
 
 void o2n_nvn_pool_spans(void (*fn)(void *ctx, uint64_t addr, uint64_t size), void *ctx)
 {
+    share_spans(fn, ctx);
     for (uint32_t s = 1, ptop = nvn_pools_top(); s <= ptop; s++) {
         const NvnPoolHost *h = &g_nvn.pools[s - 1];
         if (h->used && h->cpu && h->size) {
