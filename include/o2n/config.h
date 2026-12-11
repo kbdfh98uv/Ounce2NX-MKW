@@ -473,6 +473,8 @@ typedef struct {
        sets cached_pools_bad_line; the boot refuses. */
     uint32_t cached_pools;
     uint32_t cached_pools_bad_line;
+    /* gpu_pool_share_kib: 0 or a power of two, 128..4096 KiB. */
+    uint32_t gpu_pool_share_kib, gpu_pool_share_bad_line;
     /* gpu_max_anisotropy = [@<option>] 1 | 2 | 4 | 8 | 16: the most
        anisotropic filtering a sampler gets; 0 (no line): what the game asks
        for. A line with an option (declared above) holds only while that
