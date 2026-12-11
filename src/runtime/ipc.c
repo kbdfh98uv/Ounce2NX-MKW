@@ -1004,10 +1004,17 @@ void o2n_ipc_set_writable(bool (*fn)(uint64_t addr, uint64_t size))
 
 static uint32_t g_aud_rev_logged; /* 1: parameter, 2: update, 4: update not writable */
 
+static bool aud_rev_valid(uint32_t w)
+{
+    uint32_t tag = w & AUD_REV_MASK;
+    uint32_t digit = w >> 24;
+    return (tag == AUD_REV_S1 || tag == AUD_REV_S2) && digit >= '1' && digit <= '?';
+}
+
 static bool aud_rev_fix(uint8_t *p)
 {
     uint32_t w = o2n_rd32(p);
-    if ((w & AUD_REV_MASK) != AUD_REV_S2) {
+    if (!aud_rev_valid(w) || (w & AUD_REV_MASK) != AUD_REV_S2) {
         return false;
     }
     o2n_wr32(p, (w & ~AUD_REV_MASK) | AUD_REV_S1);
@@ -1048,6 +1055,23 @@ typedef struct {
 #define AUD_POOL_BYTES 0x20u
 #define AUD_POOL_REQUEST_ATTACH 4u
 #define AUD_POOL_LOGS 8u
+#define AUD_BEHAVIOR_BYTES 0x10u
+
+/* The SDK builds a 0x40-byte header with ten section lengths, followed
+   by the fixed-size behavior record. Validate before changing either
+   revision or committing any lazy pages. The descriptor may include
+   trailing capacity, but the declared total cannot exceed it. */
+static bool aud_update_layout(const uint8_t *p, uint64_t size)
+{
+    if (size < AUD_UPDATE_HEADER + AUD_BEHAVIOR_BYTES) return false;
+    uint32_t rev = o2n_rd32(p);
+    if (!aud_rev_valid(rev) || o2n_rd32(p + AUD_UPDATE_HEADER) != rev ||
+        o2n_rd32(p + 4) != AUD_BEHAVIOR_BYTES ||
+        o2n_rd32(p + 8) % AUD_POOL_BYTES) return false;
+    uint64_t total = AUD_UPDATE_HEADER;
+    for (unsigned i = 1; i <= 10; ++i) total += o2n_rd32(p + 4 * i);
+    return total == o2n_rd32(p + 0x3c) && total <= size;
+}
 
 static uint32_t (*g_commit)(uint64_t addr, uint64_t size);
 static uint32_t g_aud_pool_logs;
@@ -1059,7 +1083,8 @@ void o2n_ipc_set_commit(uint32_t (*fn)(uint64_t addr, uint64_t size))
 
 static void aud_pools(const AudUpdate *u, uint64_t addr, uint64_t size)
 {
-    if (!g_commit || !g_readable || !g_readable(addr, AUD_UPDATE_HEADER)) {
+    /* Called only after aud_update_layout checked the header and behavior. */
+    if (!g_commit || !g_readable) {
         return;
     }
     const uint8_t *p = (const uint8_t *)(uintptr_t)addr;
@@ -1086,11 +1111,17 @@ static void aud_pools(const AudUpdate *u, uint64_t addr, uint64_t size)
 static void aud_update_buffer(void *ctx, uint64_t addr, uint64_t size)
 {
     AudUpdate *u = ctx;
-    if (size < AUD_UPDATE_HEADER + 4) {
+    const uint64_t prefix = AUD_UPDATE_HEADER + AUD_BEHAVIOR_BYTES;
+    if (size < prefix || size > UINT64_MAX - addr || !g_readable ||
+        !g_readable(addr, prefix)) {
+        return;
+    }
+    uint8_t *p = (uint8_t *)(uintptr_t)addr;
+    if (!aud_update_layout(p, size)) {
         return;
     }
     aud_pools(u, addr, size);
-    if (!g_writable || !g_writable(addr, AUD_UPDATE_HEADER + 4)) {
+    if (!g_writable || !g_writable(addr, prefix)) {
         if (g_readable && g_readable(addr, 4) &&
             (o2n_rd32((const uint8_t *)(uintptr_t)addr) & AUD_REV_MASK) == AUD_REV_S2 &&
             !(__atomic_fetch_or(&g_aud_rev_logged, 4u, __ATOMIC_RELAXED) & 4u)) {
@@ -1100,7 +1131,6 @@ static void aud_update_buffer(void *ctx, uint64_t addr, uint64_t size)
         }
         return;
     }
-    uint8_t *p = (uint8_t *)(uintptr_t)addr;
     uint32_t rev = o2n_rd32(p);
     if (aud_rev_fix(p)) {
         aud_rev_fix(p + AUD_UPDATE_HEADER);
