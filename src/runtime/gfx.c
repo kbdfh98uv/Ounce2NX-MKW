@@ -1,4 +1,5 @@
 #include "o2n/gfx.h"
+#include "o2n/nvn_cpu_forward.h"
 #include "o2n/s2only.h"
 
 #include <switch/types.h>
@@ -482,9 +483,29 @@ static bool g_nvn_full_logged;
 static void *hk_nvn_get_proc_address(const void *device, const char *name);
 static uint32_t g_nvn_real;
 
+static uint64_t g_native_cpu_sdk;
+
+void o2n_gfx_set_native_cpu_sdk(const uint8_t id[32], uint64_t base,
+                               uint32_t text_off, uint32_t text_size)
+{
+    g_native_cpu_sdk = 0;
+    if (base && base <= UINT64_MAX - O2N_NVN_CPU_SIZE_RVA - O2N_NVN_CPU_SIZE_SIZE &&
+        o2n_nvn_cpu_sdk_supported(id, text_off, text_size)) {
+        g_native_cpu_sdk = base;
+        O2N_INFO("NVN: audited native CPU cooperative matrix helpers enabled");
+    }
+}
+
 static void *nvn_proc(const char *name)
 {
     void *fn = o2n_nvn_lookup(name);
+    if (!fn && g_native_cpu_sdk) {
+        if (o2n_strcmp(name, "nvnDeviceConvertCooperativeVectorMatrix") == 0) {
+            fn = (void *)(uintptr_t)(g_native_cpu_sdk + O2N_NVN_CPU_CONVERT_RVA);
+        } else if (o2n_strcmp(name, "nvnDeviceGetCooperativeVectorMatrixSize") == 0) {
+            fn = (void *)(uintptr_t)(g_native_cpu_sdk + O2N_NVN_CPU_SIZE_RVA);
+        }
+    }
     if (fn) {
         __atomic_add_fetch(&g_nvn_real, 1, __ATOMIC_RELAXED);
         return fn;
