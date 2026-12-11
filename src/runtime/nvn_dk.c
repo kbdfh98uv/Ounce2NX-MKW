@@ -12921,6 +12921,24 @@ static void output_follow(NvnWinHost *w, bool first)
 static uint32_t win_init(uint32_t slot)
 {
     NvnWinHost *w = &g_nvn.wins[slot - 1];
+    w->next = 0;
+    w->acquired = 0;
+    w->release_pending = 0;
+    w->presents = 0;
+    for (int32_t i = 0; i < w->ntex; i++) {
+        const NvnTexHost *t = nvn_tex_host(w->tex[i]);
+        if (!t || !t->used || t->fini) {
+            ONCE("NVN: cannot open a window with an invalid texture");
+            return k_fail;
+        }
+        for (int32_t j = 0; j < i; j++) {
+            if (w->tex[i] == w->tex[j]) {
+                ONCE("NVN: cannot open a window with a duplicate texture");
+                return k_fail;
+            }
+        }
+        w->tex_gen[i] = t->gen;
+    }
     if (make_device(g_nvn.origin, g_nvn.depth) != 0) {
         return k_fail;
     }
@@ -12991,6 +13009,59 @@ static uint32_t win_init(uint32_t slot)
              big ? O2N_OUTPUT_DOCKED_WIDTH : SC_WIDTH, big ? O2N_OUTPUT_DOCKED_HEIGHT : SC_HEIGHT);
     output_follow(w, true);
     return 0;
+}
+
+static NvnTexHost *window_source(const NvnWinHost *w, uint32_t idx)
+{
+    if (idx >= (uint32_t)w->ntex || idx >= NVN_WINDOW_TEXTURES) {
+        return NULL;
+    }
+    NvnTexHost *t = nvn_tex_host(w->tex[idx]);
+    return t && t->used && !t->fini && t->gen == w->tex_gen[idx] ? t : NULL;
+}
+
+/* Acquires in mailbox order, after any queued presents that used this
+   texture. The returned sync owns a copy of the submitted fence, so it
+   remains valid when the window records another release for that index. */
+static uint32_t win_acquire(NvnCall *c)
+{
+    uint32_t slot = (uint32_t)c->a[0], ss = (uint32_t)c->a[2];
+    if (!slot || slot > NVN_MAX_WINDOWS || ss > NVN_MAX_SYNCS) {
+        return NVN_WINDOW_ACQUIRE_ERROR;
+    }
+    NvnWinHost *w = &g_nvn.wins[slot - 1];
+    NvnSyncHost *s = ss ? &g_nvn.syncs[ss - 1] : NULL;
+    int32_t n = (int32_t)c->a[1];
+    if (!w->sc || !w->used || n <= 0 || n > w->ntex || n > NVN_WINDOW_TEXTURES ||
+        (s && !s->used)) {
+        return NVN_WINDOW_ACQUIRE_ERROR;
+    }
+    int32_t idx = w->next < n ? w->next : 0;
+    for (int32_t i = 0; i < n; i++, idx = (idx + 1) % n) {
+        uint32_t bit = 1u << idx;
+        if ((w->acquired & bit) || !window_source(w, (uint32_t)idx)) {
+            continue;
+        }
+        bool pending = (w->release_pending & bit) != 0;
+        if (pending && !s) {
+            DkResult rc = dkFenceWait(&w->release[idx], NVN_WAIT_SLICE_NS);
+            if (rc != DkResult_Success) {
+                return rc == DkResult_Timeout ? NVN_WIN_ACQUIRE_RETRY : NVN_WINDOW_ACQUIRE_ERROR;
+            }
+        }
+        if (s) {
+            if (pending) {
+                s->fence = w->release[idx];
+            }
+            __atomic_store_n(&s->state, pending ? 1 : 2, __ATOMIC_RELEASE);
+        }
+        w->acquired |= bit;
+        w->next = (idx + 1) % n;
+        c->a[3] = (uint32_t)idx;
+        return NVN_WINDOW_ACQUIRE_SUCCESS;
+    }
+    ONCE("NVN: no unowned window texture in the active set");
+    return NVN_WINDOW_ACQUIRE_ERROR;
 }
 
 static uint32_t win_fini(uint32_t slot)
@@ -13742,12 +13813,18 @@ static bool present_upscale(NvnQueueHost *q, NvnWinHost *w, const NvnTexHost *t,
     return ok;
 }
 
-/* Acquires a swapchain image, copies window texture idx into it (or dark
-   grey), adds the probe (game presents only) and the strip, and presents.
+/* Acquires a swapchain image, copies window texture idx into it,
+   adds the probe (game presents only) and the strip, and presents.
    hold: the gated frames this present ends (present gate; 0: none). */
-static void present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_t stall_ms,
-                          uint32_t hold, uint32_t *tslot_out, bool *copied)
+static bool present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_t stall_ms,
+                          uint32_t hold)
 {
+    NvnTexHost *t = window_source(w, idx);
+    if (!t || !t->ok || dkQueueIsInErrorState(q->q)) {
+        ONCE("NVN: cannot present an unavailable window image or failed queue");
+        return false;
+    }
+    uint32_t tslot = w->tex[idx];
     /* nvnWindowSetPresentInterval takes effect at the next present. A
        present that ends k gated frames stays up for k refreshes, or the
        game's own interval when that is longer: a game whose interval stays
@@ -13772,48 +13849,45 @@ static void present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_t
     uint64_t t0 = armGetSystemTick();
     int img = dkQueueAcquireImage(q->q, w->sc);
     g_acquire_ticks += armGetSystemTick() - t0;
+    if (img < 0 || (uint32_t)img >= w->nimg) {
+        ONCE("NVN: swapchain acquisition did not return a valid image");
+        return false;
+    }
     const uint64_t ring0 = g_ringwait_ticks;
     ring_begin(q);
-    uint32_t tslot = idx < NVN_WINDOW_TEXTURES ? w->tex[idx] : 0;
-    NvnTexHost *t = nvn_tex_host(tslot);
     DkImageView dv;
     dkImageViewDefaults(&dv, &w->images[img]);
-    if (t && t->ok) {
-        /* The bytes the game wrote, as the console's display shows them: an
-           sRGB window texture is read through its plain format, or the 2D
-           engine would decode it on the way (a texel 2e 25 1c was shown as
-           07 05 03, far too dark next to the console's own pictures). */
-        DkImageView sv;
-        dkImageViewDefaults(&sv, &t->img);
-        sv.format = nvn_window_raw_format(t->format);
-        uint32_t sw = w->crop[2] > 0 ? (uint32_t)w->crop[2] : 0;
-        uint32_t sh = w->crop[3] > 0 ? (uint32_t)w->crop[3] : 0;
-        if (!sw || !sh) {
-            sw = t->width;
-            sh = t->height;
-        }
-        DkImageRect sr = {(uint32_t)(w->crop[0] > 0 ? w->crop[0] : 0),
-                          (uint32_t)(w->crop[1] > 0 ? w->crop[1] : 0), 0, sw, sh, 1};
-        DkImageRect dr = {0, 0, 0, w->width, w->height, 1};
-        /* No flip: with the lower-left origin the hardware flips Y while
-           rasterizing (deko3d's OriginLowerLeft), so memory is already top
-           down for scanout. Unverified on hardware. */
-        if (!present_upscale(q, w, t, &sr, img)) {
-            uint32_t flags = DkBlitFlag_FilterLinear;
-            tc_flush(q->cb, &q->rs);
-            dkCmdBufBlitImage(q->cb, &sv, &sr, &dv, &dr, flags, 0);
-        }
-    } else {
-        ONCE("NVN: a presented window texture has no image; presenting dark grey instead");
-        dkCmdBufBindRenderTargets(q->cb, (const DkImageView *[]){&dv}, 1, NULL);
-        float grey[4] = {0.1f, 0.1f, 0.1f, 1.0f};
-        dkCmdBufClearColor(q->cb, 0, DkColorMask_RGBA, grey);
+    /* The bytes the game wrote, as the console's display shows them: an
+       sRGB window texture is read through its plain format, or the 2D
+       engine would decode it on the way (a texel 2e 25 1c was shown as
+       07 05 03, far too dark next to the console's own pictures). */
+    DkImageView sv;
+    dkImageViewDefaults(&sv, &t->img);
+    sv.format = nvn_window_raw_format(t->format);
+    uint32_t sw = w->crop[2] > 0 ? (uint32_t)w->crop[2] : 0;
+    uint32_t sh = w->crop[3] > 0 ? (uint32_t)w->crop[3] : 0;
+    if (!sw || !sh) {
+        sw = t->width;
+        sh = t->height;
+    }
+    DkImageRect sr = {(uint32_t)(w->crop[0] > 0 ? w->crop[0] : 0),
+                      (uint32_t)(w->crop[1] > 0 ? w->crop[1] : 0), 0, sw, sh, 1};
+    DkImageRect dr = {0, 0, 0, w->width, w->height, 1};
+    /* The 2D copy (or upscaler queue) consumes the just-rendered image. */
+    tc_flush(q->cb, &q->rs);
+    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+    /* No flip: with the lower-left origin the hardware flips Y while
+       rasterizing (deko3d's OriginLowerLeft), so memory is already top
+       down for scanout. Unverified on hardware. */
+    if (!present_upscale(q, w, t, &sr, img)) {
+        uint32_t flags = DkBlitFlag_FilterLinear;
+        dkCmdBufBlitImage(q->cb, &sv, &sr, &dv, &dr, flags, 0);
     }
     ovl_record(q, &dv, w, stall_ms);
     bisect_record(q, &dv, w);
     if (!stall_ms) {
         probe_read();
-        probe_record(q, &dv, w->width, w->height, w->height - OVL_H + 4, t && t->ok ? t : NULL,
+        probe_record(q, &dv, w->width, w->height, w->height - OVL_H + 4, t,
                      tslot, w->presents + 1);
         shot_write();
         shot_record(q, w, t, tslot, w->presents + 1);
@@ -13828,25 +13902,34 @@ static void present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_t
                      w->crop[3]);
         }
     }
+    /* Include every read of the guest source, even the optional readback.
+       Signal after copy/compute work reaches the release point. */
+    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+    dkCmdBufSignalFence(q->cb, &w->release[idx], true);
     ring_submit(q);
     g_pring_ticks += g_ringwait_ticks - ring0;
     t0 = armGetSystemTick();
     dkQueuePresentImage(q->q, w->sc, img);
     g_qpresent_ticks += armGetSystemTick() - t0;
-    *tslot_out = tslot;
-    *copied = t && t->ok;
+    if (dkQueueIsInErrorState(q->q)) {
+        return false;
+    }
+    w->release_pending |= 1u << idx;
+    w->acquired &= ~(1u << idx);
+    return true;
 }
 
 static uint32_t present(uint32_t qslot, uint32_t wslot, uint32_t idx)
 {
     NvnQueueHost *q = &g_nvn.queues[qslot - 1];
     NvnWinHost *w = &g_nvn.wins[wslot - 1];
-    if (!q->q || !w->sc) {
+    if (!q->q || !w->sc || idx >= NVN_WINDOW_TEXTURES || !(w->acquired & (1u << idx))) {
+        ONCE("NVN: present without an acquired window texture");
         return k_fail;
     }
-    uint32_t tslot;
-    bool copied;
-    present_frame(q, w, idx, 0, g_present_group, &tslot, &copied);
+    if (!present_frame(q, w, idx, 0, g_present_group)) {
+        return k_fail;
+    }
     w->presents++;
     g_shown_gen++;
     bisect_tick(w->presents);
@@ -13873,9 +13956,9 @@ static uint32_t present(uint32_t qslot, uint32_t wslot, uint32_t idx)
         flush_missing();
     }
     if (w->presents <= 3 || (w->presents & (w->presents - 1)) == 0) {
-        O2N_INFO("NVN: present %lu (texture slot %u, %s); %u deko3d errors so far, uptime %lu "
+        O2N_INFO("NVN: present %lu (texture slot %u, copied); %u deko3d errors so far, uptime %lu "
                  "ms",
-                 (unsigned long)w->presents, tslot, copied ? "copied" : "no image", g_dk_errors,
+                 (unsigned long)w->presents, w->tex[idx], g_dk_errors,
                  (unsigned long)(armTicksToNs(now) / 1000000ULL));
     }
     return 0;
@@ -13896,7 +13979,7 @@ void o2n_nvn_idle(void)
     g_ovl.last_stall = now;
     NvnQueueHost *q = &g_nvn.queues[g_ovl.last_q - 1];
     NvnWinHost *w = &g_nvn.wins[g_ovl.last_w - 1];
-    if (!q->q || !w->sc) {
+    if (!q->q || !w->sc || (w->acquired & (1u << g_ovl.last_idx))) {
         return;
     }
     if (dkQueueIsInErrorState(q->q)) {
@@ -13921,11 +14004,14 @@ void o2n_nvn_idle(void)
         g_ovl.failed = true;
         return;
     }
-    uint32_t tslot;
-    bool copied;
-    present_frame(q, w, g_ovl.last_idx, since / 1000000ull ? since / 1000000ull : 1, 0, &tslot,
-                  &copied);
+    w->acquired |= 1u << g_ovl.last_idx;
+    bool shown = present_frame(q, w, g_ovl.last_idx,
+                               since / 1000000ull ? since / 1000000ull : 1, 0);
     GUARD_END(&g);
+    if (!shown) {
+        g_ovl.failed = true;
+        return;
+    }
     g_ovl.stall_presents++;
     if (g_ovl.stall_presents <= 3 || (g_ovl.stall_presents & (g_ovl.stall_presents - 1)) == 0) {
         O2N_INFO("NVN: no present from the game for %lu ms (frame %lu): its last picture was "
@@ -14100,13 +14186,14 @@ static const char *const k_nc_names[NC_OPS] = {
     [NC_TEX_FINI] = "texture finalize", [NC_REG_PAGE] = "texture registration page",
     [NC_SAMPLER_DESC] = "sampler descriptor",
     [NC_WIN_INIT] = "window init",    [NC_WIN_FINI] = "window finalize",
+    [NC_WIN_ACQUIRE] = "window acquire",
     [NC_PRESENT] = "present",         [NC_PROG_FREE] = "program free",
     [NC_PROG_BLOCK] = "program block", [NC_DEVICE_RESET] = "device reset",
     [NC_GUARD_TEST] = "guard test",   [NC_TEXELS] = "texels",
     [NC_SHADER_SEEN] = "shader seen", [NC_CS_TEST] = "compute test",
     [NC_GPU_BENCH] = "GPU bench",     [NC_SYNC_FINI] = "sync finalize",
 };
-_Static_assert(NC_GPU_BENCH < NC_OPS, "service call counters");
+_Static_assert(NC_WIN_ACQUIRE < NC_OPS, "service call counters");
 
 /* --- frame pacing ------------------------------------------------------------ */
 
@@ -17391,7 +17478,13 @@ static uint32_t service_call(NvnCall *c)
         r = c->a[0] && c->a[0] <= NVN_MAX_WINDOWS ? win_init((uint32_t)c->a[0]) : k_fail;
         break;
     case NC_WIN_FINI:
+        if (g_ovl.last_w == c->a[0]) {
+            g_ovl.have_last = false;
+        }
         r = c->a[0] && c->a[0] <= NVN_MAX_WINDOWS ? win_fini((uint32_t)c->a[0]) : k_fail;
+        break;
+    case NC_WIN_ACQUIRE:
+        r = win_acquire(c);
         break;
     case NC_TEXELS:
         r = texels((uint32_t)c->a[1], c->a[2] != 0, c->p[0], c->p[1], c->p[2], c->out[0], c->a[3],

@@ -365,7 +365,8 @@ static uint32_t rpc(NvnCall *c)
     uint32_t op = c->op;
     uint32_t rc = o2n_gfx_run(o2n_nvn_service, c, NVN_RPC_MS);
     uint64_t dt = armGetSystemTick() - t0;
-    bool gpu = op == NC_SYNC_POLL || op == NC_QUEUE_FINISH || op == NC_PRESENT;
+    bool gpu = op == NC_SYNC_POLL || op == NC_QUEUE_FINISH || op == NC_PRESENT ||
+               op == NC_WIN_ACQUIRE;
     __atomic_fetch_add(&g_nvn_wait_ticks[gpu ? 0 : 1], dt, __ATOMIC_RELAXED);
     uint64_t m = __atomic_load_n(&g_nvn_wait_max, __ATOMIC_RELAXED);
     while (dt > m && !__atomic_compare_exchange_n(&g_nvn_wait_max, &m, dt, true,
@@ -2633,7 +2634,7 @@ static void nvnSyncFinalize(NvnSync *s)
        turn, so a sync made meanwhile gets another. */
     NvnCall c = {.op = NC_SYNC_FINI, .a = {slot}};
     if (slot && !post(&c, NULL, 0, 4)) {
-        __atomic_store_n(&g_nvn.syncs[slot - 1].used, 0, __ATOMIC_RELEASE);
+        rpc(&c);
     }
     s->magic = 0;
 }
@@ -4342,9 +4343,10 @@ static void nvnWindowBuilderSetPresentInterval(NvnWinBuilder *b, int v)
 
 static void nvnWindowBuilderSetTextures(NvnWinBuilder *b, int n, const NvnTex *const *t)
 {
-    if (n > NVN_WINDOW_TEXTURES) {
-        O2N_ERR("NVN: a window of %d textures; the first %d are used", n, NVN_WINDOW_TEXTURES);
-        n = NVN_WINDOW_TEXTURES;
+    if (n <= 0 || n > NVN_WINDOW_TEXTURES || !t) {
+        ONCE("NVN: a window with an invalid texture list");
+        b->ntex = 0;
+        return;
     }
     b->ntex = n;
     for (int i = 0; i < n; i++) {
@@ -4356,6 +4358,9 @@ static bool nvnWindowInitialize(NvnWin *w, const NvnWinBuilder *b)
 {
     FIRST("nvnWindowInitialize");
     o2n_memset(w, 0, sizeof(*w));
+    if (b->ntex <= 0 || b->ntex > NVN_WINDOW_TEXTURES) {
+        return false;
+    }
     ensure_device();
     uint32_t slot = take_slot(&g_nvn.wins[0].used, sizeof(NvnWinHost), NVN_MAX_WINDOWS);
     if (!slot) {
@@ -4364,8 +4369,8 @@ static bool nvnWindowInitialize(NvnWin *w, const NvnWinBuilder *b)
     }
     NvnWinHost *h = &g_nvn.wins[slot - 1];
     h->ntex = b->ntex;
-    h->next = 0;
     h->interval = b->interval;
+    o2n_memset(h->crop, 0, sizeof(h->crop));
     for (int i = 0; i < b->ntex; i++) {
         h->tex[i] = b->tex[i] && b->tex[i]->magic == NVN_TEX_MAGIC ? b->tex[i]->slot : 0;
     }
@@ -4394,25 +4399,23 @@ static void nvnWindowFinalize(NvnWin *w)
     w->magic = 0;
 }
 
-/* The game's window textures are free at once: the replay copies a presented
-   texture to the swapchain in queue order, before later commands can write
-   it. The sync is marked signalled. */
 static int nvnWindowAcquireTexture(NvnWin *w, NvnSync *s, int *idx)
 {
-    if (w->magic != NVN_WIN_MAGIC || !idx) {
+    uint32_t ss = sync_slot(s);
+    if (!w || w->magic != NVN_WIN_MAGIC || !idx || (s && !ss)) {
         return NVN_WINDOW_ACQUIRE_ERROR;
     }
-    NvnWinHost *h = &g_nvn.wins[w->slot - 1];
-    /* The first nactive textures rotate (nvnWindowSetNumActiveTextures). */
-    int n = w->nactive > 0 && w->nactive < h->ntex ? w->nactive : h->ntex;
-    int i = h->next < n ? h->next : 0;
-    h->next = n ? (i + 1) % n : 0;
-    *idx = i;
-    uint32_t ss = sync_slot(s);
-    if (ss) {
-        __atomic_store_n(&g_nvn.syncs[ss - 1].state, 2, __ATOMIC_RELEASE);
+    for (;;) {
+        NvnCall c = {.op = NC_WIN_ACQUIRE, .a = {w->slot, w->nactive, ss}};
+        uint32_t result = rpc(&c);
+        if (result == NVN_WINDOW_ACQUIRE_SUCCESS) {
+            *idx = (int)c.a[3];
+            return NVN_WINDOW_ACQUIRE_SUCCESS;
+        }
+        if (result != NVN_WIN_ACQUIRE_RETRY) {
+            return NVN_WINDOW_ACQUIRE_ERROR;
+        }
     }
-    return NVN_WINDOW_ACQUIRE_SUCCESS;
 }
 
 static int nvnWindowGetPresentInterval(const NvnWin *w)
@@ -4699,7 +4702,7 @@ static void present_limit(void)
 static void nvnQueuePresentTexture(NvnQueue *q, NvnWin *w, int idx)
 {
     FIRST("nvnQueuePresentTexture");
-    if (!queue_ok(q) || w->magic != NVN_WIN_MAGIC) {
+    if (!queue_ok(q) || !w || w->magic != NVN_WIN_MAGIC || idx < 0 || idx >= w->ntex) {
         return;
     }
     w->presents++;

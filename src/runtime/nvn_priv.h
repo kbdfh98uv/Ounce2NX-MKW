@@ -524,7 +524,7 @@ typedef struct {
 
 typedef struct {
     uint32_t used;
-    uint32_t state;   /* 0 never fenced, 1 fence submitted */
+    uint32_t state;   /* 0 never fenced, 1 fence submitted, 2 already available */
     DkFence fence;
     /* Fences of this sync queued by game threads, and of those the ones
        the service thread has run (queued queue work, NvnPost). */
@@ -721,12 +721,17 @@ typedef struct {
    (NVN games ask for 2 or 3), so a game that renders ahead of the display
    (triple buffering) can. */
 #define NVN_SC_IMAGES_MAX 3
+#define NVN_WIN_ACQUIRE_RETRY 2u /* internal: the caller did not supply a sync */
 
 typedef struct {
     uint32_t used;
     int32_t ntex;
     uint32_t tex[NVN_WINDOW_TEXTURES]; /* texture slots */
+    uint32_t tex_gen[NVN_WINDOW_TEXTURES];
     int32_t next;
+    uint32_t acquired;       /* textures owned by the guest or a present in progress */
+    uint32_t release_pending; /* release fences recorded by presentation */
+    DkFence release[NVN_WINDOW_TEXTURES];
     int32_t interval;
     int32_t crop[4];
     DkSwapchain sc;
@@ -924,6 +929,7 @@ enum {
     NC_VMAP,            /* a[0] virtual pool slot, a[1] n, p[0] NvnVmapReq[n]: map and
                            unmap pages (nvnMemoryPoolMapVirtual) */
     NC_SYNC_FINI,       /* a[0] sync slot: free it (queued after the work that uses it) */
+    NC_WIN_ACQUIRE,     /* a[0] window, a[1] active count, a[2] sync slot or 0, a[3] index out */
 };
 
 /* --- virtual memory pools (nvn_vpool.c; service thread unless noted) ------ */
