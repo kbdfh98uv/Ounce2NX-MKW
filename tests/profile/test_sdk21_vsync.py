@@ -79,11 +79,68 @@ int main(void){
 
     def test_service_uses_real_vi_event(self):
         src=(ROOT/"src/runtime/gfx_service.c").read_text()
-        block=src[src.index("static Result get_vsync_handle("):src.index("static Result serve(")]
-        self.assertIn("viOpenDefaultDisplay(&g_vsync_display)",block)
-        self.assertIn("viGetDisplayVsyncEvent(&g_vsync_display, &e)",block)
-        self.assertIn("o2n_gfx_reply_handle(e.revent)",block)
-        self.assertNotIn("svcSignalEvent(",block)
+        block = src[src.index("static ViDisplay g_boot_display;"):
+                    src.index("static Result serve(")]
+        code = r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#define O2N_ERR(...) ((void)0)
+#define R_SUCCEEDED(rc) ((rc) == 0)
+#define R_FAILED(rc) ((rc) != 0)
+#define MAKERESULT(module, code) 456
+typedef uint32_t Result;
+typedef struct { uint64_t display_id; bool initialized; } ViDisplay;
+typedef struct { uint32_t revent; } Event;
+static Result open_rc, event_rc;
+static uint32_t open_count, event_count, replies, last_reply, handle;
+static Result __real_viOpenDisplay(const char *name, ViDisplay *out) {
+    open_count++;
+    if (!open_rc) *out = (ViDisplay){!strcmp(name, "Default") ? 74u : 99u, true};
+    return open_rc;
+}
+static Result viGetDisplayVsyncEvent(ViDisplay *display, Event *event) {
+    assert(display->initialized && display->display_id == 74);
+    event_count++;
+    if (!event_rc) event->revent = handle;
+    return event_rc;
+}
+static void o2n_gfx_reply_handle(uint32_t h) {
+    replies++;
+    last_reply = h;
+}
+''' + block + r'''
+int main(void) {
+    ViDisplay display = {0};
+    assert(get_vsync_handle() == 456 && !event_count);
+    assert(__wrap_viOpenDisplay("Internal", &display) == 0);
+    assert(get_vsync_handle() == 456 && !event_count);
+    open_rc = 0x1272;
+    assert(__wrap_viOpenDisplay("Default", &display) == 0x1272);
+    assert(get_vsync_handle() == 456 && !event_count);
+    open_rc = 0;
+    assert(__wrap_viOpenDisplay("Default", &display) == 0);
+    display.initialized = false;
+
+    event_rc = 0x272;
+    assert(get_vsync_handle() == 0x272 && !replies);
+    event_rc = 0;
+    assert(get_vsync_handle() == 456 && !replies);
+    handle = 31;
+    assert(get_vsync_handle() == 0 && replies == 1 && last_reply == 31);
+    handle = 32;
+    assert(get_vsync_handle() == 0 && replies == 2 && last_reply == 32);
+    assert(open_count == 3 && event_count == 4);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp)
+            (p / "test.c").write_text(code)
+            subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra",
+                            "-Werror", str(p / "test.c"), "-o", str(p / "test")], check=True)
+            subprocess.run([str(p / "test")], check=True)
 
 
 if __name__=="__main__":

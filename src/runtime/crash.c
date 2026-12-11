@@ -112,6 +112,19 @@ void __libnx_exception_handler(ThreadExceptionDump *ctx)
             const uint32_t *w = (const uint32_t *)(uintptr_t)(p - 8);
             O2N_ERR("  code at pc-8: %08x %08x [%08x] %08x %08x", w[0], w[1], w[2], w[3], w[4]);
         }
+        /* Include the register producers immediately before the fault.
+           Read each row independently so a mapping boundary cannot hide
+           the rest of the window. */
+        if (p >= 64) {
+            for (uint64_t at = p - 64; at < p; at += 16) {
+                if (!o2n_gate_readable(at, 16)) {
+                    continue;
+                }
+                const uint32_t *w = (const uint32_t *)(uintptr_t)at;
+                O2N_ERR("  code at pc-%lu: %08x %08x %08x %08x",
+                        (unsigned long)(p - at), w[0], w[1], w[2], w[3]);
+            }
+        }
         /* Frame-pointer backtrace. */
         uint64_t fp = ctx->fp.x;
         for (int depth = 0; depth < 24 && fp && !(fp & 0xF); depth++) {

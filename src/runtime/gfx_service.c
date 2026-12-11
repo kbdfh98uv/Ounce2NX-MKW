@@ -254,23 +254,38 @@ void *o2n_gfx_take_window(void)
     return &g_game_win;
 }
 
-/* Keep a display reference alive while the guest owns readable event
-   handles. VI command 5202 returns a copy, not a borrowed libnx handle.
-   All libnx operations happen on this service thread. */
-static ViDisplay g_vsync_display;
+/* libnx's default window opens Default during process startup and keeps it
+   open until process exit. Capture its reference before the graphics thread
+   starts. Opening Default again on that VI session can fail; a ViDisplay
+   is just a display ID and its initialized state, so command 5202 can use
+   the original open. Only libnx closes that display. */
+static ViDisplay g_boot_display;
+
+Result __real_viOpenDisplay(const char *name, ViDisplay *display);
+Result __wrap_viOpenDisplay(const char *name, ViDisplay *display)
+{
+    Result rc = __real_viOpenDisplay(name, display);
+    if (R_SUCCEEDED(rc) && !g_boot_display.initialized && strcmp(name, "Default") == 0) {
+        g_boot_display = *display;
+    }
+    return rc;
+}
 
 static Result get_vsync_handle(void)
 {
-    Result rc = 0;
-    if (!g_vsync_display.initialized) {
-        rc = viOpenDefaultDisplay(&g_vsync_display);
-        if (R_FAILED(rc)) return rc;
+    if (!g_boot_display.initialized) {
+        O2N_ERR("gfx: VI has no captured boot display for command 5202");
+        return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
     }
     Event e = {0};
-    rc = viGetDisplayVsyncEvent(&g_vsync_display, &e);
-    if (R_FAILED(rc)) return rc;
+    Result rc = viGetDisplayVsyncEvent(&g_boot_display, &e);
+    if (R_FAILED(rc)) {
+        O2N_ERR("gfx: VI GetDisplayVsyncEvent command 5202 for display %lu: 0x%x",
+                (unsigned long)g_boot_display.display_id, rc);
+        return rc;
+    }
     if (!e.revent) return MAKERESULT(Module_Libnx, LibnxError_NotInitialized);
-    /* The mailbox takes ownership of this copy; never eventClose it here. */
+    /* Command 5202 returns a copied handle. The mailbox takes ownership. */
     o2n_gfx_reply_handle(e.revent);
     return 0;
 }
