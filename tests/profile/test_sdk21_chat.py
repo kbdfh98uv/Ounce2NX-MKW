@@ -29,6 +29,19 @@ int main(void)
     o2n_s2_chat_screen_sharing_mode(1);
     o2n_s2_chat_screen_sharing_mode(-1);
     assert(!o2n_s2_chat_is_chatting());
+    uint8_t room[242];
+    memset(room, 0xa5, sizeof(room));
+    assert(o2n_s2_chat_room_info(room + 1, 240));
+    assert(room[0] == 0xa5 && room[241] == 0xa5);
+    for (unsigned i = 1; i < 241; ++i) assert(room[i] == 0);
+    assert(!o2n_s2_chat_room_info(NULL, 240));
+    assert(!o2n_s2_chat_room_info(room + 1, 0));
+    assert(!o2n_s2_chat_room_info(room + 1, 4097));
+    o2n_s2_chat_full_screen(false);
+    o2n_s2_chat_end_full_screen();
+    o2n_s2_chat_set_sharing_key(NULL);
+    o2n_s2_chat_clear_sharing_key();
+    assert(!o2n_s2_chat_is_chatting());
     assert(o2n_s2_chat_video_size(384, 216, 3) == sizeof(work));
     assert(o2n_s2_chat_video_size(384, 216, 5) == 0);
     o2n_s2_chat_video_initialize(&video, 384, 216, 3, work, sizeof(work));
@@ -85,7 +98,7 @@ class Sdk21Chat(unittest.TestCase):
             subprocess.run([
                 os.environ.get("CC", "cc"), "-std=gnu11", "-O2", "-Wall", "-Wextra",
                 "-Werror", "-ffunction-sections", "-fdata-sections", "-Iinclude", str(src),
-                "src/runtime/s2only.c", "-Wl,--gc-sections", "-o", str(out),
+                "src/runtime/s2only.c", "src/common/util.c", "-Wl,--gc-sections", "-o", str(out),
             ], cwd=ROOT, check=True)
             subprocess.run([str(out)], check=True)
 

@@ -1420,6 +1420,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     g_b.opt.gate_entry = (uint64_t)(uintptr_t)&o2n_svc_trampoline;
     uint64_t patch_words = 0;
     int32_t nvn_api_minor = O2N_NVN_API_MINOR_DEFAULT;
+    uint32_t chat_room_bytes = 0;
     for (uint32_t m = 0; m < g_b.lay.count; m++) {
         O2nModuleLayout *ml = &g_b.lay.mod[m];
         uint64_t len;
@@ -1438,6 +1439,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         }
         if (np->switch2 && !strcmp(ml->name, "sdk")) {
             nvn_api_minor = o2n_nvn_sdk_api_minor(ml->hdr.module_id);
+            chat_room_bytes = o2n_sdk_chat_room_bytes(ml->hdr.module_id);
         }
         char bid[33];
         o2n_build_id_hex(ml->hdr.module_id, bid);
@@ -1551,6 +1553,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
            at a function's first instruction. The graphics table's stops for
            nn::codec step aside when the runtime's decoder takes it over. */
         bool hooked[O2N_GFX_MAX_HOOKS] = {false};
+        o2n_gfx_set_chat_room_bytes(chat_room_bytes);
+        for (uint32_t i = 0; i < g_o2n_gfx_hook_count; i++) {
+            hooked[i] = !o2n_gfx_hook_enabled(i);
+        }
         bool vdec_on = wrc == 0 && vdec_complete(false);
         for (uint32_t i = 0; i < g_o2n_gfx_hook_count && vdec_on; i++) {
             for (uint32_t j = 0; j < g_o2n_vdec_hook_count && !hooked[i]; j++) {

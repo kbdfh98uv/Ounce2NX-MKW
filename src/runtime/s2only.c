@@ -68,6 +68,38 @@ void o2n_s2_chat_screen_sharing_mode(int mode)
     FIRST("nn::chat::SetScreenSharingMode: no active RTC capture on Switch 1");
 }
 
+/* Empty offline room snapshot. Only a verified SDK extent is supplied
+   by the hook installer; do not touch unknown output layouts. */
+bool o2n_s2_chat_room_info(void *out, size_t bytes)
+{
+    if (!out || !bytes || bytes > 4096) return false;
+    o2n_memset(out, 0, bytes);
+    return true;
+}
+
+void o2n_s2_chat_full_screen(bool show_applet)
+{
+    if (show_applet) {
+        FIRST("nn::chat: full-screen camera applet unavailable offline");
+    }
+}
+
+void o2n_s2_chat_end_full_screen(void)
+{
+    /* No RTC layout customization session exists. */
+}
+
+void o2n_s2_chat_set_sharing_key(const void *key)
+{
+    (void)key;
+    FIRST("nn::chat: sharing key not sent; no active offline room");
+}
+
+void o2n_s2_chat_clear_sharing_key(void)
+{
+    /* Nothing was sent to a service. */
+}
+
 /* A video object owns opaque handles to blank frames. The NVN native-image
    hooks resolve their dimensions and give the textures actual GPU storage.
    Retiring the video invalidates the handles even if its slot is reused. */

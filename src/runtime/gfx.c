@@ -750,6 +750,18 @@ static uint32_t hk_chat_room_event(void *event)
     return rc;
 }
 
+/* Only installed for an exact, qualified SDK build. */
+static uint32_t g_chat_room_bytes;
+void o2n_gfx_set_chat_room_bytes(uint32_t bytes)
+{
+    g_chat_room_bytes = bytes;
+}
+
+static uint32_t hk_chat_room_info(void *out)
+{
+    return o2n_s2_chat_room_info(out, g_chat_room_bytes) ? 0 : RC_BAD_INPUT;
+}
+
 /* --- not implemented ------------------------------------------------------- */
 
 void o2n_hook_missing(uint32_t idx, uint64_t lr, uint64_t fp) __attribute__((noreturn));
@@ -874,6 +886,11 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
     {"_ZN2nn4chat10InitializeEv", FN(o2n_s2_chat_initialize)},
     {"_ZN2nn4chat8FinalizeEv", FN(o2n_s2_chat_finalize)},
     {"_ZN2nn4chat10IsChattingEv", FN(o2n_s2_chat_is_chatting)},
+    {"_ZN2nn4chat11GetRoomInfoEPNS0_8RoomInfoE", FN(hk_chat_room_info)},
+    {"_ZN2nn4chat46BeginFullScreenWithLocalCameraAvailableSectionEb", FN(o2n_s2_chat_full_screen)},
+    {"_ZN2nn4chat44EndFullScreenWithLocalCameraAvailableSectionEv", FN(o2n_s2_chat_end_full_screen)},
+    {"_ZN2nn4chat13SetSharingKeyERKNS0_10SharingKeyE", FN(o2n_s2_chat_set_sharing_key)},
+    {"_ZN2nn4chat15ClearSharingKeyEv", FN(o2n_s2_chat_clear_sharing_key)},
     {"_ZN2nn4chat20SetScreenSharingModeENS0_17ScreenSharingModeE",
      FN(o2n_s2_chat_screen_sharing_mode)},
     {"_ZN2nn4chat28AttachToRoomInfoChangedEventEPNS_2os11SystemEventE", FN(hk_chat_room_event)},
@@ -926,3 +943,16 @@ const O2nHookDef g_o2n_gfx_hooks[] = {
 const uint32_t g_o2n_gfx_hook_count = O2N_ARRAY_SIZE(g_o2n_gfx_hooks);
 
 _Static_assert(O2N_ARRAY_SIZE(g_o2n_gfx_hooks) <= O2N_GFX_MAX_HOOKS, "boot hook storage too small");
+
+/* Leave unqualified SDK builds on their previous hook surface. */
+bool o2n_gfx_hook_enabled(uint32_t index)
+{
+    if (index >= g_o2n_gfx_hook_count) return false;
+    uint64_t target = g_o2n_gfx_hooks[index].target;
+    if (g_chat_room_bytes) return true;
+    return target != (uint64_t)(uintptr_t)&hk_chat_room_info &&
+           target != (uint64_t)(uintptr_t)&o2n_s2_chat_full_screen &&
+           target != (uint64_t)(uintptr_t)&o2n_s2_chat_end_full_screen &&
+           target != (uint64_t)(uintptr_t)&o2n_s2_chat_set_sharing_key &&
+           target != (uint64_t)(uintptr_t)&o2n_s2_chat_clear_sharing_key;
+}

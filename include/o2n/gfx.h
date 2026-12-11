@@ -81,6 +81,8 @@ extern const uint32_t g_o2n_gfx_hook_count;
 #define O2N_GFX_CREATE_SYSTEM_EVENT                                                               \
     "_ZN2nn2os17CreateSystemEventEPNS0_15SystemEventTypeENS0_14EventClearModeEb"
 void o2n_gfx_set_create_system_event(uint64_t address);
+void o2n_gfx_set_chat_room_bytes(uint32_t bytes);
+bool o2n_gfx_hook_enabled(uint32_t index);
 
 /* Runs op on the service thread and returns its result. Safe on game threads.
    Fails without the service thread. If op has not finished after timeout_ms

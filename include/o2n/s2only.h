@@ -47,6 +47,11 @@ void o2n_s2_chat_initialize(void);
 void o2n_s2_chat_finalize(void);
 bool o2n_s2_chat_is_chatting(void);
 void o2n_s2_chat_screen_sharing_mode(int mode);
+bool o2n_s2_chat_room_info(void *out, size_t bytes);
+void o2n_s2_chat_full_screen(bool show_applet);
+void o2n_s2_chat_end_full_screen(void);
+void o2n_s2_chat_set_sharing_key(const void *key);
+void o2n_s2_chat_clear_sharing_key(void);
 size_t o2n_s2_chat_video_size(int width, int height, int count);
 void o2n_s2_chat_video_initialize(uint32_t *video, int width, int height, int count,
                                   void *work, size_t size);

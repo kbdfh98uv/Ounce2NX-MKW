@@ -24,7 +24,11 @@ class NvnApiVersion(unittest.TestCase):
             "-shared", "-fPIC", "-Iinclude", "src/common/nvn_sdk.c", "src/common/util.c",
             "-o", str(lib),
         ], cwd=ROOT, check=True)
-        cls.api_minor = ctypes.CDLL(str(lib)).o2n_nvn_sdk_api_minor
+        dll = ctypes.CDLL(str(lib))
+        cls.api_minor = dll.o2n_nvn_sdk_api_minor
+        cls.room_bytes = dll.o2n_sdk_chat_room_bytes
+        cls.room_bytes.argtypes = (ctypes.c_char_p,)
+        cls.room_bytes.restype = ctypes.c_uint32
         cls.api_minor.argtypes = (ctypes.c_char_p,)
         cls.api_minor.restype = ctypes.c_int32
 
@@ -33,6 +37,9 @@ class NvnApiVersion(unittest.TestCase):
         self.assertEqual(self.api_minor(sdk), 39)
         self.assertEqual(self.api_minor(sdk[:-1] + b"\x01"), 30)
         self.assertEqual(self.api_minor(bytes.fromhex(EXPECTED_MODULE_IDS["main"])), 30)
+        self.assertEqual(self.room_bytes(sdk), 240)
+        self.assertEqual(self.room_bytes(sdk[:-1] + b"\x01"), 0)
+        self.assertEqual(self.room_bytes(bytes.fromhex(EXPECTED_MODULE_IDS["main"])), 0)
 
 
 if __name__ == "__main__":
