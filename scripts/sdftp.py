@@ -595,6 +595,18 @@ def read_cached_pools(path):
     return v
 
 
+def read_pool_share(path):
+    """The profile's gpu_pool_share_kib: 0 or a power of two in 128..4096."""
+    lines = read_key_lines(path, "gpu_pool_share_kib")
+    if not lines:
+        return None
+    at, v = lines[-1]
+    v = v.strip()
+    if not re.fullmatch(r"[0-9]+", v) or int(v) not in (0, 128, 256, 512, 1024, 2048, 4096):
+        die("%s: gpu_pool_share_kib must be 0 or a power of two from 128 to 4096" % at)
+    return str(int(v))
+
+
 def read_timestamps(path):
     """The profile's 'gpu_timestamps = ns|raw' value, or None."""
     lines = read_key_lines(path, "gpu_timestamps")
@@ -1315,6 +1327,11 @@ def ini_text(profile, *, handheld_clocks=None):
         info += "# How the game's CPU-cached memory pools are mapped for the CPU (docs/profile.md).\n"
         info += "gpu_cached_pools = %s\n" % cp
         print("game.ini: gpu_cached_pools = %s" % cp)
+    share = read_pool_share(profile)
+    if share is not None:
+        info += "# Resident small GPU pool sharing (KiB; 0 disables).\n"
+        info += "gpu_pool_share_kib = %s\n" % share
+        print("game.ini: gpu_pool_share_kib = %s" % share)
     ts = read_timestamps(profile)
     if ts:
         info += "# The unit of GPU counter report timestamps (docs/profile.md).\n"
