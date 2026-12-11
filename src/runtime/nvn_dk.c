@@ -29,6 +29,7 @@
 #include <unistd.h>
 
 #include "nvn_priv.h"
+#include "o2n/nvn_predicate.h"
 #include "o2n/arena.h"
 #include "o2n/boot.h"
 #include "o2n/commit.h"
@@ -5251,6 +5252,27 @@ static void queue_flush(DkQueue dq)
 
 static bool mesh_observe(void *ctx,DkCmdBuf cb,unsigned phase,bool primitive);
 
+/* Deko3D exposes raw Maxwell packet replay. Never let a guest predicate
+   escape the draw/clear that it guards: internal GPU reports, copies,
+   compute work and subsequent submissions must remain unconditional. */
+static inline void render_predicate_begin(NvnQueueHost *q)
+{
+    if (!q->rs.render_predicate) return;
+    uint32_t words[4];
+    if (o2n_nvn_predicate_packet(q->rs.render_predicate_addr,
+                                  q->rs.render_predicate - 1u, words)) {
+        dkCmdBufReplayCmds(q->cb, words, 4);
+    }
+}
+
+static inline void render_predicate_end(NvnQueueHost *q)
+{
+    if (q->rs.render_predicate) {
+        const uint32_t word = O2N_NVN_PREDICATE_ALWAYS;
+        dkCmdBufReplayCmds(q->cb, &word, 1);
+    }
+}
+
 static void ring_begin(NvnQueueHost *q)
 {
     QueueRing *r = &g_rings[q - g_nvn.queues];
@@ -5992,7 +6014,8 @@ static void cs_targets(const RecRenderTargets *r, RecRenderTargets *t)
    one: then it is left out. */
 static bool cs_repeat(const NvnReplayState *rs, const uint32_t *values, uint32_t n)
 {
-    if (!g_clear_skip) {
+    if (!g_clear_skip || rs->render_predicate) {
+        if (rs->render_predicate) o2n_cs_reset(&g_cs);
         return false;
     }
     if (!g_cs_bound || !g_cs_scissor || !rs->have_rt || !rs->have_sc0) {
@@ -6134,6 +6157,7 @@ static bool mesh_observe(void *ctx,DkCmdBuf cb,unsigned phase,bool primitive)
     g_bc[q - g_nvn.queues][DkStage_Vertex].sbuf_m &= ~o2n_mr_vertex_mask(primitive);
     rs->dirty |= NVN_DIRTY_GFX;
     if (disable) dkCmdBufSetPrimitiveRestart(cb, false, 0);
+    render_predicate_begin(q);
     return true;
 }
 
@@ -7137,7 +7161,9 @@ static const char *mesh_activate_draw(NvnQueueHost *q,const O2nMnDraw *r,const O
         .task_state=&rs->mesh_resources[0],.mesh_state=&rs->mesh_resources[1],
         .task_private=&priv[0],.mesh_private=&priv[1],.pixel=&g_mesh_pixel};
     uint32_t n=0;uint64_t before=g_mesh_gpu.stream.sync.full+g_mesh_gpu.stream.sync.primitives;
-    if(!o2n_mng_batch(&g_mesh_gpu,&draw,&n)||n!=r->count||g_mesh_record_errors!=g_dk_errors){
+    bool encoded = o2n_mng_batch(&g_mesh_gpu,&draw,&n);
+    render_predicate_end(q); /* also on a partial/failed encoding */
+    if(!encoded||n!=r->count||g_mesh_record_errors!=g_dk_errors){
         if(before!=g_mesh_gpu.stream.sync.full+g_mesh_gpu.stream.sync.primitives||g_mesh_record_errors!=g_dk_errors){
             g_mesh_record_failed=true;g_mesh_disabled=true;
         }
@@ -10537,6 +10563,11 @@ static void clear_texture(NvnQueueHost *q, const RecClearTex *r)
     color_seen_note(q, t.tex, &t.view);
     wlog_tex(q, W_CLEAR, t.tex, &t.view, &r->r);
     if (vol) {
+        if (rs->render_predicate) {
+            ONCE("NVN: conditional volume clear needs predicated copy; not issued");
+            g_nvn.unsupported[OP_CLEAR_TEX]++;
+            return;
+        }
         clear_slices(q, &v, f->image, r->mask, r->rgba, (uint32_t)r->r.x, (uint32_t)r->r.y, cw,
                      ch, first, nsl);
     } else {
@@ -10545,7 +10576,9 @@ static void clear_texture(NvnQueueHost *q, const RecClearTex *r)
         DkScissor sc = {(uint32_t)r->r.x, (uint32_t)r->r.y, (uint32_t)r->r.width,
                         (uint32_t)r->r.height};
         dkCmdBufSetScissors(cb, 0, &sc, 1);
+        render_predicate_begin(q);
         dkCmdBufClearColor(cb, 0, r->mask & 0xF, r->rgba);
+        render_predicate_end(q);
     }
     /* Put back what the game bound, less a target whose slot was given to
        another texture since (the game finalized the one it bound: its
@@ -10638,10 +10671,13 @@ static void multi_draw_count(NvnQueueHost *q, const RecMultiDraw *r)
         uint64_t a = r->indirect + (uint64_t)i * stride;
         if (idx) {
             dkCmdBufBindIdxBuffer(cb, (DkIdxFormat)r->type, r->ib);
+            render_predicate_begin(q);
             dkCmdBufDrawIndexedIndirect(cb, (DkPrimitive)r->prim, a);
         } else {
+            render_predicate_begin(q);
             dkCmdBufDrawIndirect(cb, (DkPrimitive)r->prim, a);
         }
+        render_predicate_end(q);
     }
 }
 
@@ -10766,7 +10802,30 @@ static void state_op(NvnQueueHost *q, const RecWords *r)
     }
     case ST_RENDER_ENABLE:
         rs->render_off = w1 == 0;
+        rs->render_predicate = 0;
+        rs->render_predicate_addr = 0;
         break;
+    case ST_RENDER_CONDITIONAL: {
+        if (r->n != 4 || w1 > 1) break;
+        uint64_t addr = r->words[2] | ((uint64_t)r->words[3] << 32);
+        DkMemBlock mb;
+        uint32_t off, words[4];
+        rs->render_off = 0;
+        rs->render_predicate_addr = addr;
+        /* A predicate reads both reports; no CPU visibility is required,
+           but both must lie in the same known GPU mapping. Sparse and
+           foreign address kinds are not qualified by gpu_block. */
+        if (!o2n_nvn_predicate_packet(addr, w1, words) ||
+            !gpu_block(addr, O2N_NVN_PREDICATE_BYTES, &mb, &off)) {
+            rs->render_predicate = 3;
+            ONCE("NVN: render predicate at 0x%lx is invalid or unqualified; affected graphics skipped",
+                 (unsigned long)addr);
+            g_nvn.unsupported[OP_STATE]++;
+        } else {
+            rs->render_predicate = (uint8_t)(w1 + 1u);
+        }
+        break;
+    }
     case ST_COMPUTE_ENABLE:
         rs->compute_off = w1 == 0;
         break;
@@ -11783,7 +11842,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     /* SetRenderEnable(FALSE) drops draws and clears, the NVN2 compute and
        copy enables dispatches and copies (which commands the console's
        render enable covers is unverified). */
-    if ((rs->render_off &&
+    if (((rs->render_off || rs->render_predicate == 3) &&
          (op == OP_CLEAR_COLOR || op == OP_CLEAR_DS || op == OP_CLEAR_TEX || op == OP_DRAW ||
           op == OP_DRAW_IDX || op == OP_DRAW_INDIRECT || op == OP_DRAW_IDX_INDIRECT ||
           op == OP_MULTI_DRAW_COUNT || op == OP_MESH_DRAW)) ||
@@ -11926,7 +11985,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         if (cs_repeat(rs, v, 7)) {
             break;
         }
+        render_predicate_begin(q);
         dkCmdBufClearColor(cb, r->index, r->mask & 0xF, r->rgba);
+        render_predicate_end(q);
         break;
     }
     case OP_CLEAR_DS: {
@@ -11938,8 +11999,10 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         if (cs_repeat(rs, v, 5)) {
             break;
         }
+        render_predicate_begin(q);
         dkCmdBufClearDepthStencil(cb, r->depth_mask != 0, r->depth, (uint8_t)r->stencil_mask,
                                   (uint8_t)r->stencil);
+        render_predicate_end(q);
         break;
     }
     case OP_PROGRAM:
@@ -12199,8 +12262,10 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             bool up = (g_o2n_gfx.scene_upscale || g_o2n_gfx.scene_fxaa) &&
                       scene_stretch_begin(q, r->count, r->instances, &ss);
             c0_base_instance(cb, rs, r->base_instance);
+            render_predicate_begin(q);
             dkCmdBufDraw(cb, (DkPrimitive)r->prim, r->count, r->instances, r->first,
                          r->base_instance);
+            render_predicate_end(q);
             vp_scene_draw(&rs->vp[0]);
             if (up) {
                 scene_stretch_end(q, &ss);
@@ -12219,8 +12284,10 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
                       scene_stretch_begin(q, r->count, r->instances, &ss);
             dkCmdBufBindIdxBuffer(cb, (DkIdxFormat)r->type, r->ib);
             c0_base_instance(cb, rs, r->base_instance);
+            render_predicate_begin(q);
             dkCmdBufDrawIndexed(cb, (DkPrimitive)r->prim, r->count, r->instances, 0,
                                 r->base_vertex, r->base_instance);
+            render_predicate_end(q);
             vp_scene_draw(&rs->vp[0]);
             if (up) {
                 scene_stretch_end(q, &ss);
@@ -12234,7 +12301,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
     case OP_DRAW_INDIRECT: {
         const RecDrawIndirect *r = pl;
         if (draw_ready(q)) {
+            render_predicate_begin(q);
             dkCmdBufDrawIndirect(cb, (DkPrimitive)r->prim, r->indirect);
+            render_predicate_end(q);
         }
         break;
     }
@@ -12242,7 +12311,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         const RecDrawIndirect *r = pl;
         if (draw_ready(q)) {
             dkCmdBufBindIdxBuffer(cb, (DkIdxFormat)r->type, r->ib);
+            render_predicate_begin(q);
             dkCmdBufDrawIndexedIndirect(cb, (DkPrimitive)r->prim, r->indirect);
+            render_predicate_end(q);
         }
         break;
     }

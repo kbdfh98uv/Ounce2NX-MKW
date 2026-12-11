@@ -207,6 +207,7 @@ enum {
     ST_DISCARD_DS,
     ST_RESOLVE_DEPTH,
     ST_PROVOKING, /* mode: 0 first vertex, 1 last (NVN2) */
+    ST_RENDER_CONDITIONAL, /* NVN mode, GPU address low/high */
 };
 
 typedef struct {
@@ -642,6 +643,10 @@ typedef struct {
     /* Dynamic state the replay applies itself: depth clamp (ORed into each
        rasterizer state), render / compute / copy disabled (1: skip them). */
     uint8_t depth_clamp, render_off, compute_off, copy_off;
+    /* Predicate state belongs to this queue; hardware enable is scoped to
+       guest graphics commands, never the backend's own work. */
+    uint8_t render_predicate; /* 0 inactive, 1 equal, 2 unequal, 3 invalid */
+    uint64_t render_predicate_addr;
     /* NVN2 SetProvokingVertexMode: 0 as the polygon state says, 1 the first
        vertex, 2 the last (nvn_dk.c rast_bind). */
     uint8_t provoking;

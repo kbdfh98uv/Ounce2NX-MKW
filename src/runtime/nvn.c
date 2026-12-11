@@ -5742,12 +5742,16 @@ static void nvnCommandBufferSetRenderEnable(O2nNvnCmd *c, uint32_t e)
     put_state1(c, ST_RENDER_ENABLE, NB(e));
 }
 
-/* deko3d has no conditional rendering: everything is drawn. */
+/* Two adjacent counter reports; an invalid mode does not change state. */
 static void nvnCommandBufferSetRenderEnableConditional(O2nNvnCmd *c, int mode, uint64_t a)
 {
-    (void)mode;
-    (void)a;
-    unsupported(c, U_CONDITIONAL);
+    if ((unsigned)mode > 1u) {
+        return;
+    }
+    static bool noted;
+    a = game_buf_addr(a, 32, "render predicate", &noted);
+    uint32_t v[3] = {(uint32_t)mode, (uint32_t)a, (uint32_t)(a >> 32)};
+    put_state(c, ST_RENDER_CONDITIONAL, 3, v);
 }
 
 /* NVN2 (no prototypes known; modelled on SetRenderEnable and its
