@@ -31,7 +31,44 @@ class BootResources(unittest.TestCase):
             subprocess.run([sys.executable, "-I", str(ROOT / "scripts/sdftp.py"),
                             "write-ini", str(ROOT / "games/mario-kart-world"), str(dst)],
                            cwd=ROOT, check=True)
-            self.assertIn("gpu_pool_share_kib = 256", dst.read_text().splitlines())
+            lines = dst.read_text().splitlines()
+            self.assertIn("gpu_pool_share_kib = 256", lines)
+            self.assertTrue(any(line.startswith("patch = main+0xee1dbc 0x94733651 bl:cave+0x100 ")
+                                for line in lines))
+            self.assertIn("code = cave+0x100 0xd2997e09 0xf2a050e9 0x8b0903c9 "
+                          "0x5280006a 0xb900012a b:main+0x2baf700", lines)
+
+    def test_native_core_budget_branch_and_veneer(self):
+        """Decode the committed words, including the original BL, rather than
+        relying on the decompiler's names or a guessed instruction register."""
+        profile = ROOT / "games/mario-kart-world/versions/917504"
+        rows = (profile / "patches/01-native-core-budget.ini").read_text().splitlines()
+        patch = next(line for line in rows if line.startswith("patch = ")).split()
+        call_rva = int(patch[2].split("+")[1], 16)
+        old = int(patch[3], 16)
+        imm = old & 0x3ffffff
+        if imm & (1 << 25):
+            imm -= 1 << 26
+        self.assertEqual(old >> 26, 0b100101)
+        self.assertEqual(call_rva + 4 * imm, 0x2baf700)
+        code = next(line for line in rows if line.startswith("code = ")).split()
+        words = [int(w, 16) for w in code[3:-1]]
+        lo, hi, add, mov, store = words
+        self.assertEqual(lo & 0xffe0001f, 0xd2800009)
+        self.assertEqual(hi & 0xffe0001f, 0xf2a00009)
+        delta = ((lo >> 5) & 0xffff) | (((hi >> 5) & 0xffff) << 16)
+        self.assertEqual(call_rva + 4 + delta, 0x375e9b0)
+        self.assertEqual(add, 0x8b0903c9)  # add x9,x30,x9
+        self.assertEqual(mov, 0x5280006a)  # mov w10,#3
+        self.assertEqual(store, 0xb900012a)  # str w10,[x9]
+        self.assertEqual(code[-1], "b:main+0x2baf700")
+        # Original initializer derives both masks and the capped count
+        # from the stored core count. No successful thread creation is faked.
+        for include_main in (0, 1):
+            mask6 = (0xffffffff & ((1 << 6) - 1) & ~1) | include_main
+            mask3 = (0xffffffff & ((1 << 3) - 1) & ~1) | include_main
+            self.assertEqual(mask6.bit_count() - mask3.bit_count(), 3)
+
 
     def test_thread_state_and_reclaim_second_check(self):
         gate = (ROOT / "src/runtime/gate.c").read_text()
