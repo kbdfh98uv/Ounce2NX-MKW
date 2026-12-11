@@ -41,6 +41,7 @@
 #define VD_SPT_OFF 0x40
 
 enum { VD_VP8, VD_VP9, VD_H264, VD_AV1 };
+enum { VD_WORKER_OFF, VD_WORKER_DEFERRED, VD_WORKER_REQUESTED, VD_WORKER_TRIED };
 
 enum {
     VD_REQ_NONE,
@@ -118,6 +119,7 @@ typedef struct {
     uint32_t work;         /* worker wake counter (address-waited) */
     uint32_t nseq;         /* notifier wake counter (address-waited) */
     bool worker_up;
+    uint32_t worker_want;
     /* Pictures the game read out (ReadDecoderOutputImage*, game threads,
        atomic): all reads, and those with no picture to read (black). The
        first read with a picture logs what the game's memory holds after it
