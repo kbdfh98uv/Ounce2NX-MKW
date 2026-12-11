@@ -137,9 +137,11 @@ typedef int32_t s32;
 ''' + between(gate, "#define THREAD_UNSTARTED", "void o2n_gate_reset(void)") + r'''
 static unsigned attempts;
 static Result pause_result;
+static uint32_t start_on_pause, start_handle;
 static Result svcSetThreadActivity(uint32_t h, int activity) {
     assert(h && activity == ThreadActivity_Paused);
     attempts++;
+    if (h == start_on_pause) mark_thread_started(start_handle);
     return pause_result;
 }
 static Result svcWaitSynchronization(s32 *idx, const uint32_t *h, int count, int timeout) {
@@ -158,11 +160,21 @@ int main(void) {
     mark_thread_started(22);
     assert(!o2n_gate_thread_unstarted(22));
     assert(pause_unstarted(handles, paused, skipped, 2) && attempts == 1 && paused[1]);
+    skipped[1] = true; /* a fresh batch begins with its own skip flags */
     pause_result = InvalidState;
     assert(!pause_unstarted(handles, paused, skipped, 2) && attempts == 2 && !paused[1]);
     pause_result = 0;
     note_thread(33, true);
     assert(!pause_unstarted(handles, paused, skipped, 2)); /* census changed */
+    forget_thread(22);
+    note_thread(22, true);
+    assert(o2n_gate_threads(handles, 8) == 3 && handles[1] == 22 && handles[2] == 33);
+    skipped[1] = skipped[2] = true;
+    mark_thread_started(33);
+    start_on_pause = 33;
+    start_handle = 22;
+    assert(!pause_unstarted(handles, paused, skipped, 3)); /* 33 starts skipped 22 */
+    assert(paused[2] && !o2n_gate_thread_unstarted(22));
     forget_thread(33);
     forget_thread(22);
     o2n_gate_note_thread(22);

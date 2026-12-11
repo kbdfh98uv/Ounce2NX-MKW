@@ -650,8 +650,7 @@ static int kept_batch(uint32_t *next, uint64_t want, uint64_t *got, u64 t0, uint
 /* Adapted from the MIT Bananza snapshot. Only skip known unstarted
    threads, then check again once every other thread has been paused.
    Reject a changed census; a newly created thread was not paused. */
-static bool pause_unstarted(const uint32_t *handles, bool *paused, const bool *unstarted,
-                            uint32_t n)
+static bool pause_unstarted(const uint32_t *handles, bool *paused, bool *unstarted, uint32_t n)
 {
     for (uint32_t i = 0; i < n; i++) {
         if (!unstarted[i] || o2n_gate_thread_unstarted(handles[i])) {
@@ -662,6 +661,14 @@ static bool pause_unstarted(const uint32_t *handles, bool *paused, const bool *u
         s32 idx = -1;
         if (!paused[i] && rc != KERNELRESULT(InvalidHandle) &&
             R_FAILED(svcWaitSynchronization(&idx, &handles[i], 1, 0))) {
+            return false;
+        }
+        unstarted[i] = false; /* now paused or gone */
+    }
+    /* A thread paused above may have started an earlier skipped thread
+       before it stopped. Refuse the batch even if the handles match. */
+    for (uint32_t i = 0; i < n; i++) {
+        if (unstarted[i] && !o2n_gate_thread_unstarted(handles[i])) {
             return false;
         }
     }
