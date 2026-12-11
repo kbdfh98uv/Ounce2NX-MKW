@@ -3949,7 +3949,8 @@ typedef struct {
     uint8_t kind; /* 0 empty, 1 texture, 2 image, 3 sampler */
 } DescProof;
 static DescProof g_desc_proof[DESC_PROOF_SETS][DESC_PROOF_WAYS];
-static uint32_t g_desc_proof_lock, g_desc_proof_next;
+static O2nSpin g_desc_proof_lock = O2N_SPIN_INIT;
+static uint32_t g_desc_proof_next;
 
 static void desc_proof_record(const void *bytes, uint8_t kind, uint32_t slot, const NvnView *v)
 {
