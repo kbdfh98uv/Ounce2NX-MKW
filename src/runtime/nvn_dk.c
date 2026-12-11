@@ -10426,7 +10426,7 @@ static uint32_t view_slice(const RecTarget *t)
    slices last first, as dkCmdBufCopyImage does. */
 static bool copy_slices(NvnQueueHost *q, const DkImageView *sv, DkImageRect sr, uint32_t sbw,
                         uint32_t sbh, const DkImageView *dv, DkImageRect dr, uint32_t dbw,
-                        uint32_t dbh, uint32_t bpb, bool flip_z)
+                        uint32_t dbh, uint32_t bpb, bool flip_z, bool guest_destination)
 {
     QueueRing *r = &g_rings[q - g_nvn.queues];
     uint64_t one = (uint64_t)sr.width * sr.height * bpb;
@@ -10446,7 +10446,9 @@ static bool copy_slices(NvnQueueHost *q, const DkImageView *sv, DkImageRect sr, 
         dkCmdBufBarrier(cb, DkBarrier_Full, 0);
         dkCmdBufCopyImageToBuffer(cb, sv, &s1, &b, 0);
         dkCmdBufBarrier(cb, DkBarrier_Full, 0);
+        uint32_t pred_reset = guest_destination ? copy_predicate_begin(q, O2N_PRED_COPY) : 0;
         dkCmdBufCopyBufferToImage(cb, &b, dv, &d1, 0);
+        engine_predicate_end(cb, pred_reset);
     }
     return true;
 }
@@ -10489,7 +10491,7 @@ static void copy_image(NvnQueueHost *q, const RecTarget *src, DkImageView *sv, D
                      sr.width, sr.height, sr.depth, sr.z, dr.z);
         }
         uint32_t bw, bh, bpb = o2n_dk_format_block(view_dk_format(src, sv), &bw, &bh);
-        if (copy_slices(q, sv, sr, sbw, sbh, dv, dr, dbw, dbh, bpb, flags & DkBlitFlag_FlipZ)) {
+        if (copy_slices(q, sv, sr, sbw, sbh, dv, dr, dbw, dbh, bpb, flags & DkBlitFlag_FlipZ, true)) {
             return;
         }
         ONCE("NVN: a copy with slices of a 3D texture (from slice %u, format 0x%x) had no "
@@ -10586,7 +10588,7 @@ static void blit_image(NvnQueueHost *q, const RecTarget *src, const DkImageView 
         dkCmdBufBarrier(cb, DkBarrier_Full, 0);
         if (s3) {
             DkImageRect t = {0, 0, 0, sr.width, sr.height, 1};
-            if (!copy_slices(q, sv, s1, 1, 1, &stv, t, 1, 1, bpb, false)) {
+            if (!copy_slices(q, sv, s1, 1, 1, &stv, t, 1, 1, bpb, false, false)) {
                 return;
             }
             dkCmdBufBarrier(cb, DkBarrier_Full, 0);
@@ -10597,13 +10599,15 @@ static void blit_image(NvnQueueHost *q, const RecTarget *src, const DkImageView 
             to = &dtv;
             d1 = (DkImageRect){0, 0, 0, dr.width, dr.height, 1};
         }
+        uint32_t pred_reset = d3 ? 0 : copy_predicate_begin(q, O2N_PRED_2D);
         dkCmdBufBlitImage(cb, from, &s1, to, &d1, flags & ~(uint32_t)DkBlitFlag_FlipZ, 0);
+        engine_predicate_end(cb, pred_reset);
         if (d3) {
             const DkImageRect s2 = {0, 0, 0, dr.width, dr.height, 1};
             const DkImageRect d2 = {dr.x, dr.y, dr.z + i, dr.width, dr.height, 1};
             uint32_t dbw, dbh, dbpb = o2n_dk_format_block(view_dk_format(dst, dv), &dbw, &dbh);
             dkCmdBufBarrier(cb, DkBarrier_Full, 0);
-            if (!copy_slices(q, &dtv, s2, 1, 1, dv, d2, 1, 1, dbpb, false)) {
+            if (!copy_slices(q, &dtv, s2, 1, 1, dv, d2, 1, 1, dbpb, false, true)) {
                 return;
             }
         }
@@ -10688,7 +10692,7 @@ static bool clear_slices(NvnQueueHost *q, const DkImageView *v, uint32_t fmt, ui
                 /* The slice's own channels first (copy_slices: deko3d's
                    image copy would read slice 0). */
                 const DkImageRect sr = {x, y, first + i, w, h, 1};
-                if (!copy_slices(q, v, sr, 1, 1, &tv, tr, 1, 1, bpb, false)) {
+                if (!copy_slices(q, v, sr, 1, 1, &tv, tr, 1, 1, bpb, false, false)) {
                     O2N_ERR("NVN: ClearTexture of 3D slices: no staging memory; skipped");
                     r->clr_ok = false;
                     return false;
@@ -10706,7 +10710,7 @@ static bool clear_slices(NvnQueueHost *q, const DkImageView *v, uint32_t fmt, ui
            8x8x4 volume left them as they were. */
         const DkImageRect dr = {x, y, first + (part ? i : 0), w, h, part ? 1 : n};
         if (part || n == 1) {
-            if (!copy_slices(q, &tv, tr, 1, 1, v, dr, 1, 1, bpb, false)) {
+            if (!copy_slices(q, &tv, tr, 1, 1, v, dr, 1, 1, bpb, false, false)) {
                 O2N_ERR("NVN: ClearTexture of 3D slices: no staging memory; skipped");
                 r->clr_ok = false;
                 return false;
@@ -10714,7 +10718,7 @@ static bool clear_slices(NvnQueueHost *q, const DkImageView *v, uint32_t fmt, ui
         } else {
             for (uint32_t k = 0; k < n; k++) {
                 const DkImageRect d1 = {x, y, first + k, w, h, 1};
-                if (!copy_slices(q, &tv, tr, 1, 1, v, d1, 1, 1, bpb, false)) {
+                if (!copy_slices(q, &tv, tr, 1, 1, v, d1, 1, 1, bpb, false, false)) {
                     O2N_ERR("NVN: ClearTexture of 3D slices: no staging memory; skipped");
                     r->clr_ok = false;
                     return false;
@@ -10893,11 +10897,31 @@ static void clear_buffer(NvnQueueHost *q, const RecClearBuf *r)
     fp_note(q, true);
     wlog_buf(q, W_BUF, r->dst, r->size);
     uint64_t done = r->size < sizeof(fill) ? r->size : sizeof(fill);
-    dkCmdBufPushData(cb, r->dst, fill, (uint32_t)done);
+    if (q->rs.copy_predicate) {
+        /* Inline DMA has no qualified predicate. Seed only private GPU
+           staging, then copy to the guest under the copy-engine predicate. */
+        QueueBlock *staging = &g_rings[q - g_nvn.queues].stg;
+        bool grown;
+        if (!queue_block(staging, done, "conditional clear-buffer seed", &grown)) {
+            o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, 0, 0, "conditional clear staging");
+            return;
+        }
+        uint64_t seed = dkMemBlockGetGpuAddr(staging->mem);
+        dkCmdBufBarrier(cb, DkBarrier_Full, 0);
+        dkCmdBufPushData(cb, seed, fill, (uint32_t)done);
+        dkCmdBufBarrier(cb, DkBarrier_Full, 0);
+        uint32_t pred_reset = copy_predicate_begin(q, O2N_PRED_COPY);
+        dkCmdBufCopyBuffer(cb, seed, r->dst, (uint32_t)done);
+        engine_predicate_end(cb, pred_reset);
+    } else {
+        dkCmdBufPushData(cb, r->dst, fill, (uint32_t)done);
+    }
     while (done < r->size) {
         uint64_t n = r->size - done < done ? r->size - done : done;
         dkCmdBufBarrier(cb, DkBarrier_Full, 0);
+        uint32_t pred_reset = copy_predicate_begin(q, O2N_PRED_COPY);
         dkCmdBufCopyBuffer(cb, r->dst, r->dst + done, (uint32_t)n);
+        engine_predicate_end(cb, pred_reset);
         done += n;
     }
 }
@@ -12843,13 +12867,6 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             break;
         }
         color_seen_note(q, r->dst.tex, &r->dst.view);
-        const NvnTexHost *sh = nvn_tex_host(r->src.tex), *dh = nvn_tex_host(r->dst.tex);
-        if (rs->copy_predicate && ((sh && sh->target == NVN_TARGET_3D) ||
-                                   (dh && dh->target == NVN_TARGET_3D))) {
-            O2N_ERR("NVN: conditional 3D slice copy needs scoped staging");
-            o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, 0, 0, "conditional 3D copy");
-            break;
-        }
         if (!rs->copy_predicate && r->mark == REC_T2T_DLSS && (g_o2n_gfx.scene_upscale || g_o2n_gfx.scene_fxaa) &&
             dlss_upscale(q, r)) {
             wlog_tex(q, W_DLSS, r->dst.tex, &r->dst.view, &r->dr);
@@ -13021,13 +13038,6 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         clear_texture(q, pl);
         break;
     case OP_CLEAR_BUF:
-        /* PushData seeds ClearBuffer through the inline engine, which has
-           no qualified predicate. Do not write that seed unconditionally. */
-        if (rs->copy_predicate) {
-            O2N_ERR("NVN: conditional ClearBuffer needs predicated seed upload");
-            o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, 0, 0, "conditional buffer clear");
-            break;
-        }
         clear_buffer(q, pl);
         break;
     case OP_DISPATCH_INDIRECT: {
