@@ -120,8 +120,10 @@ void o2n_gate_reset(void);
 
 /* Game threads, for the stall report: the main thread and every thread the
    game created and has not closed. Safe on any thread. */
-#define O2N_GATE_MAX_THREADS 128
+#define O2N_GATE_MAX_THREADS 256
 void o2n_gate_note_thread(uint32_t handle);
+/* True only for a tracked thread not yet passed to StartThread. */
+bool o2n_gate_thread_unstarted(uint32_t handle);
 /* Copies up to max handles to out; returns how many. */
 uint32_t o2n_gate_threads(uint32_t *out, uint32_t max);
 /* "WaitSynchronization" etc., or "?" */
