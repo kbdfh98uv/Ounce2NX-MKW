@@ -92,8 +92,8 @@ def simulate(code, insn, mode, retry):
 
 
 class Stats(C.Structure):
-    _fields_ = [('sites', C.c_uint32*8)  # O2N_SITE_KINDS, including FNEG_H
-, ('unsupported', C.c_uint32),
+    # Keep in sync with O2N_SITE_KINDS in rewrite.h.
+    _fields_ = [('sites', C.c_uint32*8), ('unsupported', C.c_uint32),
                 ('first_off', C.c_uint32), ('first_insn', C.c_uint32),
                 ('patch_words', C.c_uint64), ('svc_seen', C.c_uint8*32)]
 
