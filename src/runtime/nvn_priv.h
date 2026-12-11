@@ -328,6 +328,8 @@ typedef struct NvnRange {
     DkMemBlock mb;
     uint64_t gpu;
     bool image; /* has deko3d's image mappings (textures can use it) */
+    uint32_t share; /* shared resident window index + 1, or zero */
+    bool share_uc; /* this pool's pages were made CPU-uncached */
     struct NvnXImg *ximg; /* else image mappings of the runtime's own, at the first texture */
     struct NvnRange *next;
 } NvnRange;
