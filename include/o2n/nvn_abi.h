@@ -342,9 +342,11 @@ _Static_assert(offsetof(NvnNativeImageBuilder, format) == 0x10, "NVNnativeImageB
 typedef struct {
     void *dev;
     uint32_t format;
-    int32_t width, height;
+    union { int32_t width; uint32_t handle; };
+    int32_t height;
     uint32_t magic;
 } NvnNativeImage;
+_Static_assert(sizeof(NvnNativeImage) == 24, "native image ABI size");
 bool o2n_nvn_native_initialize(NvnNativeImage *image, const NvnNativeImageBuilder *b);
 void o2n_nvn_native_finalize(NvnNativeImage *image);
 bool o2n_nvn_native_texture(NvnTex *tex, const NvnNativeImage *image);
