@@ -4844,7 +4844,8 @@ static uint32_t tex_init(NvnCall *c)
             ONCE("NVN: a depth texture at offset 0x%lx of virtual memory pool %u does not start "
                  "on a 64 KiB page; it is not drawn",
                  (unsigned long)t->off, h->pool);
-            return 0;
+            tex_free(slot);
+            return k_fail;
         }
         uint32_t err0 = g_dk_errors;
         h->ok = o2n_nvn_vtex(&h->img, il, h->pool, ioff) && g_dk_errors == err0;
@@ -4852,11 +4853,8 @@ static uint32_t tex_init(NvnCall *c)
             ONCE("NVN: a texture in virtual memory pool %u (offset 0x%lx) has no image; it is not "
                  "drawn",
                  h->pool, (unsigned long)t->off);
-            if (t->flags & NVN_TEX_SPARSE) {
-                tex_free(slot);
-                return k_fail;
-            }
-            return 0;
+            tex_free(slot);
+            return k_fail;
         }
         h->gpu = ph->gpu + ioff;
         h->bytes = c->a[1];

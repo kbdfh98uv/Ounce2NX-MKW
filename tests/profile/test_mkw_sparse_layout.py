@@ -149,12 +149,105 @@ int main() {
             (d / "layout.cpp").write_text(layout)
             self.run_case(d, "layout.cpp", "CXX", "c++", "c++17")
 
+    def test_virtual_aliases_preserve_kinds_and_roll_back(self):
+        vpool = (ROOT / "src/runtime/nvn_vpool.c").read_text()
+        code = r'''
+#include <assert.h>
+#include <stddef.h>
+#include <stdint.h>
+#include "o2n/nvn_vmap.h"
+typedef uint32_t Result;
+typedef uint64_t iova_t;
+typedef uint32_t NvKind;
+enum { NvKind_Generic_16BX2 = 0xfe, NvKind_Z16 = 1, NvKind_S8Z24 = 0x11,
+       NvKind_S8 = 0x2a, NvKind_Z24S8 = 0x46, NvKind_ZF32 = 0x7b,
+       NvKind_ZF32_X24S8 = 0xc3, KIND_PITCH = 0, KIND_GENERIC = 0xfe };
+#define R_FAILED(rc) ((rc) != 0)
+#define R_SUCCEEDED(rc) ((rc) == 0)
+#define ONCE(...) ((void)0)
+#define O2N_ERR(...) ((void)0)
+#define O2N_INFO(...) ((void)0)
+static int address_space, g_nvn_vp_rekind;
+static void *g_as = &address_space;
+typedef struct { uint32_t flags; uint64_t gpu; } NvnPoolHost;
+''' + between(vpool, "static const NvKind k_image_kind", "static NvAddressSpace *g_as;").replace(
+            "NvMap map;", "uint32_t map;"
+        ).replace("uint8_t g_nvn_vp_rekind;", "") + r'''
+static uint64_t next_base = 0x50000000, fail_map;
+static uint64_t unmapped[4], freed;
+static unsigned maps, modifications, unmaps;
+static NvKind last_kind;
+
+static uint32_t nvMapGetHandle(const uint32_t *map) { return *map; }
+static Result nvAddressSpaceMapFixed(void *as, uint32_t handle, bool cached, NvKind kind,
+                                     uint64_t gpu) {
+    assert(as == g_as && handle && cached && kind == KIND_GENERIC);
+    maps++;
+    return gpu == fail_map ? 17 : 0;
+}
+static Result nvAddressSpaceModify(void *as, uint64_t gpu, uint64_t off, uint64_t size, NvKind kind) {
+    assert(as == g_as && gpu && !off && size == O2N_VMAP_PAGE);
+    modifications++;
+    last_kind = kind;
+    return 0;
+}
+static void unmap_at(uint64_t gpu) { assert(unmaps < 4); unmapped[unmaps++] = gpu; }
+static Result nvAddressSpaceAlloc(void *as, bool sparse, uint64_t size, iova_t *out) {
+    assert(as == g_as && sparse && size == 0x40000);
+    *out = next_base;
+    next_base += 0x40000;
+    return 0;
+}
+static Result nvAddressSpaceFree(void *as, uint64_t addr, uint64_t size) {
+    assert(as == g_as && size == 0x40000);
+    freed = addr;
+    return 0;
+}
+''' + between(vpool, "static Result xmap_run(", "static bool run_room(") + between(
+            vpool, "static bool xrange(", "/* deko3d makes an image"
+        ) + r'''
+int main(void) {
+    VpRun runs[2] = {
+        {.r = {.voff = 0, .size = O2N_VMAP_PAGE}, .map = 7},
+        {.r = {.voff = O2N_VMAP_PAGE, .size = O2N_VMAP_PAGE}, .map = 9},
+    };
+    struct NvnVPool vp = {.span = 0x40000, .run = runs};
+    NvnPoolHost pool = {.gpu = 0x40000000};
+    uint64_t generic = tex_gpu(1, &pool, &vp, 0, KIND_GENERIC);
+    uint64_t depth16 = tex_gpu(1, &pool, &vp, 0, NvKind_Z16);
+    assert(generic == 0x50000000 && depth16 == 0x50040000 && !maps && !modifications);
+    assert(tex_gpu(1, &pool, &vp, O2N_VMAP_PAGE, KIND_PITCH) == 0x40010000);
+
+    vp.n = 2;
+    assert(!xmap_run(1, &pool, &vp, &runs[0], 0));
+    assert(!xmap_run(1, &pool, &vp, &runs[0], 1));
+    assert(maps == 2 && modifications == 1 && last_kind == NvKind_Z16);
+    assert(runs[0].xmap[0] && runs[0].xmap[1]);
+    assert(tex_gpu(1, &pool, &vp, 0, NvKind_Z16) == depth16 && maps == 2);
+
+    fail_map = next_base + O2N_VMAP_PAGE;
+    assert(!tex_gpu(1, &pool, &vp, 0, NvKind_Z24S8));
+    assert(unmaps == 1 && unmapped[0] == 0x50080000 && freed == unmapped[0]);
+    assert(runs[0].xmap[0] && runs[0].xmap[1] && !runs[0].xmap[4] && !vp.xgpu[4]);
+
+    fail_map = 0;
+    assert(tex_gpu(1, &pool, &vp, 0, NvKind_Z24S8) == 0x500c0000);
+    assert(last_kind == NvKind_Z24S8 && runs[0].xmap[4] && runs[1].xmap[4]);
+    assert(tex_gpu(1, &pool, &vp, 0, NvKind_Z16) == depth16);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d / "aliases.c").write_text(code)
+            self.run_case(d, "aliases.c", "CC", "cc", "c11", "-Wno-unused-parameter")
+
     @staticmethod
-    def run_case(directory, name, compiler, default, standard):
+    def run_case(directory, name, compiler, default, standard, *flags):
         exe = directory / "test"
         subprocess.run(
             [os.environ.get(compiler, default), f"-std={standard}", "-Wall", "-Wextra",
-             "-Werror", f"-I{ROOT / 'include'}", str(directory / name), "-o", str(exe)],
+             "-Werror", *flags, f"-I{ROOT / 'include'}", str(directory / name), "-o", str(exe)],
             check=True,
         )
         subprocess.run([str(exe)], check=True)

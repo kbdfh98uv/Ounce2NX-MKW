@@ -3394,9 +3394,9 @@ static int nvnTextureGetTarget(const NvnTex *t)
     return (int)t->target;
 }
 
-static size_t nvnTextureGetStorageSize(const NvnTex *t)
+static int nvnTextureGetStorageSize(const NvnTex *t)
 {
-    return t->storage_size;
+    return (int)t->storage_size;
 }
 
 /* CPU texel access works on linear textures only (rows at the stride). */
