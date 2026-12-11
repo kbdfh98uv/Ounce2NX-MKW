@@ -5978,6 +5978,18 @@ static void nvnCommandBufferTiledDownsampleTextureView(O2nNvnCmd *c, const NvnTe
 static void multi_draw(O2nNvnCmd *c, int pr, uint32_t type, uint64_t ib, uint64_t ind,
                        uint64_t count, int max, int64_t stride)
 {
+    if (max == 0) {
+        return;
+    }
+    bool indexed = type != ~0u;
+    uint32_t step;
+    uint64_t bytes = max > 0 ? o2n_nvn_multidraw_span(indexed, (uint32_t)max, stride, &step) : 0;
+    if (!bytes || (indexed && type > 2) || !ind || !count || ((ind | count) & 3) ||
+        !o2n_nvn_range_fits(1ull << 40, ind, bytes) ||
+        !o2n_nvn_range_fits(1ull << 40, count, 4)) {
+        ONCE("NVN: invalid multi-draw count arguments");
+        return;
+    }
     static bool noted[3];
     RecMultiDraw *r = PUT(c, OP_MULTI_DRAW_COUNT, RecMultiDraw);
     if (r) {
@@ -5985,16 +5997,13 @@ static void multi_draw(O2nNvnCmd *c, int pr, uint32_t type, uint64_t ib, uint64_
         r->type = type;
         /* type ~0: no index buffer (arrays); the index bytes from the first
            256 draws' arguments otherwise. */
-        uint32_t nd = max > 0 ? (max < 256 ? (uint32_t)max : 256u) : 1u;
-        r->ib = game_idx_addr(ib,
-                              type == ~0u ? 1
-                                          : ind_idx_bytes(ib, ind, (int)type, nd,
-                                                          stride > 0 ? (uint64_t)stride : 20),
-                              "multi-draw's index buffer", &noted[0]);
-        r->indirect = game_buf_addr(ind, 16, "multi-draw's arguments", &noted[1]);
+        uint32_t nd = max < 256 ? (uint32_t)max : 256u;
+        r->ib = indexed ? game_idx_addr(ib, ind_idx_bytes(ib, ind, (int)type, nd, step),
+                                        "multi-draw's index buffer", &noted[0]) : 0;
+        r->indirect = game_buf_addr(ind, bytes, "multi-draw's arguments", &noted[1]);
         r->count = game_buf_addr(count, 4, "multi-draw's count", &noted[2]);
-        r->max = max > 0 ? (uint32_t)max : 0;
-        r->stride = stride > 0 ? (uint32_t)stride : 0;
+        r->max = (uint32_t)max;
+        r->stride = step;
     }
 }
 

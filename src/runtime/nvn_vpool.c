@@ -624,6 +624,37 @@ uint32_t o2n_nvn_vpool_ensure(uint32_t slot, uint64_t off, uint64_t size)
     return rc;
 }
 
+/* Ensure materialized, contiguous pitch coverage, including across mapping
+   runs. A reserved GPU range may still contain unmapped pages. */
+bool o2n_nvn_vpool_buffer_mapped(uint32_t slot, uint64_t off, uint64_t size)
+{
+    if (!slot || slot > NVN_MAX_POOLS) {
+        return false;
+    }
+    NvnPoolHost *h = &g_nvn.pools[slot - 1];
+    const struct NvnVPool *vp = h->vp;
+    if (!h->used || !vp || !size || !o2n_nvn_range_fits(h->size, off, size) ||
+        o2n_nvn_vpool_ensure(slot, off, size)) {
+        return false;
+    }
+    uint64_t end = off + size;
+    while (off < end) {
+        uint32_t i;
+        for (i = 0; i < vp->n; i++) {
+            const VpRun *r = &vp->run[i];
+            if (!r->pending && r->r.kind == KIND_PITCH && off >= r->r.voff &&
+                off - r->r.voff < r->r.size) {
+                off = r->r.voff + r->r.size;
+                break;
+            }
+        }
+        if (i == vp->n) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static uint32_t ensure_runs(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, uint64_t off,
                             uint64_t size)
 {

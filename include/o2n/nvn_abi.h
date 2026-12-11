@@ -39,6 +39,22 @@ static inline bool o2n_nvn_report_address(uint64_t gpu)
            o2n_nvn_range_fits(1ull << 40, gpu, O2N_NVN_REPORT_BYTES);
 }
 
+/* Maxwell consumes four words for array draws and five for indexed draws.
+   A zero stride selects tightly packed records. */
+static inline uint64_t o2n_nvn_multidraw_span(bool indexed, uint32_t count, int64_t stride,
+                                             uint32_t *step)
+{
+    uint32_t bytes = indexed ? 20u : 16u;
+    if (stride == 0) {
+        stride = bytes;
+    }
+    if (!count || stride < bytes || stride > UINT32_MAX || (stride & 3)) {
+        return 0;
+    }
+    *step = (uint32_t)stride;
+    return (count - 1ull) * *step + bytes;
+}
+
 /* --- enums ----------------------------------------------------------------- */
 
 enum {

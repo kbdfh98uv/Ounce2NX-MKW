@@ -10130,13 +10130,13 @@ static bool gpu_block(uint64_t gpu, uint64_t size, DkMemBlock *mb, uint32_t *off
             continue;
         }
         if (__atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 1 && h->mb && gpu >= h->gpu &&
-            gpu - h->gpu + size <= h->size) {
+            o2n_nvn_range_fits(h->size, gpu - h->gpu, size)) {
             *mb = h->mb;
             *off = (uint32_t)(gpu - h->gpu);
             return true;
         }
         for (const NvnRange *r = h->ranges; r; r = r->next) {
-            if (r->mb && gpu >= r->gpu && gpu - r->gpu + size <= r->hi - r->lo) {
+            if (r->mb && gpu >= r->gpu && o2n_nvn_range_fits(r->hi - r->lo, gpu - r->gpu, size)) {
                 *mb = r->mb;
                 *off = (uint32_t)(gpu - r->gpu);
                 return true;
@@ -10641,30 +10641,66 @@ static void clear_buffer(NvnQueueHost *q, const RecClearBuf *r)
     }
 }
 
-/* nvnCommandBufferMultiDraw*IndirectCount: deko3d draws a known number of
-   indirect draws only, so the count is read on the CPU: the commands so far
-   are submitted and waited for. A stall; logged once. */
+static bool indirect_buffer_mapped(uint64_t gpu, uint64_t size)
+{
+    DkMemBlock block;
+    uint32_t offset;
+    if (!gpu || !size || !o2n_nvn_range_fits(1ull << 40, gpu, size)) {
+        return false;
+    }
+    if (gpu_block(gpu, size, &block, &offset)) {
+        return true;
+    }
+    for (uint32_t i = 0, top = nvn_pools_top(); i < top; i++) {
+        const NvnPoolHost *h = &g_nvn.pools[i];
+        if (h->used && h->vp && gpu >= h->gpu && o2n_nvn_range_fits(h->size, gpu - h->gpu, size)) {
+            return o2n_nvn_vpool_buffer_mapped(i + 1, gpu - h->gpu, size);
+        }
+    }
+    return false;
+}
+
+/* Deko3D only issues a known number of indirect draws. Read the actual count
+   through a queue-ordered copy even if it lives in GPU-only memory. */
 static void multi_draw_count(NvnQueueHost *q, const RecMultiDraw *r)
 {
-    ONCE("NVN: MultiDraw*IndirectCount: the draw count is read on the CPU (the queue waits for "
-         "the GPU each time)");
+    if (!r->max || ((r->indirect | r->count) & 3) || !indirect_buffer_mapped(r->count, 4)) {
+        ONCE("NVN: multi-draw count is not in a mapped buffer");
+        return;
+    }
+    QueueBlock *staging = &g_rings[q - g_nvn.queues].stg;
+    bool grown;
+    if (!queue_block(staging, 4, "multi-draw count readback", &grown)) {
+        return;
+    }
+    tc_flush(q->cb, &q->rs);
+    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+    dkCmdBufCopyBuffer(q->cb, r->count, dkMemBlockGetGpuAddr(staging->mem), 4);
+    dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
     ring_submit(q);
     dkQueueWaitIdle(q->q);
     ring_begin(q);
-    DkCmdBuf cb = q->cb;
-    const uint8_t *p = cap_cpu(r->count, 4); /* a whole block or a partial one */
-    if (!p) {
-        ONCE("NVN: MultiDraw*IndirectCount: the count buffer has no CPU address; no draws");
+    if (dkQueueIsInErrorState(q->q)) {
+        ONCE("NVN: multi-draw count readback failed");
         return;
     }
-    armDCacheFlush((void *)(uintptr_t)p, 4); /* if the pool is CPU-cached */
     uint32_t n;
-    memcpy(&n, p, 4);
+    memcpy(&n, dkMemBlockGetCpuAddr(staging->mem), sizeof(n));
     if (n > r->max) {
         n = r->max;
     }
+    if (!n) {
+        return;
+    }
     bool idx = r->type != ~0u;
-    uint32_t stride = r->stride ? r->stride : (idx ? 20u : 16u);
+    uint32_t stride;
+    uint64_t bytes = o2n_nvn_multidraw_span(idx, n, r->stride, &stride);
+    if (!indirect_buffer_mapped(r->indirect, bytes) ||
+        (idx && (r->type > 2 || !indirect_buffer_mapped(r->ib, 1u << r->type)))) {
+        ONCE("NVN: multi-draw arguments or index base are not in mapped buffers");
+        return;
+    }
+    DkCmdBuf cb = q->cb;
     for (uint32_t i = 0; i < n; i++) {
         if (!draw_ready(q)) {
             break;
