@@ -300,6 +300,10 @@ void o2n_nv_status_text(char *buf, size_t cap);
    carrying on makes the GPU driver's own process stop, which takes the
    whole system down. */
 bool o2n_nv_out_of_memory(const char *what);
+/* libnx Result, not the raw nv error returned by GetStatus. */
+#define O2N_NV_SHARED_MEMORY_TOO_SMALL 0x235cu
+bool o2n_nv_resource_failure(uint32_t rc, const char *what);
+bool o2n_nv_resource_stopped(void);
 /* True while a caller holds the service mailbox, queued NVN work has not
    all run (a request now would wait for it), or the service is stuck; *op
    is the last operation posted. Any thread. */
