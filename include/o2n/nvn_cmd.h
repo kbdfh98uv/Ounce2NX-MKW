@@ -43,7 +43,7 @@ typedef void (*O2nNvnMemCb)(void *cmdbuf, int event, size_t min_size, void *data
 
 typedef struct {
     uint32_t magic;      /* 0x00 */
-    uint32_t recording;  /* 0x04 */
+    uint32_t recording;  /* 0x04: 0 idle, 1 active, 2 invalid */
     uint8_t *cur;        /* 0x08 write position in the current command memory */
     uint64_t game10;     /* 0x10 left to the game: SDK code inlined into games writes here
                             (seen on NVN1 titles); the runtime never uses it */
@@ -78,7 +78,8 @@ void o2n_nvn_cmd_set_callback_data(O2nNvnCmd *c, void *data);
 void o2n_nvn_cmd_add_command(O2nNvnCmd *c, void *mem, size_t size);
 void o2n_nvn_cmd_add_control(O2nNvnCmd *c, void *mem, size_t size);
 void o2n_nvn_cmd_begin(O2nNvnCmd *c);
-/* The handle, or 0 when there was no control memory for the end entry. */
+/* The handle, or 0 for an idle or invalid recording. A failed recording
+   never publishes a partial list. */
 uint64_t o2n_nvn_cmd_end(O2nNvnCmd *c);
 /* Room for a record of op with payload bytes; returns the payload (8-byte
    aligned) or NULL (not recording, or no memory: counted in drops). */
@@ -125,7 +126,13 @@ o2n_nvn_cmd_walk_inline(uint64_t handle, O2nNvnRecFn fn, void *ctx, O2nNvnWalk *
     O2nNvnWalk w = {0};
     const uint64_t *e = (const uint64_t *)(uintptr_t)handle;
     uint32_t steps = 0;
-    while (e && ((uintptr_t)e & 7) == 0) {
+    if (!e || ((uintptr_t)e & 7) || (handle >> 47)) {
+        w.bad = 1;
+        w.bad_at = handle;
+        if (out) *out = w;
+        return;
+    }
+    while (e) {
         if (++steps > O2N_NVN_WALK_MAX_ENTRIES) {
             w.bad = 3;
             w.bad_at = (uint64_t)(uintptr_t)e;
@@ -138,6 +145,12 @@ o2n_nvn_cmd_walk_inline(uint64_t handle, O2nNvnRecFn fn, void *ctx, O2nNvnWalk *
         uint64_t kind = v >> 62;
         const uint8_t *addr = (const uint8_t *)(uintptr_t)((v & O2N_NVN_CTL_ADDR_MASK) << 3);
         if (kind == O2N_NVN_CTL_LINK) {
+            if (!addr || (const uint64_t *)addr == e ||
+                (v & (O2N_NVN_CTL_LEN_MASK << 44))) {
+                w.bad = 1;
+                w.bad_at = (uint64_t)(uintptr_t)e;
+                break;
+            }
             w.links++;
             e = (const uint64_t *)addr;
             continue;
@@ -148,6 +161,11 @@ o2n_nvn_cmd_walk_inline(uint64_t handle, O2nNvnRecFn fn, void *ctx, O2nNvnWalk *
             break;
         }
         uint64_t len = ((v >> 44) & O2N_NVN_CTL_LEN_MASK) << 3;
+        if (!addr || !len || len > (1ull << 47) - (uintptr_t)addr) {
+            w.bad = 1;
+            w.bad_at = (uint64_t)(uintptr_t)e;
+            break;
+        }
         w.pieces++;
         const uint8_t *p = addr, *end = addr + len;
         while (p < end) {

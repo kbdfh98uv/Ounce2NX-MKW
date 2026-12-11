@@ -4782,9 +4782,12 @@ static void nvnCommandBufferSetMemoryCallbackData(O2nNvnCmd *c, void *d)
 static void nvnCommandBufferAddCommandMemory(O2nNvnCmd *c, const NvnPool *p, int64_t off,
                                              size_t n)
 {
-    if (!p || off < 0 || (uint64_t)off + n > p->size) {
-        ONCE("NVN: command memory outside its pool (offset 0x%lx, size 0x%lx)",
+    if (!p || !p->mem || off < 0 || !n ||
+        !o2n_nvn_range_fits(p->size, (uint64_t)off, n) || !pool_host(p)) {
+        ONCE("NVN: command memory outside its live CPU pool (offset 0x%lx, size 0x%lx)",
              (unsigned long)off, (unsigned long)n);
+        /* Reuse the recorder's invalid span handling. */
+        o2n_nvn_cmd_add_command(c, NULL, 0);
         return;
     }
     NvnPoolHost *h = pool_host(p);
@@ -4808,7 +4811,7 @@ static uint64_t nvnCommandBufferEndRecording(O2nNvnCmd *c)
 {
     uint64_t h = o2n_nvn_cmd_end(c);
     if (!h) {
-        ONCE("NVN: a recording ended with no control memory for its end; handle 0");
+        ONCE("NVN: recording invalid or not active; no partial handle published");
     }
     return h;
 }
