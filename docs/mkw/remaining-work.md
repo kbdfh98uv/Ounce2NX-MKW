@@ -30,7 +30,7 @@ The checkboxes below are open work items, not claims that every listed feature i
 - Actual deep local preflight and first physical guest execution passed: see [hardware report](first-boot-2026-12-10.md). Original MAIN reached graphics initialization, then data-aborted at `main+0x69c020` (FAR `0x20`, X9 zero). No usable game image, menu, race, gameplay memory fit or FPS result. Conventional shader pack absent in this run.
 - The second physical run confirmed NVN2 `231.39` and passed `main+0x69c020`. MAIN then waited at `+0x69c078` with an initialization worker blocked opening `chat:u`. The boot changes and the 1,472 MiB sampled peak are recorded in the [second physical boot report](second-boot-2026-12-10.md).
 - The third physical run loaded 3,893 shaders, created the fifth queue and reached offline GameChat camera initialization, then aborted in its worker. Matching SDK and MAIN analysis confirms reversed native-image builder fields. The fourth run confirmed native camera image resolution. [Third physical boot](third-boot-2026-12-10.md) · [Fourth physical boot](fourth-boot-2026-12-10.md)
-- The eighth run still hit `CreateThread` result `0x10801` at a 96-thread limit after a successful boost request. Seven reclaim passes recovered 46 MiB, with 140 MiB free at the final sample. The ninth probe carries the smaller guest worker budget and the corrected propagation of the small-pool sharing setting. First guest draw, present and menu remain open. [Eighth run](research/fork-resource-integration.md#eighth-physical-result-and-ninth-probe) · [Worker budget](research/native-core-budget.md)
+- Run eight hit the unchanged 96-thread limit and recovered 46 MiB. Run nine stopped much earlier at MAIN+0x5d01c4. The [private replay](research/native-core-budget.md) reproduced the third null worker and passed with all five slots on the tenth profile. Hardware execution of the new candidate remains unverified.
 
 Relevant implementation/evidence: [project status](README.md), [local 1.8.0 inventory](research/local-inventory-180.md), [identity reference](research/identity.md), [profile verifier](../../scripts/verify_mkw_identity.py), [memory implementation](research/ounce2nx/memory-implementation.md), [packed RomFS](research/ounce2nx/romfs-implementation.md), [Mesh hardware certification](research/shaders/mesh-hardware-certification.md).
 
@@ -69,7 +69,7 @@ Relevant implementation/evidence: [project status](README.md), [local 1.8.0 inve
 
 Implemented work includes CASP and PACGA compatibility lowering, but host evidence is not physical Cortex-A57 evidence.
 
-- [ ] Run the current C instruction classifier over all aligned text words in all five 1.8.0 NSOs; publish sanitized module/offset/opcode summaries and inspect possible embedded data false positives.
+- [x] Applied the C classifier and rewriter to all 14,412,728 aligned text words of the five modules with zero rejected words. The [private regression](../../tests/profile/verify_mkw_workers.py) prints per-module totals. Runtime behavior outside the tested paths still needs validation.
 - [ ] Re-run classifier and rewrite tests after every emitter or decoder change.
 - [ ] Execute CASP tests on Cortex-A57, including all supported sizes/orderings and multi-thread contention.
 - [ ] Execute PACGA compatibility tests on the console and validate the actual SDK call contexts. The current deterministic compatibility lowering is not an implementation of pointer authentication cryptography; document exactly which guest behavior it supports.
@@ -231,7 +231,7 @@ Performance patches come after correctness and must preserve simulation timing.
 
 The next concrete actions, based on current evidence, are:
 
-1. Run the ninth probe with the current runtime and generated 917504 profile. Verify that the exact worker budget patch passes preflight, that `gpu_pool_share_kib` reaches the runtime, and that the guest passes the failed `CreateThread` and completes its work. Record the resource limit, failure code if any, and committed RAM. [Worker budget](research/native-core-budget.md)
+1. Track the tenth build and matching profile together. Record real creation and start failures, thread occupancy and memory past MAIN+0xdcd504. Inspect any wait against the active worker bitmap and real completion events.
 2. Capture the first guest draw and present, or the first failure before them. Cross the failing command or service with the [current NVN2 audit](nvn2-surface-audit.md) and the exact module build.
 3. Complete the conventional pack from the full RomFS extraction. Validate the 30 HMMA candidates against numerical reference outputs and verify bank 24 bindings on hardware.
 4. Continue toward menu and a complete offline race. Validate the remaining paired Mesh/Task cases and actual game replay when the path reaches them.

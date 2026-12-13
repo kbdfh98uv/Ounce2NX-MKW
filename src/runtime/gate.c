@@ -4,6 +4,7 @@
  */
 
 #include "o2n/gate.h"
+#include "affinity.h"
 
 #include <switch/types.h>
 #include <switch/kernel/svc.h>
@@ -42,6 +43,8 @@ static bool g_yield_told;
 O2nGateConfig g_o2n_gate;
 O2nStopInfo g_o2n_stop;
 O2nGateStats g_o2n_gate_stats;
+static AffinityTable g_affinity;
+static bool g_six_cores;
 uint64_t g_o2n_frame_tls;
 O2nFrameWaits g_o2n_frame_waits;
 uint64_t g_o2n_hid_shmem;
@@ -200,6 +203,8 @@ void o2n_gate_reset(void)
 {
     o2n_memset(&g_o2n_gate, 0, sizeof(g_o2n_gate));
     o2n_memset(&g_o2n_stop, 0, sizeof(g_o2n_stop));
+    g_six_cores = false;
+    o2n_memset(&g_affinity, 0, sizeof(g_affinity));
     o2n_memset(&g_o2n_gate_stats, 0, sizeof(g_o2n_gate_stats));
     o2n_memset(g_svc_logged, 0, sizeof(g_svc_logged));
     o2n_memset(g_unimpl_logged, 0, sizeof(g_unimpl_logged));
@@ -575,6 +580,22 @@ static int32_t fold_core(int32_t core, int32_t prio)
     return c;
 }
 
+void o2n_gate_enable_affinity(uint64_t main_tid)
+{
+    int core = g_o2n_gate.main_core;
+    g_six_cores = true;
+    affinity_add(&g_affinity, main_tid, 1u << core, core, 1u << core);
+}
+
+static Affinity thread_affinity(Handle handle)
+{
+    u64 tid = 0;
+    if (g_six_cores && R_SUCCEEDED(svcGetThreadId(&tid, handle))) {
+        return affinity_find(&g_affinity, tid);
+    }
+    return (Affinity){0};
+}
+
 static void copy_name(char *dst, size_t dstsz, uint64_t src, size_t max)
 {
     dst[0] = 0;
@@ -654,6 +675,14 @@ static void svc_get_info(uint64_t *r, const char **note)
     uint32_t id0 = (uint32_t)r[1];
     if (g_o2n_gate.lazy && r[2] == CUR_PROCESS_HANDLE && r[3] == 0 &&
         lazy_info(id0, r, note)) {
+        return;
+    }
+    if (g_six_cores && id0 == 0 && r[2] == CUR_PROCESS_HANDLE && r[3] == 0) {
+        o2n_svc_invoke(r, 0x29);
+        if (r[0] == 0 && r[1] == APP_CORES) {
+            r[1] = GUEST_CPUS;
+            *note = "(guest core mask)";
+        }
         return;
     }
     switch (id0) {
@@ -1556,11 +1585,13 @@ static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in, Infl
     }
     case 0x08: { /* CreateThread */
         int32_t core = (int32_t)r[5];
-        if (core >= 3) {
+        if (core >= 3 && (!g_six_cores || core < 6)) {
             r[5] = (uint32_t)fold_core(core, (int32_t)in[4]);
         }
+        int32_t host_core = (int32_t)r[5];
         o2n_svc_invoke(r, 0x08);
-        __atomic_fetch_add(&g_o2n_gate_stats.threads_created, 1, __ATOMIC_RELAXED);
+        __atomic_fetch_add(r[0] ? &g_o2n_gate_stats.create_failed :
+                                 &g_o2n_gate_stats.threads_created, 1, __ATOMIC_RELAXED);
         char entry[48];
         o2n_gate_describe(in[1], entry, sizeof(entry));
         u64 tid = 0;
@@ -1582,6 +1613,15 @@ static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in, Infl
                           ? " (any core)"
                           : " (any core refused)";
             }
+            if (g_six_cores) {
+                s32 ideal;
+                u64 mask;
+                if (R_SUCCEEDED(svcGetThreadCoreMask(&ideal, &mask, (Handle)r[1]))) {
+                    bool high = core >= 3 && core < 6 && ideal == host_core;
+                    affinity_add(&g_affinity, tid, high ? 1u << core : (unsigned)mask,
+                                 high ? core : ideal, (unsigned)mask);
+                }
+            }
         }
         O2N_INFO("game thread: entry %s prio %d core %d%s -> 0x%x handle 0x%x id %lu", entry,
                  (int32_t)in[4], core, how, (uint32_t)r[0], (uint32_t)r[1],
@@ -1593,6 +1633,12 @@ static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in, Infl
            potentially runnable, even if StartThread fails. */
         mark_thread_started((uint32_t)r[0]);
         o2n_svc_invoke(r, 0x09);
+        __atomic_fetch_add(r[0] ? &g_o2n_gate_stats.start_failed :
+                                 &g_o2n_gate_stats.threads_started, 1, __ATOMIC_RELAXED);
+        break;
+    case 0x0A: /* ExitThread never returns. */
+        affinity_drop(thread_affinity(CUR_THREAD_HANDLE));
+        o2n_svc_invoke(r, 0x0A);
         break;
     case 0x0B: /* SleepThread */
         /* 0, -1 and -2 are yields, which hand the core only to threads of
@@ -1613,9 +1659,40 @@ static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in, Infl
         }
         o2n_svc_invoke(r, 0x0B);
         break;
+    case 0x0E: { /* GetThreadCoreMask */
+        Affinity a = thread_affinity((Handle)in[2]);
+        o2n_svc_invoke(r, 0x0E);
+        if (r[0] == 0 && affinity_mask(a) && r[2] == affinity_host(a)) {
+            r[1] = (uint32_t)affinity_ideal(a);
+            r[2] = affinity_mask(a);
+        }
+        break;
+    }
     case 0x0F: { /* SetThreadCoreMask */
         int32_t core = (int32_t)r[1];
         uint64_t mask = r[2];
+        Affinity before = thread_affinity((Handle)in[0]);
+        int ideal = core;
+        if (g_six_cores) {
+            if (core == -2) {
+                ideal = g_o2n_gate.main_core;
+                mask = 1u << ideal;
+                r[2] = mask;
+            } else if (core == -3) {
+                ideal = affinity_ideal(before);
+            }
+            /* Never turn an invalid logical request into a valid physical
+               one by folding disallowed bits or inserting the ideal bit. */
+            if (core < -3 || core >= 6 || (mask & ~UINT64_C(0x3f)) || !mask ||
+                (ideal >= 0 && !(mask & (1u << ideal)))) {
+                if (core == -3 && affinity_mask(before) && mask && mask <= GUEST_CPUS) {
+                    r[0] = 0xe801; /* kernel InvalidCombination, retained guest ideal */
+                } else {
+                    o2n_svc_invoke(r, 0x0F);
+                }
+                break;
+            }
+        }
         if (core >= 3 || (mask >> 3) != 0) {
             int32_t prio = -1;
             svcGetThreadPriority(&prio, (Handle)in[0]);
@@ -1632,6 +1709,9 @@ static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in, Infl
             int32_t sent_core = (int32_t)r[1];
             uint64_t sent_mask = r[2];
             o2n_svc_invoke(r, 0x0F);
+            if (r[0] == 0 && before.slot && (core != -3 || affinity_mask(before))) {
+                affinity_update(before, (unsigned)mask, ideal, (unsigned)sent_mask);
+            }
             u64 tid = 0;
             svcGetThreadId(&tid, (Handle)in[0]);
             O2N_INFO("game thread %lu: core mask 0x%lx, ideal core %d -> mask 0x%lx, ideal %d: "
@@ -1639,6 +1719,12 @@ static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in, Infl
                      (unsigned long)tid, (unsigned long)in[2], (int32_t)in[1],
                      (unsigned long)sent_mask, sent_core, (uint32_t)r[0]);
         }
+        break;
+    }
+    case 0x10: { /* GetCurrentProcessorNumber */
+        Affinity a = thread_affinity(CUR_THREAD_HANDLE);
+        o2n_svc_invoke(r, 0x10);
+        r[0] = affinity_current(a, (unsigned)r[0]);
         break;
     }
     case 0x16: /* CloseHandle */
@@ -1649,8 +1735,18 @@ static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in, Infl
             break;
         }
         o2n_ipc_forget((uint32_t)r[0]);
-        forget_thread((uint32_t)r[0]);
-        o2n_svc_invoke(r, 0x16);
+        {
+            /* A running thread may outlive this particular handle. */
+            Affinity closed = {0};
+            if (g_six_cores && o2n_gate_thread_unstarted((uint32_t)r[0])) {
+                closed = thread_affinity((Handle)r[0]);
+            }
+            forget_thread((uint32_t)r[0]);
+            o2n_svc_invoke(r, 0x16);
+            if (r[0] == 0) {
+                affinity_drop(closed);
+            }
+        }
         break;
     case 0x1E: /* GetSystemTick */
         o2n_svc_invoke(r, 0x1E);

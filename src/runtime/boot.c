@@ -37,6 +37,7 @@
 #include "o2n/stall.h"
 #include "o2n/util.h"
 #include "o2n/version.h"
+#include "worker_profile.h"
 
 /* The log names the runtime's build by its linker build ID (the module ID
    of its NSO), not by a commit: no git name in the runtime, so a commit that
@@ -903,6 +904,7 @@ static void supervise(Handle game_thread)
                      (unsigned long)g_o2n_gate_stats.svc_calls, (unsigned long)calls,
                      (unsigned long)fails, keys,
                      (unsigned long)g_o2n_gate_stats.threads_created);
+            log_limits("at status");
             o2n_ipc_log_busiest();
             {
                 static char last_census[512];
@@ -984,6 +986,12 @@ static void supervise(Handle game_thread)
              s->what[0] ? ": " : "", s->what, (unsigned long)s->code, (unsigned long)s->arg0,
              (unsigned long)s->arg1, site, (unsigned long)s->thread_id);
 
+    log_limits("at stop");
+    O2N_INFO("game threads: created %lu, started %lu, failed creates %lu, failed starts %lu",
+             (unsigned long)g_o2n_gate_stats.threads_created,
+             (unsigned long)g_o2n_gate_stats.threads_started,
+             (unsigned long)g_o2n_gate_stats.create_failed,
+             (unsigned long)g_o2n_gate_stats.start_failed);
     O2N_INFO("svc counts:");
     char line[200];
     size_t len = 0;
@@ -1444,6 +1452,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
 
     /* 3. Module headers and layout. */
     boot_step("module headers and layout");
+    bool worker_affinity = false;
     for (uint32_t k = 0; k < g_b.dump.module_count; k++) {
         uint64_t len;
         snprintf(path, sizeof(path), "%s/%s", g_b.dump.exefs, g_b.dump.modules[k]);
@@ -1460,6 +1469,18 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         }
         o2n_layout_add(&g_b.lay, g_b.dump.modules[k], &h);
         if (!strcmp(g_b.dump.modules[k], "main")) {
+            int policy = worker_profile(h.module_id, gi->patch, gi->patch_count, &gi->code);
+            if (policy < 0) {
+                FAIL("obsolete or incomplete worker patches: update game.ini with the runtime");
+            }
+            if (policy > 0) {
+                if (!np->switch2 || !np->has_thread_info || np->min_core != 0 ||
+                    np->max_core != 5 || np->main_core >= 3) {
+                    FAIL("worker profile and guest NPDM core range disagree");
+                }
+                worker_affinity = true;
+                O2N_INFO("workers: 6 logical cores, 3 host CPUs, local job pool budget");
+            }
             o2n_nvn_set_mesh_build(h.module_id);
         }
     }
@@ -2251,6 +2272,9 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     g_game_boot.thread_handle = th;
     u64 game_tid = 0;
     svcGetThreadId(&game_tid, th);
+    if (worker_affinity) {
+        o2n_gate_enable_affinity(game_tid);
+    }
     o2n_stall_set_main(game_tid);
     O2N_INFO("prepared guest entry %s at 0x%lx (thread handle 0x%x, id %lu, prio %d, core %d), uptime %lu "
              "ms",

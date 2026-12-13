@@ -1,0 +1,433 @@
+"""Optional, local-only MKW 917504 execution test.
+
+python3 -I tests/profile/verify_mkw_workers.py /path/to/exefs
+Requires a C compiler, Unicorn 2.1.4 and the shader extraction requirements.
+Only the owner's private NSOs supply original instructions. No output images
+are written. Host mocks cover OS calls, heap allocation, worker creation and
+task bodies. This tests control flow and mailbox/event selection, not timing.
+"""
+
+import argparse
+import ctypes
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "scripts"), str(Path(__file__).resolve().parent)]
+from mkw_exefs_audit import ORDER, audit, identity, lz4_block
+from test_mkw_workers import (
+    BATCH,
+    CAVE,
+    CTORS,
+    JOBS,
+    POOL,
+    PROFILE,
+    SP,
+    TABLE,
+    arm,
+    branch,
+    program,
+    uc,
+)
+
+KICKS = (0x8C700, 0x8C844, 0x28B903C, 0x28B9100)
+ASYNC = 0x8C844
+STUBS = 0x5300000
+MAX_PATCH = 0x500000
+
+# Compile exactly the runtime's classifier and lowering pass for the host.
+WRAPPER = r"""
+#include "o2n/rewrite.h"
+#include <stdio.h>
+long rewrite(void *data, size_t bytes, uint64_t addr, void *stubs, size_t extent, uint64_t here) {
+    O2nRewriteTarget t = {data, bytes/4, addr, stubs, extent/4, 0, here};
+    O2nRewriteOptions opt = {.scale_ticks=true, .gate_entry=0x7000000};
+    O2nRewriteStats st;
+    char err[160];
+    if (o2n_rewrite_apply(&t,&opt,&st,err,sizeof(err))) {
+        fprintf(stderr, "rewrite failed: %s\n", err);
+        return -1;
+    }
+    return t.patch_used*4;
+}
+"""
+
+
+def verify_callers(image, text_bytes):
+    """Scan every direct B and BL, including calls outside indexed functions."""
+    targets = {
+        pc: set() for pc in (0xB2E570, 0xB30920, 0x8C850, 0x8D520, 0x281C060, 0x281BE50)
+    }
+    for pc, (word,) in enumerate(
+        struct.iter_unpack("<I", memoryview(image)[:text_bytes])
+    ):
+        if word & 0x7C000000 == 0x14000000:
+            disp = ((word & 0x3FFFFFF) ^ 0x2000000) - 0x2000000
+            target = (pc + disp) * 4
+            if target in targets:
+                targets[target].add(pc * 4)
+    assert targets[0xB2E570] == set(CTORS)
+    assert targets[0xB30920] == {0x697EA4}
+    assert targets[0x8C850] == set(KICKS) - {ASYNC}
+    assert targets[0x281C060] == {ASYNC}
+    assert targets[0x281BE50] == {0x281C0A0}
+    assert len(targets[0x8D520]) == 15
+    for slot, target in (
+        (0x35A0288, 0x2088040),
+        (0x36D3248, 0x375E9B0),
+        (0x36D3C18, 0x375E9B4),
+        (0x36D8200, 0x37BE948),
+        (0x36D34B0, 0x37BE94C),
+    ):
+        assert struct.unpack_from("<Q", image, slot)[0] == target
+
+
+def prepare(exefs):
+    patches = identity._profile_values(PROFILE.parents[1])["patch"]
+    report = audit(exefs, patches)
+    assert report["verified_segments"] == 15
+    print(
+        "Verified",
+        report["verified_segments"],
+        "segments and",
+        report["verified_patch_words"],
+        "original patch words",
+    )
+    with tempfile.TemporaryDirectory() as tmp:
+        lib = Path(tmp) / "rewrite.so"
+        subprocess.run(
+            [
+                os.environ.get("CC", "cc"),
+                "-shared",
+                "-fPIC",
+                "-O2",
+                "-Iinclude",
+                "src/runtime/rewrite.c",
+                "src/common/util.c",
+                "-x",
+                "c",
+                "-",
+                "-o",
+                str(lib),
+            ],
+            input=WRAPPER,
+            text=True,
+            check=True,
+            cwd=ROOT,
+        )
+        rewrite = ctypes.CDLL(str(lib)).rewrite
+    rewrite.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint64] * 2
+    rewrite.restype = ctypes.c_long
+    addr, used = 0, 0
+    stubs = ctypes.create_string_buffer(MAX_PATCH)
+    _, originals = program()
+    for module in ORDER:
+        header = (exefs / module).read_bytes()
+        meta = report["modules"][module]
+        image = bytearray(meta["mapped_bytes"])
+        for i in range(3):
+            pos, rva, n = struct.unpack_from("<III", header, 0x10 + 16 * i)
+            size = struct.unpack_from("<I", header, 0x60 + 4 * i)[0]
+            raw = header[pos : pos + size]
+            image[rva : rva + n] = lz4_block(raw, n) if header[12] & (1 << i) else raw
+        text_bytes = meta["text_bytes"]
+        assert text_bytes % 4 == 0
+        if module == "main":
+            verify_callers(image, text_bytes)
+        # Keep MAIN's unrelocated pointers as RVAs in the emulator.
+        delta = report["modules"]["rtld"]["mapped_bytes"]
+        size = rewrite(
+            (ctypes.c_char * len(image)).from_buffer(image),
+            text_bytes,
+            addr,
+            ctypes.byref(stubs, used),
+            MAX_PATCH - used,
+            STUBS + used + delta,
+        )
+        assert 0 <= size <= MAX_PATCH - used
+        used += size
+        print(module, text_bytes // 4, "instructions,", size // 4, "stub words")
+        if module == "main":
+            for pc, old in originals.items():
+                assert struct.unpack_from("<I", image, pc)[0] == old
+            main = bytes(image)
+        addr += meta["mapped_bytes"]
+    assert addr - delta <= STUBS and STUBS + used < CAVE
+    return main, stubs.raw[:used]
+
+
+class Runner:
+    def __init__(self, binary, stubs):
+        m = self.m = uc.Uc(uc.UC_ARCH_ARM64, uc.UC_MODE_ARM)
+        m.ctl_set_cpu_model(arm.UC_CPU_ARM64_MAX)
+        m.mem_map(0x1000, len(binary) - 0x1000)
+        m.mem_map(CAVE, 4096)
+        m.mem_map(STUBS, MAX_PATCH)
+        m.mem_write(STUBS, stubs)
+        m.mem_write(0x1000, binary[0x1000:])
+        m.mem_map(POOL, 0x200000)
+        self.free = SP + 0x10000
+        self.log = []
+        self.program = program()[0]
+        for pc, val in self.program.items():
+            self.put(pc, "I", val)
+        self.stubs = {
+            0x2BAF700,
+            0x3F0BB0,
+            0xB9D0,
+            0x5DE460,
+            0x3E3550,
+            0xB2ED90,
+            0x2BAF270,
+            0x2BAEBA0,
+            0x71F000,
+            0x5C78D0,
+            0x1A2F60,
+            0x2BAE490,
+            0x2BB0170,
+            0x3F18E0,
+            0x3F24C0,
+            0x2BAE4B0,
+            0x2BADE80,
+            0x2BB01A0,
+            0x2BB0760,
+            0x2BB01C0,
+            0x8E780,
+            0x2BB0190,
+            0x2BB0180,
+        }
+        m.hook_add(uc.UC_HOOK_CODE, self.hook)
+        self.callback_seen = False
+
+    def put(self, p, fmt, *args):
+        self.m.mem_write(p, struct.pack("<" + fmt, *args))
+
+    def get(self, p, fmt="Q"):
+        return struct.unpack("<" + fmt, self.m.mem_read(p, struct.calcsize("<" + fmt)))[
+            0
+        ]
+
+    def alloc(self, n):
+        assert 0 < n < 0x100000, n
+        a = self.free
+        self.free += (n + 15) & ~15
+        return a
+
+    def hook(self, m, pc, size, data):
+        if pc == 0x2088040:
+            self.callback_seen = True
+        if pc not in self.stubs:
+            return
+        x0, x1, x2 = [self.x(i) for i in range(3)]
+        self.log.append((pc, x0, x1, x2))
+        result = 0
+        if pc == 0xB9D0:
+            self.put(self.get(x0), "H", 0x77)
+        if pc in (0x3F0BB0, 0x3F24C0, 0x3F18E0):
+            result = self.alloc(x1)
+        if pc in (0x5DE460, 0x3E3550):
+            result = self.alloc(x0)
+        if pc == 0x2BADE80:
+            result = 1
+        if pc == 0x2BB0760:
+            result = 1
+        self.set(0, result)
+        m.reg_write(arm.UC_ARM64_REG_PC, self.x(30))
+
+    def x(self, i):
+        return self.m.reg_read(getattr(arm, f"UC_ARM64_REG_X{i}"))
+
+    def set(self, i, v):
+        self.m.reg_write(getattr(arm, f"UC_ARM64_REG_X{i}"), v)
+
+    def run(self, pc, end, **regs):
+        self.m.reg_write(arm.UC_ARM64_REG_SP, SP - 0x1000)
+        self.set(30, end)
+        for reg, v in regs.items():
+            self.set(int(reg[1:]), v)
+        self.m.emu_start(pc, end, count=30000)
+        assert self.m.reg_read(arm.UC_ARM64_REG_PC) == end
+
+    def boot(self, old):
+        if old:
+            # Reproduce the ninth initializer immediately before TLS allocation.
+            self.put(0xEE1DBC, "I", branch(0xEE1DBC, CAVE + 0x800))
+            self.put(
+                CAVE + 0x800,
+                "6I",
+                # Original Ounce2NX veneer at 97a182a, relocated to an unused test slot.
+                0xD2997E09,
+                0xF2A050E9,
+                0x8B0903C9,
+                0x5280006A,
+                0xB900012A,
+                branch(CAVE + 0x814, 0x2BAF700, False),
+            )
+        self.run(0xEE1D70, 0xEE1E24)
+        cores = 3 if old else 6
+        assert self.get(0x375E9B0, "I") == self.get(0x375E9B4, "I") == cores
+        assert self.get(0x37BE94C, "I") == (1 << cores) - 2
+        self.put(TABLE, "Q", 0x35A0140)
+        self.run(0x697E54, 0xB30920, x19=BATCH, x22=TABLE, x23=JOBS, x24=POOL)
+        assert self.callback_seen
+        desc = self.x(1)
+        assert self.get(desc + 16, "I") == 0x3E
+        # independent frame for the table constructor after unrelated setup
+        self.m.mem_write(TABLE + 16, bytes(self.m.mem_read(desc, 32)))
+        self.m.mem_write(SP - 0x1000, bytes(0x200))
+        self.run(0xB30C88, 0xB30FA4, x19=TABLE + 16, x20=POOL, x29=SP - 0xF80)
+        count = self.get(POOL + 0x28, "I")
+        base = self.get(POOL + 0x30)
+        rows = [self.get(base + i * 0x88) for i in range(count)]
+        assert count == 5 and list(map(bool, rows)) == [i < cores - 1 for i in range(5)]
+        print("manager worker slots", list(map(bool, rows)))
+        try:
+            self.run(0x5D01A0, 0x5D01E4, x19=POOL)
+        except uc.UcError as e:
+            assert e.errno == uc.UC_ERR_READ_UNMAPPED and old
+            assert self.m.reg_read(arm.UC_ARM64_REG_PC) == 0x5D01C4
+            assert (self.x(0), self.x(20), self.x(21), self.x(30)) == (
+                0,
+                0x110,
+                2,
+                0x5D01D0,
+            )
+        else:
+            assert not old and self.x(21) == 5
+        assert [a for pc, a, *_ in self.log if pc == 0x5C78D0] == rows[: cores - 1]
+
+    def ctor(self, pc, include, baseline=False):
+        if baseline:
+            # Only the original game instructions for this constructor call.
+            self.put(pc, "I", program()[1][pc])
+        self.put(0x37BE6A8, "Q", JOBS)
+        self.put(0x375E9B4, "I", 6)
+        self.put(TABLE, "QQB", 0, 0, include)
+        self.put(
+            TABLE + 32, "III", 16, 0xFFFFFFFF, 0x100000 if pc == 0xDCD504 else 0x80000
+        )
+        self.put(JOBS, "Q", JOBS + 8)
+        self.put(JOBS + 8 + 0x30, "Q", 0x3F18E0)
+        self.run(pc, pc + 4, x0=POOL, x1=JOBS, x2=TABLE)
+        expected = [1] * include + [2, 4] + ([8, 16, 32] if baseline else [])
+        assert self.get(POOL, "I") == self.get(POOL + 4, "I") == len(expected)
+        assert [t[3] for t in self.log if t[0] == 0x2BAEBA0] == expected
+        assert sum(t[0] == 0x71F000 for t in self.log) == len(expected)
+
+    def kick(self, pc, mask, core=0):
+        self.log.clear()
+        self.m.mem_write(BATCH, bytes(0xF0))
+        self.put(POOL + 0x110, "I", mask)
+        self.put(BATCH + 0x30, "IIQ", 0, 6, TABLE + 256)
+        self.put(BATCH, "IIQ", 6, 0, JOBS + 1024)
+        self.put(BATCH + 0xA0, "I", 6)
+        for j in range(6):
+            self.put(JOBS + 1024 + j * 56 + 12, "I", j)
+        end = pc + 4 if pc != ASYNC else pc + 24
+        self.run(pc, end, x0=POOL, x1=BATCH)
+        count = self.get(POOL, "I")
+        table = self.get(POOL + 8)
+        batch = self.get(POOL + 0x120)
+        assert batch == BATCH
+        mask0 = self.get(POOL + 0x110, "I")
+        participants = [
+            self.get(self.get(TABLE + 256 + 8 * i) + 0xF8, "I")
+            for i in range(self.get(BATCH + 0x30, "I"))
+        ]
+        workers = [self.get(self.get(table + 8 * i) + 8) for i in range(count)]
+        live = [
+            p
+            for p in workers
+            if (1 << self.get(p + 0x210, "I")) & mask0
+            and self.get(p + 0x210, "I") != core
+        ]
+        assert participants == [core] + [self.get(p + 0x210, "I") for p in live]
+        assert self.get(POOL + 0x114, "I") == len(live) + 1
+        assert self.get(POOL + 0x118, "I") == sum(1 << workers.index(p) for p in live)
+        for j in range(6):
+            pin = self.get(JOBS + 1024 + j * 56 + 12, "I")
+            if mask & (1 << j):
+                assert pin in participants
+        assert [a - 0x28 for t, a, *_ in self.log if t == 0x2BB0760] == (
+            live if pc != ASYNC else []
+        ), (hex(pc), mask, live, [(hex(t), hex(a)) for t, a, *_ in self.log])
+        for p in live:
+            self.run(0x8E730, 0x90000, x0=p, x1=1)
+        self.run(0x8E4E0, 0x90000, x0=POOL)
+        assert [a for t, a, *_ in self.log if t == 0x2BB0190] == [
+            p + 0x200 for p in live
+        ]
+        assert [a for t, a, *_ in self.log if t == 0x2BB01C0] == [
+            p + 0x200 for p in live
+        ]
+
+    def inline(self):
+        # Six fixed pins and an unrestricted job. Allocate fresh graph,
+        # edge list, ready rings and participant slots on synthetic memory.
+        self.log.clear()
+        graph = self.alloc(0x100)
+        nodes = self.alloc(0x100)
+        self.put(graph + 8, "IIQ", 7, 7, nodes)
+        for i in range(7):
+            node = self.alloc(0x40)
+            self.put(nodes + 8 * i, "Q", node)
+            self.put(node + 7, "B", i if i < 6 else 31)
+            self.put(node + 8, "Q", 0x10000 + i)
+        self.m.mem_write(BATCH, bytes(0xF0))
+        for off in (0, 0x10, 0x20, 0x40, 0x58, 0x70, 0x88):
+            self.put(BATCH + off, "IIQ", 32, 0, self.alloc(32 * 56))
+        self.put(BATCH + 0x30, "IIQ", 0, 6, TABLE + 256)
+        self.run(0x8D520, 0x90000, x0=POOL, x1=BATCH, x2=graph)
+        count = self.get(BATCH + 0xA0, "I")
+        assert count == 7 and self.get(BATCH + 0xA8, "I") == 7
+        jobs = self.get(BATCH + 8)
+        assert [self.get(jobs + 56 * i) for i in range(7)] == [
+            0x10000 + i for i in range(7)
+        ]
+        # Lane zero belongs to the caller. These participants are read
+        # from the actual list published by the original dispatcher.
+        ids = [
+            self.get(self.get(TABLE + 256 + 8 * i) + 0xF8, "I")
+            for i in range(self.get(BATCH + 0x30, "I"))
+        ]
+        pins = [self.get(jobs + 56 * i + 12, "I") for i in range(7)]
+        assert ids == [0, 1, 2] and set(pins) == {0, 1, 2, 0x21}, (ids, pins)
+        # Exercise the actual pin lookup and empty-mailbox delivery.
+        for i, pin in enumerate(pins[:-1]):
+            ctx = self.get(TABLE + 256 + 8 * ids.index(pin))
+            self.put(ctx + 8, "Q", 1)
+            self.run(0x259C170, 0x90000, x0=BATCH, x1=pin, x2=jobs + 56 * i)
+            assert self.x(0) == 1 and self.get(ctx + 8) == jobs + 56 * i
+            assert self.log[-1][:2] == (0x2BB0190, ctx + 0xD0)
+            self.put(ctx + 8, "Q", 0)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exefs", type=Path)
+    if not __debug__:
+        parser.error("assertions are required")
+    args = parser.parse_args()
+    images = prepare(args.exefs)
+    for old in (True, False):
+        Runner(*images).boot(old)
+    for pc in CTORS:
+        for include in (0, 1):
+            Runner(*images).ctor(pc, include, baseline=True)
+            r = Runner(*images)
+            r.ctor(pc, include)
+            r.inline()
+            for kick in KICKS:
+                for mask in range(64):
+                    r.kick(kick, mask)
+    print(
+        "PASS ninth abort replay, five valid slots, six constructor cases, inline delivery and 1536 mask/activation cases"
+    )
+
+
+if __name__ == "__main__":
+    main()

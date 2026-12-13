@@ -141,10 +141,15 @@ def audit(exefs, patches=()):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("exefs", type=pathlib.Path)
+    p.add_argument("--profile", type=pathlib.Path,
+                   help="also verify every original patch word from this profile")
     a = p.parse_args()
     try:
-        report = audit(a.exefs)
-    except (OSError, ValueError, struct.error) as exc:
+        patches = identity._profile_values(a.profile).get("patch", []) if a.profile else []
+        if a.profile and not patches:
+            raise ValueError("selected profile has no patch words")
+        report = audit(a.exefs, patches)
+    except (OSError, ValueError, identity.IdentityError, struct.error) as exc:
         print("MKW ExeFS audit: FAIL:", exc, file=sys.stderr)
         return 1
     print(json.dumps(report, indent=2))

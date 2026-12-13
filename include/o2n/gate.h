@@ -112,11 +112,13 @@ extern O2nStopInfo g_o2n_stop;
 typedef struct {
     uint64_t svc_calls;
     uint64_t svc_by_num[0x100];
-    uint64_t threads_created;
+    uint64_t threads_created, threads_started;
+    uint64_t create_failed, start_failed;
 } O2nGateStats;
 extern O2nGateStats g_o2n_gate_stats;
 
 void o2n_gate_reset(void);
+void o2n_gate_enable_affinity(uint64_t main_tid);
 
 /* Game threads, for the stall report: the main thread and every thread the
    game created and has not closed. Safe on any thread. */

@@ -80,11 +80,11 @@ python3 -I scripts/sdftp.py --via /path/to/sd pull-logs --game games/mario-kart-
 
 The owner completed actual dump verification, package generation, SHA-256-verified SD transfer and physical guest execution on 2026-12-10. The first SVC and original MAIN initialization were observed, followed by a data abort at `main+0x69c020`. See the [hardware report](../../docs/mkw/first-boot-2026-12-10.md) and [NVN2 boot analysis](../../docs/mkw/nvn2-boot-2026-12-10.md).
 
-For the ExeFS-only audit, run `python3 -I scripts/mkw_exefs_audit.py <exefs>`.
+To audit the original words without RomFS, run `python3 -I scripts/mkw_exefs_audit.py <exefs> --profile games/mario-kart-world`. The [private worker replay](../../docs/mkw/research/native-core-budget.md#reproduction-and-limits) also uses only ExeFS.
 
 ## Update an existing installation
 
-Reuse the installed profile, its existing ExeFS and the six RomFS parts on the SD. From the checkout matching the downloaded CI runtime, with the local dump and keyset still configured, run the following. Replace the ZIP and SD paths with your own.
+For the tenth candidate, replace **both the runtime and game.ini**. Keep the existing verified ExeFS, six packed RomFS parts, save and shader assets. Close the title first. Use the checkout matching the Actions ZIP with the original dump and keyset already configured locally. The ZIP contains a clean reference game.ini. Generate the SD copy from your local profile so its private options survive. The runtime rejects the ninth global hook or an incomplete worker patch set. Substitute the ZIP and SD paths below.
 
 ~~~bash
 (
@@ -96,10 +96,11 @@ Reuse the installed profile, its existing ExeFS and the six RomFS parts on the S
     test "$(cat "$runtime_dir/COMMIT")" = "$(git rev-parse HEAD)"
     O2N_RUNTIME_NSO="$runtime_dir/o2n-game.nso" make mkw-first-boot
     python3 -I scripts/sdftp.py --via /path/to/sd push-nsp games/mario-kart-world
+    python3 -I scripts/sdftp.py --via /path/to/sd push-ini games/mario-kart-world
 )
 ~~~
 
-Install `switch/ounce2nx/install/Mario Kart World.nsp` over the existing title. `push-nsp` transfers only the installer. Retrieve `last.log` and any crash report with the same `pull-logs` command above.
+The locally generated installer is `switch/ounce2nx/install/Mario Kart World.nsp`. The matching `push-ini` step writes the new worker hooks and GPU setting. Keep the previous installer and INI as a pair for rollback. The public runtime contains no game or key material.
 
 ## Install a conventional shader pack
 
@@ -111,6 +112,6 @@ python3 -I scripts/sdftp.py --via /path/to/sd push-pack games/mario-kart-world
 
 For this probe, look for `nn::chat::Initialize`, the queue beyond slot 4 and the first guest shader or draw. If it stalls again, retrieve `last.log` with its thread backtraces and pool diagnostics. See the [second physical boot report](../../docs/mkw/second-boot-2026-12-10.md).
 
-## Offline camera profile update after the fourth run
+## Historical camera-only update for run four
 
 For the verified 917504 dump and runtime `cc7d76e91f9d65fa`, close the title and update only the game.ini with `python3 -I scripts/sdftp.py --via /path/to/sd push-ini games/mario-kart-world`. The existing NSP, ExeFS, RomFS and shader pack are reused. Keep the original binaries unchanged. See [the fourth boot report](../../docs/mkw/fourth-boot-2026-12-10.md).

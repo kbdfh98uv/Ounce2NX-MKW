@@ -10993,7 +10993,7 @@ static void multi_draw_count(NvnQueueHost *q, const RecMultiDraw *r)
     bool idx = r->type != ~0u;
     uint32_t stride;
     uint64_t bytes = o2n_nvn_multidraw_span(idx, n, r->stride, &stride);
-    if (!indirect_buffer_mapped(r->indirect, bytes) ||
+    if (!bytes || !indirect_buffer_mapped(r->indirect, bytes) ||
         (idx && (r->type > 2 || !indirect_buffer_mapped(r->ib, 1u << r->type)))) {
         ONCE("NVN: multi-draw arguments or index base are not in mapped buffers");
         return;
@@ -17650,7 +17650,7 @@ static void texel_fini(void)
    refuse a timeout rather than overwrite memory still referenced by GPU work. */
 static bool native_video_sweep(void)
 {
-    bool retired = false;
+    volatile bool retired = false; /* kept across the upload guard's setjmp */
     for (uint32_t i = 0; i < g_native_video_n; i++) {
         uint32_t slot = g_native_video_slots[i];
         NvnTexHost *h = nvn_tex_host(slot);

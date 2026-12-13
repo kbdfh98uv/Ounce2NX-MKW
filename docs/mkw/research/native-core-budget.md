@@ -1,24 +1,169 @@
-# Native worker budget — MKW 1.8.0 (917504)
+# MKW 1.8.0 worker budget and ninth-boot fault
 
-The seventh and eighth hardware runs stopped at CreateThread result 0x10801 (application thread limit 96). The eighth run requested the pm:shell boost successfully, but the actual limit remained 96. Returning fabricated handles, suppressing the abort, or silently dropping workers would not preserve job execution.
+This analysis applies to update 917504 and the full MAIN ID pinned in
+[version.ini](../../../games/mario-kart-world/versions/917504/version.ini).
+All offsets below are hexadecimal MAIN RVAs unless marked SDK. The owner’s
+private NSOs, log, inventory, call graph, normal and isolated FDE exports
+and pseudocode stay outside this repository.
 
-## Static analysis
+## What changed on the console
 
-Reviewed the owner's private function database, pseudocode, exports and reports for MAIN build ID d00e4f399e411d0613aa8d26b1c02fef00000000000000000000000000000000. No original game files or decompiled function bodies are included here.
+| Observation | Eighth run | Ninth run |
+| --- | --- | --- |
+| Last blocker | CreateThread result `0x10801`, limit 96 | Data abort at `5d01c4`, thread 803 |
+| Used / free | 3144 / 140 MiB | 447 / 2837 MiB |
+| Logical initialization | Original six | Three at `ee1dbc` |
+| GPU shared window in generated game.ini | Omitted | 256 KiB |
 
-- Init-array entry at MAIN+0x3470a40 leads to MAIN+0xee1d50, then MAIN+0xee1d70.
-- The engine initializes the logical core count at MAIN+0x375e9b0 to six. Its subsequent masks and capped worker count use that value (the latter at MAIN+0x375e9b4).
-- MAIN+0xb2e570 constructs a mask, counts selected bits, sizes the worker array, and creates one worker per selected bit. Its direct callers include MAIN+0xdcb560, +0xdcb704, +0xdcd504. The last matches the abort chain's return address +0xdcd508.
-- Other consumers include MAIN+0xb30920 and the relocated reference used by MAIN+0xb2f460. Adjusting the common initialization is preferable to bypassing individual thread-creation calls.
+The eighth run recovered 46 MiB. The boost request succeeded but left
+the limit at 96. The ninth stopped much earlier, after 21 successful guest
+thread creations and 20 starts, with zero failed physical maps. The two RAM
+samples measure different phases.
 
-## Adaptation
+The comparison baseline is [9676e7a](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/9676e7a663791493af6e18040c271e8d36c0fc5e),
+the last revision before the profile emission fix. Its exact deployment for
+run eight is inferred. Against [97a182a](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/97a182a5d96a793976d787b690665e0f3e49e939)
+the two generated profile differences were the core hook and pool setting.
+Host checks also gained original-word validation. Downloaded Actions builds
+[48820565501](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48820565501)
+and [48825628574](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48825628574)
+have byte-identical NSOs and NPDMs. The runtime ID is `bd83b2c61634b451`
+and the NSO SHA-256 is `93963f9b77e0817012377ae75c31c7ea2ab68ddd14c5c3cae1babb0a854b94a2`.
 
-Intercept the call at MAIN+0xee1dbc, identified as a direct BL to MAIN+0x2baf700 (AllocateTlsSlot PLT). A six-instruction AArch64 veneer uses the original return address to locate the writable count, stores three, and tail-branches to the original target. It preserves argument registers, LR, SP and flags; only caller-saved x9/x10 are used. The count is reloaded after this call, before mask derivation. No tasks or synchronization objects are deliberately skipped. Source and generated profile words are in the version-specific asm and patches directories.
+The four observed guest pool sizes were `423000`, `5fa0000`, `601000` and
+`100000` bytes in hex. Each exceeds the 64 KiB member limit. The 256 KiB
+setting controls the window. The log shows no join, and the small self-test
+blocks were outside the guest lazy heap. The real sharing code rejects all
+four sizes in the host regression. The profile retains resident-only sharing.
+Its savings and later lifetime behavior still need measurement.
 
-The expected original BL word is derived from the exact call site and target in the private analysis, not a raw instruction dump. Deep local preflight must compare it against the decompressed original NSO, along with the other original patch words; the runtime's own checks remain in place.
+## How the null got into the table
 
-## Validation scope
+1. The init-array path `3470a40 → ee1d50 → ee1d70` stores six at `375e9b0`.
+   The ninth veneer changed it to three before the reload at `ee1dc0`.
+   This changed the derived masks from `3f/3e` to `07/06` and the capped
+   count at `375e9b4` to three. The default `06` alone would have worked.
+2. The manager at owner offset `1c0` is set up by `697dc0`. The default
+   mask load at `697e88` is followed by a virtual call at `697e98`.
+   The singleton allocated by `decf50` and initialized by `dee5c0` has
+   vtable `35a0140`. Slot `148` at `35a0288` resolves to `2088040`.
+   Its store at `2088050` replaces descriptor field `10` with **0x3e**.
+   This selects cores 1 through 5 independently of the global count.
+3. The call at `697ea4` enters `b30920`. At `b30c8c`, `b308d0` counts all
+   five bits. The allocation at `b30cd0` calls `b312c0`, which clears each
+   row's pointer pair at `b31314` with stride `88`. The transfer at `b30d14`
+   publishes count and table at manager offsets `28` and `30`.
+4. The fill loop reads the global at `b30db8` and `b30f88`. With three
+   cores only bits 1 and 2 pass. The pointer store at `b30f1c` runs twice.
+   Rows 2 through 4 retain their initialized nulls. The last two observed
+   worker affinities were `02` and `04`.
+5. The notification loop uses the allocated count. At `5d01c0` the third
+   load takes the first field of row 2 from `[x8 + 0x110]`. The next load
+   at `5d01c4` dereferences x0 to get the vtable. The recorded x21 was 2,
+   x20 was `110`, x0 and FAR were zero, and LR `5d01d0` followed the previous
+   virtual call. The missing object exists before the first notification.
 
-Host tests check encoding, address arithmetic, preserved original branch target, worker-mask arithmetic, generated game.ini and original-word verification on synthetic NSOs. This is not proof of guest execution. Actual thread counts, available memory, worker completion and any fixed-six-core assumptions must still be checked in execution. Do not certify a rendered frame from these tests.
+The private replay runs the original initializer, virtual callback, allocation
+and fill loops and consumer with mock allocators and OS services. Reapplying
+the old veneer reproduces the same PC, LR, null, index and displacement.
+Removing it gives five initialized rows and five notifications. No GPU path
+participates in this reproduction.
 
-The resident small-pool feature is now propagated into game.ini, but its physical savings remain unmeasured. The full-heap memory packing experiments in the supplied forks report stale-data risks; they must not be imported blindly. The eighth run already confirmed the separate zero-page reclaim fix (46 MiB recovered).
+## Reference audit
+
+The union below includes direct references, GOT loads, overlapping function
+entries and isolated FDE recoveries. An aligned pointer scan found one GOT
+entry for each data word. A separate AArch64 page-reference scan found
+additional reads missed in the normal listing, including `29b183c`.
+Addresses denote containing functions unless indicated. Overlapping entries
+are kept to make the audit reproducible.
+
+| Data and GOT | Consumers and effect |
+| --- | --- |
+| Raw `375e9b0 / 36d3248` | `694a40`, `8a8d30/8a8f00`, `c873b0` size per-core storage. `dcaca0` reserves count × 512 KiB. |
+| Same raw count | `9663a0`, `966830`, `b2fd80`, `b804e0`, `29b17f0` use core indices and masks. The last starts at index 4 and wraps through the count. `b30920` bounds the fill loop. `ee1d50/ee1d70` initialize and derive the other values. |
+| Apparent raw data references | `dae914` and `dae920` in `dae810` are indexed previous-record accesses with a positive index. Their effective address starts at least 40 bytes later. |
+| Capped `375e9b4 / 36d3c18` | `148a40`, `1506a0`, `17f000/17f200`, `2ec420`, `45c600`, `45dbc0`, `45dc90`, `45dd30`, `45e120`, `45e660`, `464220`, `46bbe0`, `472960`, `5e9fb0`, `69e1d0/69e1f0`, `71f770`, `cb2390`, `d6b6c0`, `de1740`, `de19e0` use the derived range for per-core state and iteration. |
+| Same capped count | `8c680`, `28b8f40` generate dispatch masks. `b2df70`, `b2e570`, `b2f460`, `b2f8a0`, `dcb460`, `dcb790` size or traverse pools, participants and their auxiliary tables. The load at `b2e64c` reads the capped count. |
+| All cores `37be948 / 36d8200` | `45dd30`, `45e660`, `6d4c80`, `8001c0`, `d6b5f0`, `d6b6c0`, `23d23c0` |
+| Excluding zero `37be94c / 36d34b0` | `697dc0`, `afc1b0`, `2064e80`, `20657e0`, `2065a40`, `2065ca0`, `2065f50`, `296d380` |
+
+This covers statically identified consumers in this image. Indirect runtime
+aliases cannot be exhaustively excluded. All four global words, their
+initializers, the TLS allocation and the separate `b2f460` pool are unchanged.
+
+## Tenth profile
+
+[Assembly](../../../games/mario-kart-world/versions/917504/asm/01-native-core-budget.s)
+and [generated patch](../../../games/mario-kart-world/versions/917504/patches/01-native-core-budget.ini)
+belong to the same runtime. The loader checks the full MAIN ID, original NPDM
+core range, presence of all seven hooks, cave coverage and original patch words.
+It refuses the retired global hook and incomplete worker profiles.
+
+- Only the three direct calls to `b2e570` at `dcb560`, `dcb704`, `dcd504`
+  adapt an all-ones selection. The last call returns to the eighth abort
+  chain at `dcd508`. Each uses a private stack copy of the descriptor.
+  The engine still owns bit zero, popcount, capacity, priorities, stack
+  sizes, worker construction, affinity, starts and destruction. With bit
+  zero included, six workers become three. Otherwise five become two.
+  That saves three real creation requests **per matching instance**.
+  The number of simultaneously live instances and kernel peak remain unknown.
+- Both regular dispatchers and the inline graph builder `8d520` (15 direct
+  incoming branches) are covered at the second TLS lookup. The original
+  lookup still runs. The adapter checks the complete worker table and
+  folds selection bits 4/5 to 1/2 and 3 to 0 or 1. Before any worker wakes,
+  it updates high pins in the materialized jobs, keeping a participating
+  caller's pin, choosing a selected lane when necessary and leaving the
+  unrestricted value `21` intact. This matters because `259c170` requires
+  an exact participant. Task pointers, dependency edges and counts survive.
+- Original code publishes the participant count and dense ordinal bitmap
+  at pool offsets `114/118`. Both completion waits at `8c7d0` and `8e65c`
+  still wait on the actual worker event at `200` signalled after work.
+  Only the empty-mailbox wait at `8ec34` uses the SDK timed wait
+  (2,097,152 ns). A wake or timeout rechecks the worker stop bit with
+  acquire ordering. Only that bit takes the original exit at `8f83c`.
+  Otherwise the original batch-stop check at `8ec38` runs. A timeout never
+  sets a stop flag, sends a completion, or satisfies a join.
+- The SDK reads core identity at `sdk+1708f0`, sets/gets affinity at
+  `sdk+170900/170940` and queries available cores at `sdk+1709b0`.
+  The gate preserves six guest lanes over the three physical application
+  CPUs. It keys accepted affinities by TID, preserves kernel failures,
+  rejects incompatible retained ideals, and falls back to physical
+  observations for unknown or stale records. Start and creation success
+  counters are separate from failures. Status and stop reports sample
+  actual resource usage. No kernel limit is raised by this profile.
+
+The [1.0.0 contribution](https://github.com/kbdfh98uv/Ounce2NX-MKW/pull/1)
+suggested separating pool width and guest topology and inspecting lost
+wakes. Offsets and behavior were established independently for 1.8.0.
+The MIT [mkw-recomp kernel](https://github.com/adriadam10/mkw-recomp/tree/5675ef1598637ced4f81ca9067e44956a81991ea/runtime/core/kernel)
+and upstream [gate](https://github.com/traumzip/Ounce2NX/blob/2f5624c509402592e2148f9c587c0a84596cd10a/src/runtime/gate.c)
+were behavioral references. The gate keeps this project's nonblocking
+game-thread rules.
+
+## Reproduction and limits
+
+Run from the checkout with devkitA64 and the Python dependencies in Actions.
+The last two commands take a private ExeFS and do not need RomFS or keys.
+
+~~~sh
+make check-public check-cave
+python3 -m unittest discover -s tests/profile -p 'test_*.py' -v
+python3 -I scripts/mkw_exefs_audit.py /path/to/exefs --profile games/mario-kart-world
+python3 -I tests/profile/verify_mkw_workers.py /path/to/exefs
+~~~
+
+The local check verified five IDs, 15 segment hashes, 15 original patch
+words and the Switch 2 NPDM. The C rewriter scanned and applied to 14,412,728
+aligned words across the five modules. The private Unicorn harness tested
+the ninth failure and corrected path, both constructor shapes at all three
+calls before and after the change, six pinned jobs and an unrestricted job,
+real mailbox delivery and 1,536 dispatch cases. It invokes the worker
+callback explicitly for the split preparation path. SDK calls, OS scheduling,
+allocation and task bodies are mocked. These checks cannot exclude timing
+races, prove the full title fits 96 live threads or certify a guest frame.
+
+The next physical evidence is a log with the matching runtime and profile,
+the kernel thread sample past `dcd504`, and an actual guest draw and copied
+NVN present with visible output. The launcher and graphics self-test can
+already increment the frame count. See the [staging procedure](../../../games/mario-kart-world/README.md).

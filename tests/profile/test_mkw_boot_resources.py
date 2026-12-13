@@ -1,4 +1,4 @@
-"""Host models for the eighth-boot thread and small-pool resource fixes."""
+"""Host models for the MKW initialization thread and small-pool resource fixes."""
 import os
 from pathlib import Path
 import subprocess
@@ -33,42 +33,12 @@ class BootResources(unittest.TestCase):
                            cwd=ROOT, check=True)
             lines = dst.read_text().splitlines()
             self.assertIn("gpu_pool_share_kib = 256", lines)
-            self.assertTrue(any(line.startswith("patch = main+0xee1dbc 0x94733651 bl:cave+0x100 ")
-                                for line in lines))
-            self.assertIn("code = cave+0x100 0xd2997e09 0xf2a050e9 0x8b0903c9 "
-                          "0x5280006a 0xb900012a b:main+0x2baf700", lines)
-
-    def test_native_core_budget_branch_and_veneer(self):
-        """Decode the committed words, including the original BL, rather than
-        relying on the decompiler's names or a guessed instruction register."""
-        profile = ROOT / "games/mario-kart-world/versions/917504"
-        rows = (profile / "patches/01-native-core-budget.ini").read_text().splitlines()
-        patch = next(line for line in rows if line.startswith("patch = ")).split()
-        call_rva = int(patch[2].split("+")[1], 16)
-        old = int(patch[3], 16)
-        imm = old & 0x3ffffff
-        if imm & (1 << 25):
-            imm -= 1 << 26
-        self.assertEqual(old >> 26, 0b100101)
-        self.assertEqual(call_rva + 4 * imm, 0x2baf700)
-        code = next(line for line in rows if line.startswith("code = ")).split()
-        words = [int(w, 16) for w in code[3:-1]]
-        lo, hi, add, mov, store = words
-        self.assertEqual(lo & 0xffe0001f, 0xd2800009)
-        self.assertEqual(hi & 0xffe0001f, 0xf2a00009)
-        delta = ((lo >> 5) & 0xffff) | (((hi >> 5) & 0xffff) << 16)
-        self.assertEqual(call_rva + 4 + delta, 0x375e9b0)
-        self.assertEqual(add, 0x8b0903c9)  # add x9,x30,x9
-        self.assertEqual(mov, 0x5280006a)  # mov w10,#3
-        self.assertEqual(store, 0xb900012a)  # str w10,[x9]
-        self.assertEqual(code[-1], "b:main+0x2baf700")
-        # Original initializer derives both masks and the capped count
-        # from the stored core count. No successful thread creation is faked.
-        for include_main in (0, 1):
-            mask6 = (0xffffffff & ((1 << 6) - 1) & ~1) | include_main
-            mask3 = (0xffffffff & ((1 << 3) - 1) & ~1) | include_main
-            self.assertEqual(mask6.bit_count() - mask3.bit_count(), 3)
-
+            self.assertFalse(any("main+0xee1dbc" in line for line in lines))
+            profile = ROOT / "games/mario-kart-world/versions/917504"
+            generated = (profile / "patches/01-native-core-budget.ini").read_text()
+            for row in generated.splitlines():
+                if row.startswith(("patch = ", "code = ")):
+                    self.assertEqual(lines.count(row), 1, row)
 
     def test_reused_finalized_pool_cannot_be_evicted_on_oom(self):
         source = (ROOT / "src/runtime/reclaim.c").read_text()
@@ -272,6 +242,13 @@ static void walk(void *ctx, uint64_t addr, uint64_t n) {
 }
 int main(void) {
     o2n_nvn_set_pool_share(256);
+    /* The four guest pools observed before the ninth abort. */
+    const unsigned sizes[] = {0x423000, 0x5fa0000, 0x601000, 0x100000};
+    for (unsigned i = 0; i < 4; ++i) {
+        init(0, 0x100000, sizes[i]);
+        assert(!share_range(1, &g_nvn.pools[0]));
+    }
+    assert(!made && !g_share_joins && !g_share_live && !attr_set);
     init(0, 0x101000, 0x4000);
     init(1, 0x107000, 0x4000);
     cold = 0x10000;
