@@ -70,8 +70,8 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
-      - name: Shader extraction dependencies
-        run: python3 -m pip install -r tools/shaders/requirements.txt
+      - name: Shader extraction and AArch64 emulation dependencies
+        run: python3 -m pip install -r tools/shaders/requirements.txt unicorn==2.1.4
       - name: Public tree, profile, CPU, memory and shader regressions
         run: |
           make check-public
@@ -101,17 +101,23 @@ jobs:
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           make check-public
+          make check-cave
           ./scripts/build-shader-tools.sh --uam-only
+          test -x external/bin/o2n-uam
           make -C app FRONT=game
+          "${DEVKITPRO:-/opt/devkitpro}/devkitA64/bin/aarch64-none-elf-readelf" -h build/o2n-game.elf | grep -E 'Machine: +AArch64'
+          if grep -aq "built without Ounce2NX's uam" build/o2n-game.elf; then exit 1; fi
+          python3 -I scripts/collect-licenses.py --check-runtime-map app/build/game/o2n-game.map
           test -s build/o2n-game.nso
           test -s build/o2n-game.npdm
       - name: Bundle reproducible runtime inputs
         run: |
           mkdir -p /tmp/mkw-runtime
           cp build/o2n-game.nso build/o2n-game.npdm /tmp/mkw-runtime/
+          python3 -I scripts/sdftp.py write-ini games/mario-kart-world /tmp/mkw-runtime/game.ini
           git rev-parse HEAD > /tmp/mkw-runtime/COMMIT
           dkp-pacman -Q devkitA64 libnx deko3d switch-tools > /tmp/mkw-runtime/TOOLCHAIN
-          (cd /tmp/mkw-runtime && sha256sum o2n-game.nso o2n-game.npdm COMMIT TOOLCHAIN > SHA256SUMS)
+          (cd /tmp/mkw-runtime && sha256sum o2n-game.nso o2n-game.npdm game.ini COMMIT TOOLCHAIN > SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
           name: mkw-first-boot-runtime
