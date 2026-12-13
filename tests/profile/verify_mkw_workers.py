@@ -14,6 +14,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from itertools import permutations
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -365,7 +366,7 @@ class Runner:
             p + 0x200 for p in live
         ]
 
-    def inline(self):
+    def inline(self, edges=()):
         # Six fixed pins and an unrestricted job. Allocate fresh graph,
         # edge list, ready rings and participant slots on synthetic memory.
         self.log.clear()
@@ -375,9 +376,20 @@ class Runner:
         for i in range(7):
             node = self.alloc(0x40)
             self.put(nodes + 8 * i, "Q", node)
+            self.put(node + 4, "H", 1)  # one execution per task
             self.put(node + 7, "B", i if i < 6 else 31)
             self.put(node + 8, "Q", 0x10000 + i)
+        if edges:
+            links = self.alloc(8 * len(edges))
+            self.put(graph + 0x30, "IIQ", len(edges), len(edges), links)
+            for i, (parent, child) in enumerate(edges):
+                edge = self.alloc(16)
+                self.put(links + 8 * i, "Q", edge)
+                self.put(edge, "HH", parent, child)
         self.m.mem_write(BATCH, bytes(0xF0))
+        # Initial values from the batch constructor, including its terminal node.
+        self.put(BATCH + 0xB8, "II", 0x8000FFFF, 0x21)
+        self.put(BATCH + 0xE8, "I", 0x21)
         for off in (0, 0x10, 0x20, 0x40, 0x58, 0x70, 0x88):
             self.put(BATCH + off, "IIQ", 32, 0, self.alloc(32 * 56))
         self.put(BATCH + 0x30, "IIQ", 0, 6, TABLE + 256)
@@ -396,6 +408,8 @@ class Runner:
         ]
         pins = [self.get(jobs + 56 * i + 12, "I") for i in range(7)]
         assert ids == [0, 1, 2] and set(pins) == {0, 1, 2, 0x21}, (ids, pins)
+        if edges:
+            return pins
         # Exercise the actual pin lookup and empty-mailbox delivery.
         for i, pin in enumerate(pins[:-1]):
             ctx = self.get(TABLE + 256 + 8 * ids.index(pin))
@@ -404,6 +418,88 @@ class Runner:
             assert self.x(0) == 1 and self.get(ctx + 8) == jobs + 56 * i
             assert self.log[-1][:2] == (0x2BB0190, ctx + 0xD0)
             self.put(ctx + 8, "Q", 0)
+
+
+class ScheduledBatch(Runner):
+    """Execute the engine worker loops with three cooperative CPU contexts.
+
+    The task bodies are synthetic callbacks. Yield between callbacks or after
+    an idle timeout. A completion wait can advance only after its real signal.
+    No OS race or performance claims follow from this scheduler.
+    """
+
+    CALLBACK = CAVE + 0xC00
+    WAIT, SIGNAL, IDLE_WAIT = 0x2BB01C0, 0x2BB0190, 0x2BB01B0
+    lane = None
+
+    def hook(self, m, pc, size, data):
+        if self.lane is None:
+            return super().hook(m, pc, size, data)
+        if pc not in self.stubs:
+            return
+        if pc == self.SIGNAL:
+            self.signals.append(self.x(0))
+        elif pc == self.WAIT:
+            if self.x(0) not in self.signals:
+                m.emu_stop()
+                return
+            self.joins.append(self.x(0))
+        elif pc == self.CALLBACK:
+            self.calls.append((self.tasks.index(self.x(0)), self.lane))
+        super().hook(m, pc, size, data)
+        if pc in (self.IDLE_WAIT, self.CALLBACK):
+            m.emu_stop()
+
+    def schedule(self, order):
+        edges = ((0, 4), (2, 5), (4, 6), (5, 6))
+        pins = self.inline(edges)
+        self.signals, self.joins, self.tasks, self.calls = [], [], [], []
+        # Run the real worker loop. Only intercept the synthetic callback,
+        # mutexes, empty-queue delays and SDK services.
+        self.stubs.remove(0x8E780)
+        self.stubs.update(
+            (0x2BAE090, 0x2BAE0A0, self.IDLE_WAIT, 0x2BAF1E0, 0x2BAF200, self.CALLBACK)
+        )
+        self.put(0x37BE6F8, "I", 1)  # sleep interval already initialized
+        vtable = self.alloc(32)
+        self.put(vtable + 16, "Q", self.CALLBACK)
+        jobs = self.get(BATCH + 8)
+        for i in range(7):
+            task = self.alloc(64)
+            self.tasks.append(task)
+            self.put(task, "Q", vtable)
+            self.put(jobs + i * 56, "Q", task)
+        participants = [self.get(TABLE + 256 + 8 * i) for i in range(3)]
+        contexts = {}
+        done = 0x90000
+        for lane, ctx in enumerate(participants):
+            self.m.reg_write(arm.UC_ARM64_REG_SP, SP + 0x2000 * lane)
+            self.set(30, done)
+            self.set(0, ctx - 0xD8 if lane else POOL)
+            self.set(1, 1)
+            self.m.reg_write(arm.UC_ARM64_REG_PC, 0x8E730 if lane else 0x8E4E0)
+            contexts[lane] = self.m.context_save()
+        for _ in range(64):
+            if not contexts:
+                break
+            for lane in order:
+                if lane not in contexts:
+                    continue
+                self.lane = lane
+                self.m.context_restore(contexts[lane])
+                pc = self.m.reg_read(arm.UC_ARM64_REG_PC)
+                self.m.emu_start(pc, done, count=12000)
+                if self.m.reg_read(arm.UC_ARM64_REG_PC) == done:
+                    del contexts[lane]
+                else:
+                    contexts[lane] = self.m.context_save()
+        assert not contexts, (order, list(contexts), self.calls)
+        executed = [task for task, lane in self.calls]
+        assert sorted(executed) == list(range(7)), self.calls
+        assert all(executed.index(a) < executed.index(b) for a, b in edges)
+        assert all(pins[task] in (lane, 0x21) for task, lane in self.calls)
+        assert self.joins == [ctx - 0xD8 + 0x200 for ctx in participants[1:]]
+        assert all(self.signals.count(event) == 1 for event in self.joins)
 
 
 def main():
@@ -415,9 +511,13 @@ def main():
     images = prepare(args.exefs)
     for old in (True, False):
         Runner(*images).boot(old)
+    orders = permutations(range(3))
     for pc in CTORS:
         for include in (0, 1):
             Runner(*images).ctor(pc, include, baseline=True)
+            batch = ScheduledBatch(*images)
+            batch.ctor(pc, include)
+            batch.schedule(next(orders))
             r = Runner(*images)
             r.ctor(pc, include)
             r.inline()
@@ -425,7 +525,7 @@ def main():
                 for mask in range(64):
                     r.kick(kick, mask)
     print(
-        "PASS ninth abort replay, five valid slots, six constructor cases, inline delivery and 1536 mask/activation cases"
+        "PASS ninth abort replay, five valid slots, six scheduled dependency graphs, inline delivery and 1536 mask/activation cases"
     )
 
 

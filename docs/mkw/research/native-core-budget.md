@@ -159,9 +159,24 @@ aligned words across the five modules. The private Unicorn harness tested
 the ninth failure and corrected path, both constructor shapes at all three
 calls before and after the change, six pinned jobs and an unrestricted job,
 real mailbox delivery and 1,536 dispatch cases. It invokes the worker
-callback explicitly for the split preparation path. SDK calls, OS scheduling,
-allocation and task bodies are mocked. These checks cannot exclude timing
+callback explicitly for the split preparation path.
+
+A second pass runs the original `8e780` worker loop on three cooperative
+Unicorn contexts. It covers six scheduling orders and a graph with four
+dependency edges. The test requires exactly one callback for each of seven
+tasks, all predecessors before their dependents, a matching lane for each
+fixed destination, and one actual worker signal per completion wait. A wait
+without that signal stays blocked. SDK calls, OS scheduling, allocation
+and task bodies are mocked. These checks cannot exclude hardware timing
 races, prove the full title fits 96 live threads or certify a guest frame.
+
+The [MKW build](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49149570499)
+and [Switch build](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49149580874)
+at `b410f96` produced identical decompressed ARM64 text and data. The
+read-only sections differ by the 20-byte build ID and one byte in the
+embedded self-test fragment shader. Use the MKW workflow artifact as a
+unit. Its self-test shader matches the bytes in both comparison builds,
+and its ZIP includes the matching reference game.ini, commit and hashes.
 
 The next physical evidence is a log with the matching runtime and profile,
 the kernel thread sample past `dcd504`, and an actual guest draw and copied
