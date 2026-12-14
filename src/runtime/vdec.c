@@ -336,7 +336,9 @@ bool vd_apply(VdDec *d, const O2nVdFilled *f, const O2nVdDropped *drop, int ev, 
     bool left = false;
     for (uint32_t k = 0; f && k < f->n; k++) {
         const O2nVdBuf *x = &d->c.buf[f->idx[k]];
-        if (x->reg && x->filled && x->pool && x->pool <= VD_MAX_POOL &&
+        /* An empty end-of-stream buffer completes its sync point below,
+           but has no new picture to send to Maxwell. */
+        if (x->reg && x->filled && x->pic < VD_MAX_FRAMES && x->pool && x->pool <= VD_MAX_POOL &&
             x->pidx < O2N_VD_NATIVE_SLOTS) {
             VdPool *p = &g_vd.pool[x->pool - 1];
             if (p->magic == VD_MAGIC && x->pidx < p->count) {
@@ -919,29 +921,36 @@ static void hk_pool_fin(void *t)
     o2n_spin_unlock(&g_vd.lk);
 }
 
-/* The picture image i of pool n shows: the filled buffer registered with it.
-   Referenced for the reader; -1 when there is none. */
-static int frame_take(uint32_t n, uint32_t i, VdFrame *copy)
+/* Current picture in image i of pool n, or -1. Caller holds g_vd.lk. */
+static int frame_find(uint32_t n, uint32_t i)
 {
     if (!n) {
         return -1;
     }
     for (uint32_t k = 0; k < VD_MAX_DEC; k++) {
         const VdDec *d = &g_vd.dec[k];
-        if (!d->key) {
+        if (!d->key || d->quit) {
             continue;
         }
         for (uint32_t b = 0; b < O2N_VD_BUFS; b++) {
             const O2nVdBuf *x = &d->c.buf[b];
             if (x->reg && x->filled && x->pool == n && x->pidx == i && x->pic < VD_MAX_FRAMES &&
                 g_vd.frm[x->pic].mem) {
-                g_vd.frm[x->pic].refs++;
-                *copy = g_vd.frm[x->pic];
                 return (int)x->pic;
             }
         }
     }
     return -1;
+}
+
+static int frame_take(uint32_t n, uint32_t i, VdFrame *copy)
+{
+    int f = frame_find(n, i);
+    if (f >= 0) {
+        g_vd.frm[f].refs++;
+        *copy = g_vd.frm[f];
+    }
+    return f;
 }
 
 static void frame_drop(int f)
@@ -981,6 +990,10 @@ uint32_t o2n_vdec_native_gen(uint32_t handle)
     o2n_spin_lock(&g_vd.lk);
     VdPool *p = native_pool(handle, &pool, &slot);
     uint32_t gen = p ? p->slot_gen[slot] : 0;
+    /* A client can release or unregister before the first upload. Avoid
+       retiring every queue for a generation that has lost its picture.
+       The upload still takes its own reference after waiting. */
+    if (gen && frame_find(pool, slot) < 0) gen = 0;
     o2n_spin_unlock(&g_vd.lk);
     return gen;
 }

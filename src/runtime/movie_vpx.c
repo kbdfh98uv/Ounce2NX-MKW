@@ -536,6 +536,7 @@ bool o2n_movie_worker_start(void)
 {
     uint8_t *scratch = malloc(O2N_YUV_SELFTEST_BYTES);
     size_t bad = scratch ? o2n_yuv_selftest(scratch) : 0;
+    const char *test = !scratch ? "skipped (no scratch memory)" : bad ? "FAILED" : "ok";
     free(scratch);
     if (bad) {
         O2N_ERR("movie: picture conversion self-test: the fast path differs at byte %lu",
@@ -556,7 +557,7 @@ bool o2n_movie_worker_start(void)
     __atomic_store_n(&g_o2n_movie.worker_up, true, __ATOMIC_RELEASE);
     O2N_INFO("movie: decoder worker up (priority 0x%x, cores 0x%x, %d libvpx threads); picture "
              "conversion self-test %s",
-             WORKER_PRIO, WORKER_CORES, O2N_VPX_THREADS, bad ? "FAILED" : "ok");
+             WORKER_PRIO, WORKER_CORES, O2N_VPX_THREADS, test);
     return true;
 }
 

@@ -459,6 +459,7 @@ bool o2n_vdec_start(void)
 {
     uint8_t *scratch = malloc(O2N_YUV_SELFTEST_BYTES);
     size_t bad = scratch ? o2n_yuv_selftest(scratch) : 0;
+    const char *test = !scratch ? "skipped (no scratch memory)" : bad ? "FAILED" : "ok";
     free(scratch);
     if (bad) {
         O2N_ERR("vdec: picture conversion self-test: the fast path differs at byte %lu",
@@ -468,7 +469,7 @@ bool o2n_vdec_start(void)
     if (ok) {
         O2N_INFO("vdec: nn::codec decoder worker up (priority 0x%x, cores 0x%x, %d libvpx "
                  "threads); picture conversion self-test %s",
-                 WORKER_PRIO, WORKER_CORES, g_vpx_threads, bad ? "FAILED" : "ok");
+                 WORKER_PRIO, WORKER_CORES, g_vpx_threads, test);
     }
     return ok;
 }

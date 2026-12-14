@@ -28,6 +28,8 @@ The eighth run still hit the 96-thread limit (`CreateThread` returned `0x10801`)
 
 **Additional graphics checks for run ten.** The [deferred handle replay](research/nvn-deferred-handles.md) now retains conventional texture and image bindings at submission. The [compute constant audit](research/compute-constants.md) reproduced stale grid counts and a skipped indirect copy in the previous runtime. Per-queue storage and ordered writes passed host tests. The same worker profile and shader compiler apply. A guest image on the console remains unconfirmed.
 
+The [SDK 21 video check](research/sdk21-native-video.md) verified all 77 matching decoder entry points in the original 917504 modules. The linked ARM64 decoder produced the expected pixels for synthetic VP9 inputs. Released buffers and empty end-of-stream events no longer request GPU uploads. Actual in-game playback remains unverified.
+
 The independent standalone Direct Mesh harness passed 124/124 cases on Switch V1; 16 paired nonempty Task+Mesh tuples remain pending. This does not certify game Mesh replay. Follow the [first-boot commands](../../games/mario-kart-world/README.md#first-real-boot-guarded-experimental-loader-probe) and [remaining work](remaining-work.md).
 
 ## Initial status snapshot (2026-12-08; historical, superseded above)

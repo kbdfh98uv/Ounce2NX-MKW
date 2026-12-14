@@ -20,9 +20,9 @@
  * graphics initialisation the runtime replaces, so its events are the
  * runtime's too, and so is nn::gs::TryWaitNativeSync.
  *
- * Not served, each with a typed error logged once: H.264 and AV1 decoders,
- * encrypted input, alias image pools, HDR readback and native image handles
- * of a pool (the GPU route to a picture).
+ * Native image handles identify a pool incarnation and slot. Only a live
+ * picture can supply a new upload. H.264, AV1, encrypted input, alias image
+ * pools and HDR readback return a typed error logged once.
  *
  * The hooks are installed only when every required function below is
  * found, so the game never mixes the SDK's decoder with the runtime's; the
@@ -59,8 +59,7 @@ extern const uint32_t g_o2n_vdec_abi_group_count;
 
 /* Boot, launcher thread, before the hooks are installed. */
 void o2n_vdec_set_sdk(const O2nVdecSdk *sdk);
-/* Boot, launcher thread, outside virtmemLock: starts the decoder's worker.
-   Without it every decoder the game makes fails (logged). */
+/* The supervisor starts the worker on the first deferred decoder request. */
 bool o2n_vdec_start(void);
 void o2n_vdec_defer(bool single_thread);
 void o2n_vdec_tick(void);

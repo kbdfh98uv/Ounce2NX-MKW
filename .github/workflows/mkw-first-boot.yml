@@ -114,7 +114,7 @@ jobs:
       - name: Dependencies
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends git make cmake ninja-build patch ca-certificates g++ meson python3-mako bison flex
+          apt-get install -y --no-install-recommends git make cmake ninja-build patch ca-certificates g++ meson python3-mako python3-venv bison flex
           need=""
           for p in deko3d uam; do dkp-pacman -Q "$p" >/dev/null 2>&1 || need="$need $p"; done
           if [ -n "$need" ]; then dkp-pacman -Sy --noconfirm $need; fi
@@ -141,6 +141,12 @@ jobs:
           python3 -I scripts/collect-licenses.py --check-runtime-map app/build/game/o2n-game.map
           test -s build/o2n-game.nso
           test -s build/o2n-game.npdm
+      - name: Exercise linked AArch64 VP9 decoder with synthetic packets
+        run: |
+          export PATH="${DEVKITPRO:-/opt/devkitpro}/devkitA64/bin:$PATH"
+          python3 -m venv /tmp/o2n-vp9
+          /tmp/o2n-vp9/bin/python -m pip install --only-binary=:all: unicorn==2.1.4
+          /tmp/o2n-vp9/bin/python -I tests/cpu/verify_vp9.py build/o2n-game.elf
       - name: Bundle reproducible runtime inputs
         run: |
           mkdir -p /tmp/mkw-runtime
