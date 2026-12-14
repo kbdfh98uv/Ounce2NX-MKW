@@ -57,7 +57,7 @@ python3 -I tools/shaders/o2n_shbuild.py --profile games/mario-kart-world --pack 
 
 Retain failed.txt and extraction counters privately; review the actual NDSR member. Do not discard errors or substitute the isolated mesh fragment pack for the complete conventional pack.
 
-For existing conventional DKSH files and reflection, regenerate the pack with the updated writer to preserve bank 24 bindings. Use the corresponding runtime for NVN2 graphics and compute push constants. Deferred push methods still need implementation and the immediate path still needs a console run.
+Recompile the conventional shaders after updating UAM. Repacking existing DKSH alone cannot change generated code. The current writer preserves bank 24 bindings. Use the corresponding runtime for NVN2 graphics and compute push constants. Deferred push methods still need implementation and the immediate path still needs a console run.
 
 Add `--hmma-candidates` to the same shader build to retry compute shaders that hit UAM's TGSI temporary limit. Check `<private-work>/hmma-candidates/candidates.json` for the candidate hashes and resource usage. The experimental DKSH files stay outside the conventional pack pending numerical validation on Maxwell.
 
@@ -84,7 +84,7 @@ To audit the original words without RomFS, run `python3 -I scripts/mkw_exefs_aud
 
 ## Update an existing installation
 
-For the tenth candidate, replace **both the runtime and game.ini**. Keep the existing verified ExeFS, six packed RomFS parts, save and shader assets. Close the title first. Use the checkout matching the Actions ZIP with the original dump and keyset already configured locally. The ZIP contains a clean reference game.ini. Generate the SD copy from your local profile so its private options survive. The runtime rejects the ninth global hook or an incomplete worker patch set. Substitute the ZIP and SD paths below.
+For the tenth candidate, replace **both the runtime and game.ini**. Keep the existing verified ExeFS, six packed RomFS parts and save. Preserve a backup of the old shader assets. To benefit from the [PR #1 compiler fixes](../../docs/mkw/research/pr1-menu-integration.md), rebuild the private pack with UAM `cb4b40da7dfd5490` and verify its inventory. The optional compact image is a separate experiment. Close the title first. Use the checkout matching the Actions ZIP with the original dump and keyset already configured locally. The ZIP contains a clean reference game.ini. Generate the SD copy from your local profile so its private options survive. The runtime rejects the ninth global hook or an incomplete worker patch set. Substitute the ZIP and SD paths below.
 
 ~~~bash
 (
@@ -107,10 +107,35 @@ The locally generated installer is `switch/ounce2nx/install/Mario Kart World.nsp
 Use the existing full-dump [shader build commands](#first-real-boot-guarded-experimental-loader-probe). Put the generated pack's absolute path in the ignored `games/mario-kart-world/local.ini` as `shader_pack = /path/to/private-pack/shaders.pack`. Stage the runtime and pack together for the next physical run. The pack command transfers the shader files associated with that path.
 
 ~~~bash
+external/bin/o2n-uam --o2n-id
+python3 -I scripts/mkw_first_boot.py --deep --graphics --inventory /path/to/private-extract/shaders.tsv
 python3 -I scripts/sdftp.py --via /path/to/sd push-pack games/mario-kart-world
 ~~~
 
-For this probe, look for `nn::chat::Initialize`, the queue beyond slot 4 and the first guest shader or draw. If it stalls again, retrieve `last.log` with its thread backtraces and pool diagnostics. See the [second physical boot report](../../docs/mkw/second-boot-2026-12-10.md).
+Use a fresh output folder. Compare `pack_uam_id` against `UAM_ID` from the matching Actions archive. Read the stage counts, missing keys and warnings, including any override pack. The historical 11,539-key count is a cross-check. Rebuild incomplete extractions before relying on a graphics result. Keep real build failures visible. The [PR #1 review](../../docs/mkw/research/pr1-menu-integration.md) explains how to interpret the window draw counters and fenced grid samples.
+
+## Optional private compact image
+
+This opt-in experiment adapts the 1.0.0 menu and texture tools for Product.180. It leaves the original files intact. Start with a dry run in a separate host environment. Use the same ExeFS and sibling RomFS as the profile. The destination must be a new directory outside both trees.
+
+~~~bash
+python3 -m venv private/image-env
+private/image-env/bin/python3 -m pip install -r games/mario-kart-world/tools/requirements.txt
+private/image-env/bin/python3 -I games/mario-kart-world/tools/optimize.py /path/to/exefs private/menu-packed --menus --textures 256 --plan
+~~~
+
+Omit `--plan` to write and verify the image. The menu option halves eligible single-level BC4, BC5 and ASTC 4×4 images at 256 pixels or larger. ASTC becomes BC3 with the original UNORM or sRGB suffix. The texture option removes higher mips from eligible single-layer images. Quality can decrease. Resource table sizes must match the original allocation rule. Review the actual counts of changes, skipped layouts and size mismatches. Compressed and decoded byte deltas are file totals. Peak resident memory needs separate measurement.
+
+Keep `--world 64` and `--distance 0.5` for separate experiments. The former targets world tile families. The latter only scales finite far-load distances of at least 1000 in recognized Product_180 BYML v7 archives. It preserves all Ratio fields. Neither is enabled by default. The tools were tested on synthetic images and still need the private full RomFS to establish useful reductions and visual correctness.
+
+For a mounted SD with an existing packed installation and enough room for both images, close the title first. Use the first command to activate an independent verified image. Use the second only for rollback.
+
+~~~bash
+python3 -I games/mario-kart-world/tools/switch_image.py /path/to/sd --activate private/menu-packed
+python3 -I games/mario-kart-world/tools/switch_image.py /path/to/sd --restore
+~~~
+
+Activation checks version 917504, part lengths and SHA-256 on both images and the staged SD copy. It parks the original under `updates/917504/romfs-original` and restores it on a failed activation rename. If power fails between renames, use `--restore` while the original is parked. A normal restore retains the other copy as `romfs-compact`. Existing backups are never overwritten. Do not combine with external movie or texture overrides. All generated images and shader assets stay private.
 
 ## Historical camera-only update for run four
 

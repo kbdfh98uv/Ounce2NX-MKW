@@ -24,6 +24,8 @@ The eighth run still hit the 96-thread limit (`CreateThread` returned `0x10801`)
 
 **Run ten candidate.** The [worker analysis and tests](research/native-core-budget.md) cover the restored global topology, changes to three constructor calls, job affinity and completion events, plus the independent GPU window comparison. The corrected replay initializes and notifies all five workers. Kernel thread headroom, hardware scheduling and rendering remain open. Use the [runtime and matching game.ini together](../../games/mario-kart-world/README.md#update-an-existing-installation).
 
+**PR #1 integration for run ten.** The [port review and private test results](research/pr1-menu-integration.md) cover the 1.0.0 menu report, command storage lifetime, GPU visibility, decoder budget, the corrected compiler and optional offline memory reductions. All 40 shaders embedded in the 1.8.0 MAIN compiled. The full RomFS shader set and a genuine frame still require evidence. The [profile instructions](../../games/mario-kart-world/README.md#update-an-existing-installation) separate runtime installation, shader rebuilding and optional image preparation.
+
 The independent standalone Direct Mesh harness passed 124/124 cases on Switch V1; 16 paired nonempty Task+Mesh tuples remain pending. This does not certify game Mesh replay. Follow the [first-boot commands](../../games/mario-kart-world/README.md#first-real-boot-guarded-experimental-loader-probe) and [remaining work](remaining-work.md).
 
 ## Initial status snapshot (2026-12-08; historical, superseded above)

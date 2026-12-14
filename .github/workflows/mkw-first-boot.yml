@@ -33,9 +33,19 @@ on:
       - 'tools/shaders/o2n_hmma_compact.py'
       - 'tests/shaders/test_hmma_compact.py'
       - 'tests/shaders/test_shpack_push.py'
+      - 'tools/shaders/uam/**'
+      - 'tests/shaders/test_uam_menu.py'
+      - 'tests/shaders/test_mesh_nvn.py'
+      - 'tests/shaders/test_mesh_restore.py'
+      - 'tests/shaders/mesh_nvn_mock.c'
+      - 'tests/shaders/mesh_restore_hooks_mock.c'
+      - 'tests/shaders/test_agl.py'
       - '.github/workflows/mkw-first-boot.yml'
   pull_request:
     paths:
+      - 'games/mario-kart-world/**'
+      - 'tools/shaders/o2n_shextract.py'
+      - 'tools/shaders/o2n_agl.py'
       - 'Makefile'
       - 'src/runtime/**'
       - 'src/common/**'
@@ -56,6 +66,13 @@ on:
       - 'tools/shaders/o2n_hmma_compact.py'
       - 'tests/shaders/test_hmma_compact.py'
       - 'tests/shaders/test_shpack_push.py'
+      - 'tools/shaders/uam/**'
+      - 'tests/shaders/test_uam_menu.py'
+      - 'tests/shaders/test_mesh_nvn.py'
+      - 'tests/shaders/test_mesh_restore.py'
+      - 'tests/shaders/mesh_nvn_mock.c'
+      - 'tests/shaders/mesh_restore_hooks_mock.c'
+      - 'tests/shaders/test_agl.py'
       - '.github/workflows/mkw-first-boot.yml'
 
 permissions:
@@ -71,7 +88,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Shader extraction and AArch64 emulation dependencies
-        run: python3 -m pip install -r tools/shaders/requirements.txt unicorn==2.1.4
+        run: python3 -m pip install -r tools/shaders/requirements.txt -r games/mario-kart-world/tools/requirements.txt unicorn==2.1.4
       - name: Public tree, profile, CPU, memory and shader regressions
         run: |
           make check-public
@@ -84,6 +101,9 @@ jobs:
           python3 tests/shaders/test_shpack_push.py
           python3 tests/romfs/test_packed.py
           python3 tests/romfs/test_transfer.py
+          python3 -I tests/romfs/test_mkw_compact.py
+          python3 tests/shaders/test_agl.py
+          python3 tests/shaders/test_mesh_extract.py
   runtime:
     runs-on: ubuntu-22.04
     timeout-minutes: 35
@@ -104,6 +124,11 @@ jobs:
           make check-cave
           ./scripts/build-shader-tools.sh --uam-only
           test -x external/bin/o2n-uam
+          python3 tests/shaders/test_uam_menu.py
+          deko_header="$(dkp-pacman -Ql deko3d | awk '$2 ~ /\/deko3d\.h$/ {print $2; exit}')"
+          test -f "$deko_header"
+          O2N_DEKO_INCLUDE="$(dirname "$deko_header")" python3 tests/shaders/test_mesh_restore.py
+          python3 tests/shaders/test_mesh_nvn.py
           make -C app FRONT=game
           "${DEVKITPRO:-/opt/devkitpro}/devkitA64/bin/aarch64-none-elf-readelf" -h build/o2n-game.elf | grep -E 'Machine: +AArch64'
           if grep -aq "built without Ounce2NX's uam" build/o2n-game.elf; then exit 1; fi
@@ -116,8 +141,9 @@ jobs:
           cp build/o2n-game.nso build/o2n-game.npdm /tmp/mkw-runtime/
           python3 -I scripts/sdftp.py write-ini games/mario-kart-world /tmp/mkw-runtime/game.ini
           git rev-parse HEAD > /tmp/mkw-runtime/COMMIT
+          external/bin/o2n-uam --o2n-id > /tmp/mkw-runtime/UAM_ID
           dkp-pacman -Q devkitA64 libnx deko3d switch-tools > /tmp/mkw-runtime/TOOLCHAIN
-          (cd /tmp/mkw-runtime && sha256sum o2n-game.nso o2n-game.npdm game.ini COMMIT TOOLCHAIN > SHA256SUMS)
+          (cd /tmp/mkw-runtime && sha256sum o2n-game.nso o2n-game.npdm game.ini COMMIT TOOLCHAIN UAM_ID > SHA256SUMS)
       - uses: actions/upload-artifact@v7
         with:
           name: mkw-first-boot-runtime

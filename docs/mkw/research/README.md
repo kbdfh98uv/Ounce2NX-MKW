@@ -12,6 +12,7 @@ Source basis: user-supplied snapshots, not a live checkout. ZIPs contain 7,929 f
 - [mkw-recomp: game-specific implementation and patches](mkw-recomp.md)
 - [Switch2RECOMP: instruction and graphics reference](switch2recomp.md)
 - [Integration decisions and tests](integration.md)
+- [PR #1 menu port, compatibility decisions and tests](pr1-menu-integration.md)
 - [Known reference identity for MKW 1.8.0](identity.md)
 
 ## Reuse rules
