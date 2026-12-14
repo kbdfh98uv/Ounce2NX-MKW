@@ -150,6 +150,7 @@ import posixpath
 import re
 import struct
 import sys
+import tempfile
 import time
 from ftplib import Error as FtpError, error_temp
 
@@ -1384,9 +1385,50 @@ def ini_text(profile, *, handheld_clocks=None):
     return prof["folder"], info.encode()
 
 
+def read_card_title(card, path):
+    """Mirror game.ini's bounded fgets and the last valid title_id."""
+    title = None
+    with tempfile.TemporaryDirectory() as directory:
+        local = os.path.join(directory, "game.ini")
+        card.get(path, local)
+        with open(local, "rb") as f:
+            for line in iter(lambda: f.readline(639), b""):
+                key, _, value = line.partition(b"\0")[0].partition(b"=")
+                value = value.strip()
+                if key.strip() != b"title_id" or not re.fullmatch(
+                        rb"\+?(?:0[xX][0-9a-fA-F]+|[1-9][0-9]*|0[0-7]*)", value):
+                    continue
+                title = int(value, 8 if re.fullmatch(rb"\+?0[0-7]+", value) else 0)
+    return title
+
+
+def check_mkw_card_title(card, prof):
+    """Catch copied game.ini files before changing the installation.
+
+    The launcher repeats this check using its own INI parser at boot.
+    """
+    if prof["folder"] != "mario-kart-world":
+        return
+    root = ROOT + "/games"
+    for folder in card.list(root):
+        if folder.startswith(".") or "/" in folder or "\\" in folder:
+            continue
+        path = "%s/%s/game.ini" % (root, folder)
+        if card.size(path) is None:
+            continue
+        title = read_card_title(card, path)
+        if folder.lower() == prof["folder"]:
+            if title and title != prof["title_id"]:
+                die("MKW: %s belongs to another title. Preserve its save owner before updating" % path)
+        elif title == prof["title_id"]:
+            die("MKW: another copy of this title exists at %s. Move backups outside %s" %
+                (path, root))
+
+
 def cmd_push_ini(card, args):
     if len(args) != 1:
         die("usage: push-ini <profile>")
+    check_mkw_card_title(card, read_profile(args[0]))
     check_swap_targets(args[0])
     push_ini(card, args[0])
 
@@ -1516,6 +1558,7 @@ def cmd_push_game(card, args):
     if len(args) != 1:
         die("usage: push-game <profile>")
     prof = read_profile(args[0])
+    check_mkw_card_title(card, prof)
     nsp, safe = nsp_of(args[0])
     check_swap_targets(args[0])
     check_dump(args[0], prof)
@@ -1559,6 +1602,7 @@ def cmd_push_mkw_first_boot(card, args):
         die("MKW first boot: %s" % e)
 
     top = "%s/games/%s" % (ROOT, folder)
+    check_mkw_card_title(card, prof)
     game_names = {name.lower() for name in card.list(top)}
     check_mkw_pack_overrides(prof, game_names)
     if not prof.get("shader_pack") and game_names.intersection({PACK_NAME, PACK_FIX_NAME}):
@@ -1657,6 +1701,7 @@ def cmd_push_nsp(card, args):
     if len(args) != 1:
         die("usage: push-nsp <profile>")
     nsp, safe = nsp_of(args[0])
+    check_mkw_card_title(card, read_profile(args[0]))
     card.put(nsp, "%s/install/%s.nsp" % (ROOT, safe), full=True)
 
 

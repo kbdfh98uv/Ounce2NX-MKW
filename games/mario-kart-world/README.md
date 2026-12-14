@@ -7,6 +7,7 @@ This directory contains the versioned Ounce2NX profile identity for Mario Kart W
 - versions/917504/nvn_sdk.inc selects NVN2 231.39 for that SDK's full Build ID.
 - The 917504 profile includes eight camera patches and seven worker hooks. The camera path omits the optional USB context and creates a real local SDK notification event with error handling. The [worker code](../../docs/mkw/research/native-core-budget.md) uses 96 words in the assembly cave. It preserves the global six-lane topology. The profile enables no replacement shaders.
 - [Tenth boot readiness](../../docs/mkw/research/tenth-boot-readiness.md) records the current evidence and outstanding checks. Keep the title closed during preparation. Preserve the previous installer, settings, shader files and game.ini together, and keep a separate backup of save data.
+- Keep backup folders outside `switch/ounce2nx/games/`. The launcher refuses multiple game.ini files naming the same title. The [installed profile](versions/917504/first-boot.inc) requires matching 917504 ExeFS and RomFS updates and the reviewed executable patch plan for this title ID. The preflight checks the NPDM thread capability before packaging.
 
 ## Verify a local dump
 
@@ -105,6 +106,8 @@ For the tenth candidate, replace **both the runtime and game.ini**. Keep the exi
 ~~~
 
 The installer is staged at `switch/ounce2nx/install/Mario Kart World.nsp`. The matching `push-ini` step writes the new worker hooks and GPU setting. The receipt links the local NSP hash, title ID and runtime hash. The actual installed title remains unverified. For a full recheck of an existing SD image use the packed transfer with `--bundle` above. The two update commands alone leave existing packs, clocks and settings in place.
+
+For this revision, the `boot profile: update 917504` line confirms the selected five build IDs, 15 patches and 96 cave words matched before loading. Check the subsequent module loading and RomFS results separately. The supervisor's `threads: sampled` and `threads: highest observed` lines report live application counts at sampling times. A burst can end between observations. Successful creation totals include threads that may already have exited.
 
 ## Install a conventional shader pack
 

@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths:
       - 'Makefile'
+      - 'src/game/**'
       - 'src/runtime/**'
       - 'src/common/**'
       - 'include/o2n/**'
@@ -48,6 +49,7 @@ on:
       - 'tools/shaders/o2n_shextract.py'
       - 'tools/shaders/o2n_agl.py'
       - 'Makefile'
+      - 'src/game/**'
       - 'src/runtime/**'
       - 'src/common/**'
       - 'include/o2n/**'

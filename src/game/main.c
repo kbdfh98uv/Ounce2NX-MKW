@@ -1,6 +1,5 @@
 #include <switch.h>
 
-#include <dirent.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -11,6 +10,7 @@
 #include "o2n/log.h"
 #include "o2n/util.h"
 #include "o2n/version.h"
+#include "find_game.h"
 
 /*
  * Main of a game's installed title. It boots straight into the game, like the
@@ -68,30 +68,6 @@ static void message_screen(const char *title, const char *text)
     g_console_up = false;
 }
 
-/* The folder under games/ whose game.ini names program ID pid. */
-static bool find_game(uint64_t pid, char *folder, size_t folder_sz, O2nGameInfo *gi)
-{
-    DIR *d = opendir(O2N_GAMES_DIR);
-    if (!d) {
-        return false;
-    }
-    bool found = false;
-    struct dirent *e;
-    while (!found && (e = readdir(d))) {
-        if (e->d_name[0] == '.') {
-            continue;
-        }
-        char p[O2N_PATH_MAX];
-        snprintf(p, sizeof(p), "%s/%s/%s", O2N_GAMES_DIR, e->d_name, O2N_GAME_INFO_NAME);
-        if (o2n_game_info_load(gi, p) && gi->title_id == pid) {
-            o2n_strlcpy(folder, e->d_name, folder_sz);
-            found = true;
-        }
-    }
-    closedir(d);
-    return found;
-}
-
 int main(int argc, char **argv)
 {
     (void)argc;
@@ -107,7 +83,19 @@ int main(int argc, char **argv)
     char folder[O2N_NAME_MAX];
     /* Static: with its patch and log tables it is too large for this stack. */
     static O2nGameInfo gi;
-    if (!find_game(pid, folder, sizeof(folder), &gi)) {
+    int match = find_game(O2N_GAMES_DIR, pid, folder, sizeof(folder), &gi);
+    if (match == GAME_CONFLICT || match == GAME_UNREADABLE) {
+        char text[400];
+        snprintf(text, sizeof(text), "Cannot select files for title %016lx.\n\n%s",
+                 (unsigned long)pid,
+                 match == GAME_CONFLICT
+                     ? "Multiple game.ini files name this title. Keep one active copy and move "
+                       "backups outside " O2N_GAMES_DIR "."
+                     : "Check the game folder name and make sure its game.ini is readable.");
+        message_screen("Ounce2NX " O2N_VERSION, text);
+        return 0;
+    }
+    if (match != GAME_FOUND) {
         char text[400];
         snprintf(text, sizeof(text),
                  "No game files for this title (program ID %016lx).\n\n"

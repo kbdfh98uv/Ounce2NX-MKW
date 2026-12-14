@@ -25,6 +25,67 @@ def run_c(code):
 
 
 class BootResources(unittest.TestCase):
+    def test_thread_samples_use_kernel_counts_and_close_every_handle(self):
+        src = (ROOT / "src/runtime/boot.c").read_text()
+        monitor = between(src, "/* Sample the actual application group", "static void supervise(")
+        run_c(r'''
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+typedef uint64_t u64;
+typedef int64_t s64;
+typedef unsigned Handle;
+typedef int LimitableResource;
+enum { InfoType_ResourceLimit, INVALID_HANDLE, LimitableResource_Threads };
+static struct {u64 threads_created, create_failed;} g_o2n_gate_stats;
+static int opened, closed, error;
+static s64 live;
+static char line[192];
+#define O2N_INFO(...) snprintf(line,sizeof(line),__VA_ARGS__)
+#define R_SUCCEEDED(x) ((x)==0)
+static int svcGetInfo(u64 *h, int type, int handle, int sub) {
+    if (error==1) return 1;
+    ++opened; *h=13; return 0;
+}
+static int svcGetResourceLimitCurrentValue(s64 *v, Handle h, int resource) {
+    assert(h==13 && resource==LimitableResource_Threads);
+    *v=live; return error==2;
+}
+static int svcGetResourceLimitLimitValue(s64 *v, Handle h, int resource) {
+    assert(h==13 && resource==LimitableResource_Threads);
+    *v=96; return error==3;
+}
+static void svcCloseHandle(Handle h) { assert(h==13); ++closed; }
+''' + monitor + r'''
+int main(void) {
+    ThreadSamples s={0};
+    sample_threads(&s,false);
+    assert(!opened);
+    for (error=1;error<=3;error++) {
+        ++g_o2n_gate_stats.threads_created;
+        live=96;
+        sample_threads(&s,false);
+        assert(s.warned && !s.samples && !s.peak && opened==closed);
+    }
+    error=0; live=90;
+    g_o2n_gate_stats.threads_created=120; /* includes threads that already exited */
+    sample_threads(&s,false);
+    assert(s.samples==1 && s.peak==90 && strstr(line,"90/96"));
+    sample_threads(&s,false);
+    assert(s.samples==1 && opened==closed);
+    live=96; ++g_o2n_gate_stats.create_failed;
+    sample_threads(&s,false);
+    assert(s.samples==2 && s.peak==96 && strstr(line,"failed 1"));
+    for (int i=0;i<40;i++) {
+        live=65; ++g_o2n_gate_stats.create_failed; sample_threads(&s,false);
+    }
+    sample_threads(&s,true);
+    assert(strstr(line,"highest observed 96/96 in 43") && opened==closed && s.reports==16);
+}
+''')
+
     def test_mkw_profile_emits_gpu_pool_sharing(self):
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp) / "game.ini"

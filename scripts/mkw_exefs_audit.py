@@ -107,7 +107,17 @@ def inspect_npdm(path):
     program_id = struct.unpack_from("<Q", d, aci+0x10)[0]
     if program_id != identity.PROGRAM_ID:
         raise ValueError("main.npdm: unexpected MKW 1.8.0 program ID")
+    # Mirror src/common/npdm.c and the worker gate in src/runtime/boot.c.
+    # The ThreadInfo capability has exactly three trailing set bits.
+    kac, size = struct.unpack_from("<II", d, aci + 0x30)
+    if kac < 0x40 or size % 4 or kac + size > acis:
+        raise ValueError("main.npdm: invalid ACI0 kernel capability range")
+    cores = [(word >> 16 & 255, word >> 24) for word, in
+             struct.iter_unpack("<I", d[aci+kac:aci+kac+size]) if word & 15 == 7]
+    if cores != [(0, 5)] or d[15] >= 3:
+        raise ValueError("main.npdm: incompatible worker core range or initial CPU")
     return dict(program_id=f"{program_id:016x}", switch2=True,
+                min_core=cores[0][0], max_core=cores[0][1],
                 main_stack_bytes=align(u32(d, 0x1c) or 0x100000),
                 system_resource_bytes=u32(d, 0x14),
                 main_priority=d[14], main_core=d[15])

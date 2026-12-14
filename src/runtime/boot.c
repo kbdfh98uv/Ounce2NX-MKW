@@ -38,6 +38,7 @@
 #include "o2n/util.h"
 #include "o2n/version.h"
 #include "worker_profile.h"
+#include "boot_profile.h"
 
 /* The log names the runtime's build by its linker build ID (the module ID
    of its NSO), not by a commit: no git name in the runtime, so a commit that
@@ -868,13 +869,69 @@ static void log_header(const O2nConfig *cfg, const char *game)
     log_limits("at start");
 }
 
-static void supervise(Handle game_thread)
+/* Sample the actual application group after bursts of guest thread requests.
+   No thread creation, handle ownership or waits on the game thread change.
+   A thread may start and exit between supervisor ticks. */
+typedef struct {
+    uint64_t created, failed;
+    s64 peak, limit;
+    unsigned samples, reports;
+    bool warned;
+} ThreadSamples;
+
+static void sample_threads(ThreadSamples *s, bool final)
+{
+    uint64_t created = __atomic_load_n(&g_o2n_gate_stats.threads_created, __ATOMIC_RELAXED);
+    uint64_t failed = __atomic_load_n(&g_o2n_gate_stats.create_failed, __ATOMIC_RELAXED);
+    if (!final && created == s->created && failed == s->failed) {
+        return;
+    }
+    bool failure = failed != s->failed;
+    s->created = created;
+    s->failed = failed;
+    u64 h = 0;
+    s64 cur = -1, limit = -1;
+    if (R_SUCCEEDED(svcGetInfo(&h, InfoType_ResourceLimit, INVALID_HANDLE, 0)) && h) {
+        LimitableResource type = LimitableResource_Threads;
+        bool ok = R_SUCCEEDED(svcGetResourceLimitCurrentValue(&cur, (Handle)h, type)) &&
+                  R_SUCCEEDED(svcGetResourceLimitLimitValue(&limit, (Handle)h, type));
+        svcCloseHandle((Handle)h);
+        if (!ok) {
+            cur = -1;
+        }
+    }
+    if (cur < 0 || limit <= 0) {
+        if (!s->warned) {
+            O2N_INFO("threads: application group sample unavailable");
+            s->warned = true;
+        }
+    } else {
+        bool high = !s->samples || cur > s->peak;
+        if (high) {
+            s->peak = cur;
+            s->limit = limit;
+        }
+        ++s->samples;
+        if (s->reports < 16 && (failure || (high && (s->reports < 4 || limit - cur <= 8)))) {
+            ++s->reports;
+            O2N_INFO("threads: sampled %ld/%ld in application group, guest creates %lu, failed %lu",
+                     (long)cur, (long)limit, (unsigned long)created, (unsigned long)failed);
+        }
+    }
+    if (final && s->samples) {
+        O2N_INFO("threads: highest observed %ld/%ld in %u creation and stop samples",
+                 (long)s->peak, (long)s->limit, s->samples);
+    }
+}
+
+static void supervise(Handle game_thread, bool monitor_threads)
 {
     svcSetThreadPriority(CUR_THREAD_HANDLE, SUPERVISOR_PRIORITY);
     /* Applications cannot create kernel events (pm's EventCountMax is 0), so
        the stop reason is polled; the stopping thread parks, so 100 ms of
        latency costs nothing. */
     bool main_alive = true;
+    ThreadSamples threads = {0};
     u64 last = armGetSystemTick();
     for (;;) {
         if (__atomic_load_n(&g_o2n_stop.reason, __ATOMIC_ACQUIRE) != O2N_STOP_NONE) {
@@ -891,6 +948,9 @@ static void supervise(Handle game_thread)
             svcSleepThread(o2n_stall_wait_ns());
         }
         o2n_vdec_tick();
+        if (monitor_threads) {
+            sample_threads(&threads, false);
+        }
         o2n_reclaim_tick();
         o2n_stall_gap_tick();
         o2n_diagfile_tick(); /* one write of a diagnostic file, if one is queued */
@@ -972,6 +1032,9 @@ static void supervise(Handle game_thread)
         o2n_logfile_pump();
     }
 
+    if (monitor_threads) {
+        sample_threads(&threads, true);
+    }
     /* Let the stopping thread finish its log lines. */
     svcSleepThread(50000000ULL);
     o2n_diagfile_finish(3000000000ULL);
@@ -1474,8 +1537,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                 FAIL("obsolete or incomplete worker patches: update game.ini with the runtime");
             }
             if (policy > 0) {
-                if (!np->switch2 || !np->has_thread_info || np->min_core != 0 ||
-                    np->max_core != 5 || np->main_core >= 3) {
+                if (!worker_cpu_range(np)) {
                     FAIL("worker profile and guest NPDM core range disagree");
                 }
                 worker_affinity = true;
@@ -1483,6 +1545,15 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
             }
             o2n_nvn_set_mesh_build(h.module_id);
         }
+    }
+    const BootProfile *profile = boot_profile_for(gi->title_id);
+    if (profile) {
+        const char *problem = boot_profile_error(profile, gi, &g_b.dump, &g_b.lay, np->program_id);
+        if (problem) {
+            FAIL("%s", problem);
+        }
+        O2N_INFO("boot profile: update %u, %u module IDs, %u patches and %u cave words match",
+                 profile->version, g_b.lay.count, gi->patch_count, gi->code.count);
     }
     const O2nModuleLayout *last = &g_b.lay.mod[g_b.lay.count - 1];
     uint64_t modules_end = last->offset + last->size;
@@ -2366,7 +2437,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     }
     boot_step("guest thread start accepted");
     o2n_summary_write("Guest thread started but no final report yet (hang, or the app was closed). See last.log.");
-    supervise(th);
+    supervise(th, worker_affinity);
     return 0; /* not reached */
 
 fail: {

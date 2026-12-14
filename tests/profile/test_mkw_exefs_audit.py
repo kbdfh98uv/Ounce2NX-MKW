@@ -39,9 +39,11 @@ def npdm():
     data[14] = 44
     struct.pack_into("<II", data, 0x14, 0x4000000, 0)
     struct.pack_into("<I", data, 0x1c, 0x100000)
-    struct.pack_into("<4I", data, 0x70, 0x400, 0x40, 0x80, 0x380)
+    struct.pack_into("<4I", data, 0x70, 0x400, 0x44, 0x80, 0x380)
     data[0x400:0x404] = b"ACI0"
     struct.pack_into("<Q", data, 0x410, 0x0400c3f00006e000)
+    struct.pack_into("<II", data, 0x430, 0x40, 4)
+    struct.pack_into("<I", data, 0x440, 7 | (59 << 4) | (28 << 10) | (5 << 24))
     data[0x380:0x384] = b"ACID"
     return data
 
@@ -104,6 +106,16 @@ class ExefsAudit(unittest.TestCase):
         p.write_bytes(d)
         with self.assertRaisesRegex(ValueError, "program ID"):
             audit.audit(self.exefs)
+
+    def test_worker_cpu_capabilities(self):
+        for offset, value in ((15, 3), (0x430, 0x48), (0x434, 3), (0x434, 0),
+                              (0x440, 15), (0x442, 1), (0x443, 2)):
+            with self.subTest(offset=offset, value=value):
+                data = npdm()
+                data[offset] = value
+                (self.exefs / "main.npdm").write_bytes(data)
+                with self.assertRaisesRegex(ValueError, "kernel capability|worker core"):
+                    audit.inspect_npdm(self.exefs / "main.npdm")
 
     def test_deep_first_boot(self):
         (self.profile/"local.ini").write_text("exefs = " + str(self.exefs) + "\n")

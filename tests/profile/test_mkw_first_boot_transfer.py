@@ -172,6 +172,31 @@ class FirstBootTransfer(unittest.TestCase):
             self.assertEqual(list(self.game.iterdir()), [old])
             old.unlink()
 
+    def test_backup_or_conflicting_save_owner_stops_before_staging(self):
+        backup = self.game.with_name("backup")
+        backup.mkdir(parents=True)
+        title = sdftp.read_profile(str(boot.PROFILE))["title_id"]
+        old = backup / "game.ini"
+        old.write_text(f"title_id = 1\ntitle_id = {title}\ntitle_id = 2 # invalid\n")
+        for command in (self.stage,
+                        lambda: sdftp.cmd_push_nsp(self.card, [str(boot.PROFILE)]),
+                        lambda: sdftp.cmd_push_ini(self.card, [str(boot.PROFILE)])):
+            with self.assertRaises(SystemExit):
+                command()
+            self.assertFalse(self.installer.exists())
+            self.assertFalse(self.game.exists())
+        old.write_text(f"title_id = {title}\ntitle_id = 2\n")
+        self.game.mkdir()
+        active = self.game / "game.ini"
+        active.write_text("title_id = 3\n")
+        with self.assertRaises(SystemExit):
+            self.stage()
+        self.assertEqual(active.read_text(), "title_id = 3\n")
+        self.assertFalse(self.installer.exists())
+        active.write_text(f"title_id = {title:#x}\n")
+        self.stage()
+        self.assertTrue(self.installer.is_file())
+
     def test_pack_rechecks_bytes_between_sampled_ranges(self):
         local = self.pk.parent / "shaders.pack"
         pack(local, [(1, "vs")])

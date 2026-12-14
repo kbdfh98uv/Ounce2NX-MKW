@@ -3,8 +3,8 @@
 **Decision as of 2026-12-14.** The host checks support preparing the
 experimental title. The complete private installation, maximum simultaneous
 thread count, peak RAM and first guest image remain unverified. Run nine is
-the latest physical evidence. This review changes host checks and tests.
-It leaves the guest patch plan and runtime code unchanged.
+the latest physical evidence. The host checks, launcher and supervisor have
+changed. The guest worker algorithm and game.ini patch plan are unchanged.
 
 ## Evidence
 
@@ -41,6 +41,55 @@ It leaves the guest patch plan and runtime code unchanged.
    parts and the fix pack by SHA-256. A stale storage override stops staging
    without deleting the previous table. Empty parts, excessive binding
    counts and scratch beyond the available queues fail preflight.
+
+## Checks on the selected SD files
+
+The old launcher chose the first matching folder. On a synthetic card
+containing `current` and `backup`, the same title ID could select the
+backup. The new launcher refuses duplicate IDs and reloads the unique match
+after scanning all folders. The MKW staging tools check for conflicting
+owners before changing files. Keep backups outside the active games directory.
+
+The old worker gate accepted a changed cave instruction, a moved return
+target and a missing camera patch because the seven worker hooks and word
+positions still existed. The [launcher check](../../../src/runtime/boot_profile.h)
+now checks this installed title's actual update numbers, guest program ID,
+memory mode, heap and GPU window sizes, module inventory and parsed patch
+plan before allocating the module arena. The worker gate checks all seven
+hooks, the 96 positions and the guest CPU range. The host also parses the
+NPDM ThreadInfo capability. Every selected NSO must request all three
+hashes. The existing NSO loader checks each digest against decompressed
+bytes before execution. These checks detect inconsistent files and cannot
+authenticate a modified dump.
+
+The [installed profile](../../../games/mario-kart-world/versions/917504/first-boot.inc)
+is selected by the profile's title ID. Its first SHA-256 covers NUL-terminated
+module names in load order, each followed by its full 32-byte build ID. Its
+second covers the patch count, branch count within the cave, cave byte extent
+and number of set words, then each patch and each unresolved cave branch in
+order. Each entry contains its NUL-terminated module name, site offset,
+old word, new word, option index, branch kind, destination offset and
+NUL-terminated destination name. All numbers are little-endian 32-bit
+integers. The final input is the cave through the byte extent with zero
+placeholders for branches. Notes and handheld clock choices are excluded.
+Review both reference files when intentionally changing the patch plan.
+
+The [host launcher test](../../../tests/profile/test_mkw_launch.py) uses the
+production INI reader, folder selection, update discovery, NPDM parser,
+module layout, profile checks and segment loader. A separate local run with
+the five original NSOs under ASan and UBSan accepted both the reference
+and system-clock INIs. It refused run nine's INI and each of the three
+mutations above. The RomFS directory was a placeholder for path discovery.
+This test does not read game assets or launch the guest.
+
+The supervisor samples the application's real thread count when it observes
+new guest creation requests or failures and once more at stop. The
+`threads: highest observed` line is a lower bound on peak occupancy.
+Short-lived threads between observations can escape detection. The sampler
+uses existing resource queries, closes temporary handles and never changes
+the thread limit. Failures produce an unavailable diagnostic. The test
+injects failed queries, completed threads and a full 96-slot application
+group. Inputs to this test are synthetic.
 
 ## Data protection and remaining checks
 

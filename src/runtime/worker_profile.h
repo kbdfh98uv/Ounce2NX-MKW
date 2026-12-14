@@ -2,7 +2,14 @@
    Patch old words and branch reach are checked by the normal patch plan. */
 #pragma once
 #include <string.h>
+#include "o2n/npdm.h"
 #include "o2n/patch.h"
+
+static inline bool worker_cpu_range(const O2nNpdm *np)
+{
+    return np->switch2 && np->has_thread_info && np->min_core == 0 &&
+           np->max_core == 5 && np->main_core < 3;
+}
 
 static int worker_profile(const uint8_t main_id[32], const O2nPatch *patch, uint32_t n,
                           const O2nCode *code)

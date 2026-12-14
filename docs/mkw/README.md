@@ -4,6 +4,8 @@
 
 See the [tenth boot readiness review](research/tenth-boot-readiness.md) for the verified runtime, negative tests, transfer checks and remaining limits. The most recent console log is still from run nine.
 
+The launcher now refuses duplicate title folders and checks the selected module build IDs and effective patch instructions before mapping. The supervisor records observed kernel thread usage during creation bursts. The [SD checks and sampling limits](research/tenth-boot-readiness.md#checks-on-the-selected-sd-files) distinguish these diagnostics from physical boot evidence.
+
 **Physical guest execution achieved.** Owner-provided local preflight, transfer transcript and console log establish five verified NSOs / 15 segment hashes, successful NSP generation and install, a 23,500,548,960-byte packed RomFS (six SHA-256-verified parts), runtime instruction/lazy-memory/GPU self-tests, original RTLD execution (first QueryMemory SVC), original MAIN initialization, guest RomFS reads, and NVN device initialization. See [first physical boot report](first-boot-2026-12-10.md).
 
 The second Switch V1 run confirmed NVN2 `231.39` and passed the previous abort at `main+0x69c020`. It opened the swapchain and initialized more than 28,000 textures. An initialization worker then blocked on the Switch 2 GameChat service while MAIN waited. The runtime now supplies an offline GameChat state with a real SDK event and zeroed camera images. See the [second physical boot and stall analysis](second-boot-2026-12-10.md) and the [NSP-only update commands](../../games/mario-kart-world/README.md#update-an-existing-installation).
