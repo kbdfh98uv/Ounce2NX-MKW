@@ -5,7 +5,8 @@ This directory contains the versioned Ounce2NX profile identity for Mario Kart W
 - profile.ini stores the Ounce2NX application title ID. Keep it unchanged after installing or creating save data.
 - versions/917504/version.ini pins the five full 32-byte NSO Build IDs for main, rtld, sdk, subsdk0 and subsdk1.
 - versions/917504/nvn_sdk.inc selects NVN2 231.39 for that SDK's full Build ID.
-- The exact 917504 profile has an eight-word offline USB camera compatibility patch. It omits the optional unsupported camera context and creates a real local SDK notification event, retaining the failure path. No visual-quality patch, assembly cave or replacement shader is enabled.
+- The 917504 profile includes eight camera patches and seven worker hooks. The camera path omits the optional USB context and creates a real local SDK notification event with error handling. The [worker code](../../docs/mkw/research/native-core-budget.md) uses 96 words in the assembly cave. It preserves the global six-lane topology. The profile enables no replacement shaders.
+- [Tenth boot readiness](../../docs/mkw/research/tenth-boot-readiness.md) records the current evidence and outstanding checks. Keep the title closed during preparation. Preserve the previous installer, settings, shader files and game.ini together, and keep a separate backup of save data.
 
 ## Verify a local dump
 
@@ -45,7 +46,9 @@ make mkw-first-boot
 
 `make mkw-first-boot` verifies all 15 NSO segment hashes and the Switch 2 NPDM, builds just the game runtime and packages the experimental title. To reuse the CI artifact for the same commit, verify it with `sha256sum -c SHA256SUMS` in the artifact directory and run `O2N_RUNTIME_NSO=/absolute/path/to/o2n-game.nso make mkw-first-boot` from the checkout. Packaging uses `npdmtool`, `nacptool` and `hacbrewpack`; build the latter with `scripts/build-hacbrewpack.sh` if needed.
 
-The new read-only preflight requires all five actual NSO IDs, the matching Product.180 marker, distinct title ID, selected numeric version and the guarded memory configuration. It optionally validates conventional pack headers, bounds, DKSH types, part ordering and fix precedence without loading the whole pack. Loader-only mode permits an absent or incomplete pack; no usable image is expected. The existing 16-entry isolated pixel pack is not a full conventional pack. For a graphics probe, add `--graphics --inventory <private-extract>/shaders.tsv` to the preflight command; this checks coverage of the provided inventory only, not completeness of original extraction or semantic correctness.
+The read-only preflight checks all five NSO IDs, the actual guest program ID, a Product.180 marker, a distinct title ID and the selected numeric version. With `--deep` it also checks the generated game.ini against [the reviewed build](versions/917504/first-boot.json). The comparison resets only the private clock selection. Intentional changes to the title, memory, GPU settings, replacement words or cave require review before updating this reference. The marker alone cannot verify the RomFS contents.
+
+Loader-only mode accepts an absent or incomplete conventional pack. For graphics, add `--graphics --inventory <private-extract>/shaders.tsv`. The verifier checks the supplied keys and stages, DKSH headers, resource limits, queue scratch, part ordering, fix precedence and the storage table. It cannot establish whether extraction was complete or the translated shaders draw correctly. The isolated pixel pack lacks the required stages.
 
 For the full conventional shader build (in parallel):
 
@@ -68,7 +71,7 @@ python3 -I tools/host/o2n_romfs_image.py build /absolute/path/to/romfs private/m
 python3 -I scripts/sdftp.py --via /path/to/sd push-mkw-first-boot private/mkw-packed
 ~~~
 
-The transfer verifies the local ExeFS and RomFS image, checks the SD copy of the image, prepares the game with system clocks and boot logging, and copies the installer last. It accepts an existing identical packed image on retry. See the [packed RomFS format and transfer](../../docs/mkw/research/ounce2nx/romfs-implementation.md).
+For a prebuilt Actions runtime, append `--bundle "$runtime_dir"` to `push-mkw-first-boot` to check the local NSP receipt before any SD changes. The transfer verifies the local ExeFS and RomFS image, checks the SD copy of the image, prepares the game with system clocks and boot logging, and copies the installer last. It accepts an existing identical packed image on retry. An existing card pack requires a local source for verification. Keep the title closed if staging is interrupted. See the [packed RomFS format and transfer](../../docs/mkw/research/ounce2nx/romfs-implementation.md).
 
 Install the experimental NSP from `switch/ounce2nx/install/` and launch it once. Collect the resulting log and any crash report privately:
 
@@ -95,12 +98,13 @@ For the tenth candidate, replace **both the runtime and game.ini**. Keep the exi
     (cd "$runtime_dir" && sha256sum -c SHA256SUMS)
     test "$(cat "$runtime_dir/COMMIT")" = "$(git rev-parse HEAD)"
     O2N_RUNTIME_NSO="$runtime_dir/o2n-game.nso" make mkw-first-boot
+    python3 -I scripts/mkw_first_boot.py --bundle "$runtime_dir" --installer
     python3 -I scripts/sdftp.py --via /path/to/sd push-nsp games/mario-kart-world
     python3 -I scripts/sdftp.py --via /path/to/sd push-ini games/mario-kart-world
 )
 ~~~
 
-The locally generated installer is `switch/ounce2nx/install/Mario Kart World.nsp`. The matching `push-ini` step writes the new worker hooks and GPU setting. Keep the previous installer and INI as a pair for rollback. The public runtime contains no game or key material.
+The installer is staged at `switch/ounce2nx/install/Mario Kart World.nsp`. The matching `push-ini` step writes the new worker hooks and GPU setting. The receipt links the local NSP hash, title ID and runtime hash. The actual installed title remains unverified. For a full recheck of an existing SD image use the packed transfer with `--bundle` above. The two update commands alone leave existing packs, clocks and settings in place.
 
 ## Install a conventional shader pack
 
@@ -112,7 +116,7 @@ python3 -I scripts/mkw_first_boot.py --deep --graphics --inventory /path/to/priv
 python3 -I scripts/sdftp.py --via /path/to/sd push-pack games/mario-kart-world
 ~~~
 
-Use a fresh output folder. Compare `pack_uam_id` against `UAM_ID` from the matching Actions archive. Read the stage counts, missing keys and warnings, including any override pack. The historical 11,539-key count is a cross-check. Rebuild incomplete extractions before relying on a graphics result. Keep real build failures visible. The [PR #1 review](../../docs/mkw/research/pr1-menu-integration.md) explains how to interpret the window draw counters and fenced grid samples.
+Use a fresh output folder. Compare `pack_uam_id` against `UAM_ID` from the matching Actions archive. Read the stage counts, missing keys and warnings, including any override pack. MKW transfers verify every pack part and fix pack by full SHA-256. If an earlier `shaders.sbuf` would override a new pack without a matching local table, transfer stops and preserves that file. Back it up outside the game folder. The historical 11,539-key count is a cross-check. Rebuild incomplete extractions before relying on a graphics result. Keep real build failures visible. The [PR #1 review](../../docs/mkw/research/pr1-menu-integration.md) explains how to interpret the window draw counters and fenced grid samples.
 
 ## Optional private compact image
 

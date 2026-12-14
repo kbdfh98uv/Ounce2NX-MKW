@@ -156,6 +156,7 @@ jobs:
           external/bin/o2n-uam --o2n-id > /tmp/mkw-runtime/UAM_ID
           dkp-pacman -Q devkitA64 libnx deko3d switch-tools > /tmp/mkw-runtime/TOOLCHAIN
           (cd /tmp/mkw-runtime && sha256sum o2n-game.nso o2n-game.npdm game.ini COMMIT TOOLCHAIN UAM_ID > SHA256SUMS)
+          python3 -I -c 'import sys; sys.path.insert(0, "scripts"); import mkw_first_boot as m; print(m.check_bundle("/tmp/mkw-runtime"))'
       - uses: actions/upload-artifact@v7
         with:
           name: mkw-first-boot-runtime

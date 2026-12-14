@@ -105,6 +105,8 @@ def inspect_npdm(path):
             or d[acid+0x200:acid+0x204] == b"ACID"):
         raise ValueError("main.npdm: invalid Switch 2 ACI0/ACID")
     program_id = struct.unpack_from("<Q", d, aci+0x10)[0]
+    if program_id != identity.PROGRAM_ID:
+        raise ValueError("main.npdm: unexpected MKW 1.8.0 program ID")
     return dict(program_id=f"{program_id:016x}", switch2=True,
                 main_stack_bytes=align(u32(d, 0x1c) or 0x100000),
                 system_resource_bytes=u32(d, 0x14),

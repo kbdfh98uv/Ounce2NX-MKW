@@ -384,7 +384,8 @@ def cmd_pack(args):
     # The icon and runtime it holds, so that a changed one shows as needing a
     # rebuild.
     with open(dest + ".json", "w") as f:
-        json.dump({"icon": icon_stamp(icon), "runtime": runtime}, f)
+        json.dump({"icon": icon_stamp(icon), "runtime": runtime, "title_id": "0x%016x" % tid,
+                   "nsp_sha256": sha256_of(dest)}, f)
     shutil.rmtree(work, ignore_errors=True)
     print("pack-game: %s" % dest)
 

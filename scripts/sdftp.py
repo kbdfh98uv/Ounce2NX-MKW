@@ -109,7 +109,8 @@ Commands:
                                     since an MTP copy sends a whole file
   push-romfs-image <profile> <directory>
                                     publish verified packed RomFS instead of loose assets
-  push-mkw-first-boot <directory>    stage MKW 1.8.0 ExeFS and packed RomFS, enable
+  push-mkw-first-boot <directory> [--bundle <extracted runtime directory>]
+                                    stage MKW 1.8.0 ExeFS and packed RomFS, enable
                                     boot diagnostics and copy the experimental NSP last
   stage-romfs <profile> <card folder | usb | URI> [--full] [--tmp DIR]
                                     the same as --via <...> push-romfs
@@ -1454,7 +1455,7 @@ def push_sbuf(card, prof, required):
     card.put_bytes(data, "%s/games/%s/%s" % (ROOT, prof["folder"], SBUF_NAME))
 
 
-def push_fix(card, prof, required):
+def push_fix(card, prof, required, *, full=False):
     """shaders.fix.pack next to the profile's shader pack; without one, the
     console's copy is removed unless required (it would replace the pack's
     entries with older modules)."""
@@ -1470,7 +1471,7 @@ def push_fix(card, prof, required):
     with open(src, "rb") as f:
         if f.read(8) != PACK_MAGIC:
             die("%s is not a shader pack (tools/host/o2n_shpack.py)" % src)
-    card.put(src, remote)
+    card.put(src, remote, full=full)
 
 
 def push_movies(card, prof):
@@ -1530,9 +1531,9 @@ def cmd_push_game(card, args):
 
 
 def cmd_push_mkw_first_boot(card, args):
-    if len(args) != 1:
-        die("usage: push-mkw-first-boot <packed RomFS directory>")
-    from mkw_first_boot import PROFILE, preflight
+    if len(args) != 1 and not (len(args) == 3 and args[1] == "--bundle"):
+        die("usage: push-mkw-first-boot <packed RomFS directory> [--bundle <runtime directory>]")
+    from mkw_first_boot import PROFILE, check_bundle, preflight
     from o2n_mesh_activate import NAME as mesh_receipt
     from verify_mkw_identity import EXPECTED_MODULE_IDS
 
@@ -1545,6 +1546,8 @@ def cmd_push_mkw_first_boot(card, args):
     extra_modules = set(MODULES) - EXPECTED_MODULE_IDS.keys() - {"main.npdm"}
     try:
         preflight(PROFILE, exefs, deep=True)
+        if len(args) == 3:
+            check_bundle(args[2], nsp)
         if extra_modules.intersection(path.name.lower() for path in exefs.iterdir()):
             raise ValueError("ExeFS contains modules outside the verified MKW 1.8.0 set")
         if read_romfs_hide(profile, prof):
@@ -1557,6 +1560,10 @@ def cmd_push_mkw_first_boot(card, args):
 
     top = "%s/games/%s" % (ROOT, folder)
     game_names = {name.lower() for name in card.list(top)}
+    check_mkw_pack_overrides(prof, game_names)
+    if not prof.get("shader_pack") and game_names.intersection({PACK_NAME, PACK_FIX_NAME}):
+        die("MKW first boot: an unverified shader pack would load from the card. "
+            "Select its local copy in local.ini or preserve it outside the game folder")
     if mesh_receipt in game_names:
         die("MKW first boot: move %s/%s outside the game folder to disable experimental Mesh, then retry"
             % (top, mesh_receipt))
@@ -1581,17 +1588,31 @@ def cmd_push_mkw_first_boot(card, args):
     print("MKW 1.8.0 first-boot files staged; install the experimental NSP and collect last.log.")
 
 
+def check_mkw_pack_overrides(prof, game_names):
+    # An old table silently changes matching storage bindings in a new
+    # pack. Preserve it for rollback and stop before the first write.
+    if prof.get("shader_pack") and SBUF_NAME in game_names:
+        src = Path(prof["shader_pack"]).expanduser().with_name(SBUF_NAME)
+        if not src.is_file():
+            die("MKW: back up the existing shaders.sbuf outside the game folder "
+                "before updating with a pack that has no matching storage table")
+
+
 def push_pack(card, prof):
     """The shader pack, its parts, its storage table and its fix pack."""
     parts = pack_parts(os.path.expanduser(prof["shader_pack"]))
+    full = prof["folder"] == "mario-kart-world"
+    if full:
+        top = "%s/games/%s" % (ROOT, prof["folder"])
+        check_mkw_pack_overrides(prof, {name.lower() for name in card.list(top)})
     for n, part in enumerate(parts):
         with open(part, "rb") as f:
             if f.read(8) != PACK_MAGIC:
                 die("%s is not a shader pack (tools/host/o2n_shpack.py)" % part)
         name = PACK_NAME if n == 0 else PACK_PART_FMT % n
-        card.put(part, "%s/games/%s/%s" % (ROOT, prof["folder"], name))
+        card.put(part, "%s/games/%s/%s" % (ROOT, prof["folder"], name), full=full)
     push_sbuf(card, prof, False)
-    push_fix(card, prof, False)
+    push_fix(card, prof, False, full=full)
     # Higher parts left from an earlier, larger pack would still be read.
     for n in range(len(parts), PACK_PARTS):
         if card.remove("%s/games/%s/%s" % (ROOT, prof["folder"], PACK_PART_FMT % n)):
@@ -1603,6 +1624,12 @@ def cmd_push_pack(card, args):
         die("usage: push-pack <profile>")
     prof = read_profile(args[0])
     local_path(prof, "shader_pack")
+    if prof["folder"] == "mario-kart-world":
+        from mkw_first_boot import pack_inventory
+        try:
+            pack_inventory(Path(prof["shader_pack"]).expanduser())
+        except (OSError, ValueError, struct.error) as e:
+            die("MKW shader pack: %s" % e)
     check_swap_targets(args[0])
     push_pack(card, prof)
 

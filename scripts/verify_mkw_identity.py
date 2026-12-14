@@ -7,6 +7,7 @@ compatibility, runtime support, or whether the game boots on Switch 1.
 from __future__ import annotations
 
 import argparse
+import json
 import pathlib
 import struct
 import sys
@@ -16,6 +17,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import o2n_profile  # noqa: E402
 
 VERSION = 917504
+REVIEWED = json.loads((ROOT / "games/mario-kart-world/versions" / str(VERSION)
+                       / "first-boot.json").read_text(encoding="utf-8"))
+PROGRAM_ID = int(REVIEWED["program_id"], 16)
 APP_MIN = 0x0100000000010000
 APP_MAX = 0x01FFFFFFFFFFFFFF
 EXPECTED_MODULE_IDS = {
@@ -104,6 +108,8 @@ def verify_profile_identity(profile_dir: pathlib.Path, exefs: pathlib.Path) -> d
         raise IdentityError(
             "profile title_id is the game's own program ID; use a separate Ounce2NX title ID"
         )
+    if npdm_id != PROGRAM_ID:
+        raise IdentityError("main.npdm: unexpected MKW 1.8.0 program ID")
 
     for module, expected_id in EXPECTED_MODULE_IDS.items():
         path = exefs / module

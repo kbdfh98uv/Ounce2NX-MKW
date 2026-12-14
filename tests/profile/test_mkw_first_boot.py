@@ -103,6 +103,49 @@ class FirstBoot(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'private local.ini'):
             boot.preflight(self.profile, self.exefs)
 
+    def test_runtime_rejects_empty_parts_and_excess_bindings(self):
+        self.configure_pack([])
+        with self.assertRaisesRegex(ValueError, "pack index"):
+            boot.pack_inventory(self.pack)
+        self.configure_pack([(1, "vs")])
+        raw = bytearray(self.pack.read_bytes())
+        raw[33] = 17
+        raw[40:40] = bytes(40)
+        struct.pack_into("<I", raw, 28, len(raw)-32)
+        self.pack.write_bytes(raw)
+        with self.assertRaisesRegex(ValueError, "metadata"):
+            boot.pack_inventory(self.pack)
+
+    def test_queue_scratch_and_override_precedence(self):
+        for stage, scratch in (("vs", 0x20200), ("cs", 0x100200), ("ps", 0x20000)):
+            self.configure_pack([(1, stage)])
+            raw = bytearray(self.pack.read_bytes())
+            struct.pack_into("<I", raw, 40+24+20, scratch)
+            self.pack.write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "scratch"):
+                boot.pack_inventory(self.pack)
+        other = self.root / "shaders.1.pack"
+        pack(other, [(2, "ps")])
+        raw = bytearray(other.read_bytes())
+        struct.pack_into("<I", raw, 12, boot.shpack.PACK_SCRATCH_SET | 0x20000)
+        other.write_bytes(raw)
+        self.assertEqual(len(boot.pack_inventory(self.pack)), 2)
+        other.unlink()
+        pack(self.root / "shaders.fix.pack", [(1, "ps")])
+        self.assertEqual(len(boot.pack_inventory(self.pack)), 1)
+
+    def test_storage_table_must_belong_to_pack(self):
+        self.configure_pack([(1, "vs")])
+        table = self.root / "shaders.sbuf"
+        header = b"O2NSBUF1" + struct.pack("<II", 1, 0)
+        for data in (header, header + struct.pack("<QB39x", 2, 1),
+                     header + struct.pack("<QB39x", 1, 17)):
+            table.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "shaders.sbuf"):
+                boot.pack_inventory(self.pack)
+        table.write_bytes(header + struct.pack("<QB39x", 1, 1))
+        self.assertEqual(len(boot.pack_inventory(self.pack)), 1)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

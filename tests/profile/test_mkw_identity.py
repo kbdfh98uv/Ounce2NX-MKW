@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import verify_mkw_identity as verifier
 
 
-GAME_PROGRAM_ID = 0x0100C3F00006E000
+GAME_PROGRAM_ID = 0x0400C3F00006E000
 PROFILE_TITLE_ID = 0x0100A9F0C09B2000
 
 
@@ -97,14 +97,21 @@ class MkwIdentityTests(unittest.TestCase):
             verifier.verify_profile_identity(self.profile, self.exefs)
 
     def test_rejects_profile_id_that_matches_game_program_id(self):
-        path = self.profile / "profile.ini"
-        text = path.read_text(encoding="utf-8")
-        text = text.replace(
-            f"0x{PROFILE_TITLE_ID:016x}",
-            f"0x{GAME_PROGRAM_ID:016x}",
-        )
-        path.write_text(text, encoding="utf-8")
+        # Exercise the collision guard even though the real guest ID lies
+        # outside the range accepted for a host title.
+        path = self.exefs / "main.npdm"
+        data = bytearray(path.read_bytes())
+        struct.pack_into("<Q", data, 0x90, PROFILE_TITLE_ID)
+        path.write_bytes(data)
         with self.assertRaisesRegex(verifier.IdentityError, "game's own program ID"):
+            verifier.verify_profile_identity(self.profile, self.exefs)
+
+    def test_rejects_other_program(self):
+        path = self.exefs / "main.npdm"
+        data = bytearray(path.read_bytes())
+        struct.pack_into("<Q", data, 0x90, 0x0100C3F00006E000)
+        path.write_bytes(data)
+        with self.assertRaisesRegex(verifier.IdentityError, "program ID"):
             verifier.verify_profile_identity(self.profile, self.exefs)
 
     def test_rejects_profile_build_id_table_drift(self):

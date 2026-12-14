@@ -1,5 +1,7 @@
 """First-boot staging through LocalCard, with no original game files."""
+import hashlib
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
@@ -13,6 +15,7 @@ import o2n_romfs_image
 import sdftp
 from test_mkw_exefs_audit import nso, npdm
 from test_mkw_identity import make_fixture
+from test_mkw_first_boot import pack
 
 
 class FirstBootTransfer(unittest.TestCase):
@@ -39,7 +42,9 @@ class FirstBootTransfer(unittest.TestCase):
         self.game = self.top / "games/mario-kart-world"
         self.update = self.game / "updates" / str(boot.identity.VERSION)
         self.installer = self.top / "install/trial.nsp"
-        for mock in (patch.object(boot, "PROFILE", profile),
+        digest = hashlib.sha256(boot.reference_ini(profile)).hexdigest()
+        for mock in (patch.dict(boot.identity.REVIEWED, game_ini_sha256=digest),
+                     patch.object(boot, "PROFILE", profile),
                      patch.object(sdftp, "nsp_of", return_value=(str(self.nsp), "trial"))):
             mock.start()
             self.addCleanup(mock.stop)
@@ -129,6 +134,60 @@ class FirstBootTransfer(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.stage()
         self.assertFalse(self.top.exists())
+
+    def test_wrong_bundle_or_changed_profile_stops_before_card_writes(self):
+        with self.assertRaises(SystemExit):
+            sdftp.cmd_push_mkw_first_boot(self.card, [str(self.pk), "--bundle", str(self.pk)])
+        self.assertFalse(self.top.exists())
+        version = boot.PROFILE / "versions/917504/version.ini"
+        version.write_text(version.read_text().replace("9728", "512"))
+        with self.assertRaises(SystemExit):
+            self.stage()
+        self.assertFalse(self.top.exists())
+
+    def test_preserve_old_storage_override_before_any_writes(self):
+        local = self.pk.parent / "shaders.pack"
+        pack(local, [(1, "vs")])
+        with (boot.PROFILE / "local.ini").open("a") as f:
+            f.write(f"shader_pack = {local}\n")
+        self.game.mkdir(parents=True)
+        old = self.game / "shaders.sbuf"
+        old.write_bytes(b"previous correction table")
+        with self.assertRaises(SystemExit):
+            self.stage()
+        with self.assertRaises(SystemExit):
+            sdftp.cmd_push_pack(self.card, [str(boot.PROFILE)])
+        self.assertEqual(list(self.game.iterdir()), [old])
+        self.assertEqual(old.read_bytes(), b"previous correction table")
+        self.assertFalse(self.installer.exists())
+
+    def test_loader_mode_does_not_inherit_unverified_card_pack(self):
+        self.game.mkdir(parents=True)
+        for name in ("shaders.pack", "shaders.fix.pack"):
+            old = self.game / name
+            old.write_bytes(b"previous")
+            with self.assertRaises(SystemExit):
+                self.stage()
+            self.assertEqual(old.read_bytes(), b"previous")
+            self.assertEqual(list(self.game.iterdir()), [old])
+            old.unlink()
+
+    def test_pack_rechecks_bytes_between_sampled_ranges(self):
+        local = self.pk.parent / "shaders.pack"
+        pack(local, [(1, "vs")])
+        data = bytearray(local.read_bytes()) + bytes(10 * 1024 * 1024)
+        struct.pack_into("<I", data, 28, len(data) - 32)
+        struct.pack_into("<I", data, 40 + 12, len(data) - 40 - 256)
+        local.write_bytes(data)
+        self.game.mkdir(parents=True)
+        dest = self.game / "shaders.pack"
+        data[1100000] ^= 1
+        dest.write_bytes(data)
+        remote = "/switch/ounce2nx/games/mario-kart-world/shaders.pack"
+        self.assertTrue(self.card.same(str(local), 0, len(data), remote, full=False))
+        self.assertFalse(self.card.same(str(local), 0, len(data), remote, full=True))
+        sdftp.push_pack(self.card, {"folder": "mario-kart-world", "shader_pack": str(local)})
+        self.assertTrue(self.card.same(str(local), 0, len(data), remote, full=True))
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -40,7 +41,7 @@ def npdm():
     struct.pack_into("<I", data, 0x1c, 0x100000)
     struct.pack_into("<4I", data, 0x70, 0x400, 0x40, 0x80, 0x380)
     data[0x400:0x404] = b"ACI0"
-    struct.pack_into("<Q", data, 0x410, 0x0100c3f00006e000)
+    struct.pack_into("<Q", data, 0x410, 0x0400c3f00006e000)
     data[0x380:0x384] = b"ACID"
     return data
 
@@ -98,6 +99,11 @@ class ExefsAudit(unittest.TestCase):
         d = npdm(); d[0x380] = 0; p.write_bytes(d)
         with self.assertRaisesRegex(ValueError, "invalid Switch 2"):
             audit.audit(self.exefs)
+        d = npdm()
+        d[0x411] ^= 0x20
+        p.write_bytes(d)
+        with self.assertRaisesRegex(ValueError, "program ID"):
+            audit.audit(self.exefs)
 
     def test_deep_first_boot(self):
         (self.profile/"local.ini").write_text("exefs = " + str(self.exefs) + "\n")
@@ -105,7 +111,10 @@ class ExefsAudit(unittest.TestCase):
         with p.open("a") as f:
             f.write("memory = lazy_required\nlazy_heap_mib = 9728\nlazy_chunk_kib = 64\n")
             f.write("patch = main+0x4 0x74736574 0xd503201f\n")
-        r = boot.preflight(self.profile, deep=True)
+        # This tiny fixture has one test patch rather than the real MAIN.
+        digest = hashlib.sha256(boot.reference_ini(self.profile)).hexdigest()
+        with patch.dict(boot.identity.REVIEWED, game_ini_sha256=digest):
+            r = boot.preflight(self.profile, deep=True)
         self.assertEqual(r["verified_patch_words"], 1)
         self.assertEqual(r["verified_segments"], 15)
         self.assertFalse(r["hardware_boot_verified"])

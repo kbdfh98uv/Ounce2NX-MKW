@@ -150,7 +150,7 @@ The last two commands take a private ExeFS and do not need RomFS or keys.
 make check-public check-cave
 python3 -m unittest discover -s tests/profile -p 'test_*.py' -v
 python3 -I scripts/mkw_exefs_audit.py /path/to/exefs --profile games/mario-kart-world
-python3 -I tests/profile/verify_mkw_workers.py /path/to/exefs
+python3 -I tests/profile/verify_mkw_workers.py /path/to/exefs --stress
 ~~~
 
 The local check verified five IDs, 15 segment hashes, 15 original patch
@@ -169,6 +169,12 @@ fixed destination, and one actual worker signal per completion wait. A wait
 without that signal stays blocked. SDK calls, OS scheduling, allocation
 and task bodies are mocked. These checks cannot exclude hardware timing
 races, prove the full title fits 96 live threads or certify a guest frame.
+
+The optional stress run repeats the cooperative check across 10 acyclic
+graphs, three constructor sites, two include-zero choices and all six
+participant orders. It completed all 360 schedules with exactly 2,520 task
+callbacks and 720 worker completions. The seeded graphs include a chain,
+fan-in, fan-out and all forward edges. The same mocked services apply.
 
 The [MKW build](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49149570499)
 and [Switch build](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49149580874)

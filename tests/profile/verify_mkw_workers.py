@@ -1,6 +1,6 @@
 """Optional, local-only MKW 917504 execution test.
 
-python3 -I tests/profile/verify_mkw_workers.py /path/to/exefs
+python3 -I tests/profile/verify_mkw_workers.py /path/to/exefs [--stress]
 Requires a C compiler, Unicorn 2.1.4 and the shader extraction requirements.
 Only the owner's private NSOs supply original instructions. No output images
 are written. Host mocks cover OS calls, heap allocation, worker creation and
@@ -9,12 +9,14 @@ task bodies. This tests control flow and mailbox/event selection, not timing.
 
 import argparse
 import ctypes
+import gc
 import os
+import random
 import struct
 import subprocess
 import sys
 import tempfile
-from itertools import permutations
+from itertools import combinations, permutations, product
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -429,6 +431,7 @@ class ScheduledBatch(Runner):
     """
 
     CALLBACK = CAVE + 0xC00
+    DIAMOND = ((0, 4), (2, 5), (4, 6), (5, 6))
     WAIT, SIGNAL, IDLE_WAIT = 0x2BB01C0, 0x2BB0190, 0x2BB01B0
     lane = None
 
@@ -450,8 +453,7 @@ class ScheduledBatch(Runner):
         if pc in (self.IDLE_WAIT, self.CALLBACK):
             m.emu_stop()
 
-    def schedule(self, order):
-        edges = ((0, 4), (2, 5), (4, 6), (5, 6))
+    def schedule(self, order, edges=DIAMOND):
         pins = self.inline(edges)
         self.signals, self.joins, self.tasks, self.calls = [], [], [], []
         # Run the real worker loop. Only intercept the synthetic callback,
@@ -502,9 +504,38 @@ class ScheduledBatch(Runner):
         assert all(self.signals.count(event) == 1 for event in self.joins)
 
 
+def stress(images):
+    # Forward edges form acyclic graphs. Cover a chain, fan-in, fan-out,
+    # all dependencies and five deterministic subsets of those edges.
+    complete = tuple(combinations(range(7), 2))
+    graphs = [
+        ScheduledBatch.DIAMOND,
+        tuple((i, i + 1) for i in range(6)),
+        tuple((i, 6) for i in range(6)),
+        tuple((0, i) for i in range(1, 7)),
+        complete,
+    ]
+    rng = random.Random(917504)
+    for i in range(5):
+        graphs.append(tuple(edge for edge in complete if rng.randrange(4) <= i % 3))
+    assert all(graphs) and len(set(graphs)) == 10
+    count = 0
+    for edges, pc, include, order in product(graphs, CTORS, (0, 1), permutations(range(3))):
+        batch = ScheduledBatch(*images)
+        batch.ctor(pc, include)
+        batch.schedule(order, edges)
+        count += 1
+        del batch
+        if count % 5 == 0:
+            gc.collect()  # Unicorn hook cycles retain entire guest images.
+    assert count == 360
+    print(f"PASS {count} cooperative schedules, {count*7} tasks, {count*2} worker completions")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exefs", type=Path)
+    parser.add_argument("--stress", action="store_true", help="run all 360 cooperative schedules")
     if not __debug__:
         parser.error("assertions are required")
     args = parser.parse_args()
@@ -527,6 +558,8 @@ def main():
     print(
         "PASS ninth abort replay, five valid slots, six scheduled dependency graphs, inline delivery and 1536 mask/activation cases"
     )
+    if args.stress:
+        stress(images)
 
 
 if __name__ == "__main__":
