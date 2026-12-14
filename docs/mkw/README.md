@@ -26,6 +26,8 @@ The eighth run still hit the 96-thread limit (`CreateThread` returned `0x10801`)
 
 **PR #1 integration for run ten.** The [port review and private test results](research/pr1-menu-integration.md) cover the 1.0.0 menu report, command storage lifetime, GPU visibility, decoder budget, the corrected compiler and optional offline memory reductions. All 40 shaders embedded in the 1.8.0 MAIN compiled. The full RomFS shader set and a genuine frame still require evidence. The [profile instructions](../../games/mario-kart-world/README.md#update-an-existing-installation) separate runtime installation, shader rebuilding and optional image preparation.
 
+**Additional graphics checks for run ten.** The [deferred handle replay](research/nvn-deferred-handles.md) now retains conventional texture and image bindings at submission. The [compute constant audit](research/compute-constants.md) reproduced stale grid counts and a skipped indirect copy in the previous runtime. Per-queue storage and ordered writes passed host tests. The same worker profile and shader compiler apply. A guest image on the console remains unconfirmed.
+
 The independent standalone Direct Mesh harness passed 124/124 cases on Switch V1; 16 paired nonempty Task+Mesh tuples remain pending. This does not certify game Mesh replay. Follow the [first-boot commands](../../games/mario-kart-world/README.md#first-real-boot-guarded-experimental-loader-probe) and [remaining work](remaining-work.md).
 
 ## Initial status snapshot (2026-12-08; historical, superseded above)

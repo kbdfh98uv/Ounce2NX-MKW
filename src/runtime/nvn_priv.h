@@ -626,7 +626,7 @@ typedef struct {
        (nvnCommandBufferBindSeparateTexture/Sampler), which the driver keeps
        in bank 2 (nvn_dk.c c2_word). */
     uint32_t septex[6][128], sepsamp[6][128];
-    /* Per NVN graphics stage: the bank 2 bytes [c2_lo, c2_hi) the binds
+    /* Per NVN stage: the bank 2 bytes [c2_lo, c2_hi) the binds
        changed since that stage's part of the queue's block was last brought
        up to date (nvn_dk.c c2_stage); empty when c2_lo >= c2_hi. */
     uint16_t c2_lo[6], c2_hi[6];
@@ -647,13 +647,15 @@ typedef struct {
     /* A graphics stage was bound since the last draw: nvn_dk.c gs_check runs
        at the next one. */
     uint8_t gs_check;
-    /* The driver's constant bank 0 for this queue's graphics stages (nvn_dk.c
+    /* The driver's constant bank 0 for this queue's stages (nvn_dk.c
        c0_stage): the queue's block (0: none), and what the commands recorded
        so far put in it: each stage's storage buffer table (valid when
        c0_valid) and the vertex stage's base instance. */
     uint64_t c0_gpu;
-    uint32_t c0_rows[DkStage_MaxGraphics][16][4];
-    uint8_t c0_valid[DkStage_MaxGraphics];
+    uint32_t c0_rows[DkStage_MaxGraphics + 1][16][4];
+    uint8_t c0_valid[DkStage_MaxGraphics + 1];
+    uint32_t cs_groups[3]; /* direct grid last requested on this queue */
+    bool cs_indirect;      /* counts come from an ordered GPU copy */
     uint32_t c0_base_instance;
     /* gpu_tiled_cache (nvn_dk.c tc_apply): the game's last tiled cache
        request (0 none yet, 1 enable, 2 disable), what the queue last sent the

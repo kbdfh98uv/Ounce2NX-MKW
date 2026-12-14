@@ -2122,12 +2122,9 @@ static DkMemBlock g_support, g_dummy_mem;
    and c0[8] with the workgroup ID to find the last workgroup of a row and a
    column; reference HLE notes found the same words in another title's light
    culling). Other words read zero.
-   Graphics stages: a block per queue (its draws run in its own order), one
-   part per stage, updated in command order with dkCmdBufPushConstants
-   (pipelined with the draws). Compute: the 3D engine's constant updates do not
-   order with compute jobs, so each new table goes to the next slot of a ring
-   the CPU writes; a slot is not written again until the ring comes round, so
-   queues can share it. */
+   Each queue owns its driver constants. The GPU writes changes in command
+   order. Graphics uses pipelined 3D constant updates, compute uses ordered
+   inline DMA. An auxiliary dispatch has its own fence-retired snapshot. */
 #define C0_ROW 0x10u
 #define C0_SSBO_SLOTS 16u
 #define C0_TABLE (C0_ROW * C0_SSBO_SLOTS)
@@ -2135,56 +2132,47 @@ static DkMemBlock g_support, g_dummy_mem;
 #define C0_CS_GROUPS 0x4u
 #define C0_GFX_SIZE 0x700u
 #define C0_CS_SIZE 0x500u /* the compute table at 0x310, rounded to 0x100 */
-#define C0_RING_SIZE (2u << 20)
 static const uint16_t k_c0_ssbo[DkStage_MaxGraphics + 1] = {
     [DkStage_Vertex] = 0x110, [DkStage_Geometry] = 0x410, [DkStage_Fragment] = 0x510,
     [DkStage_Compute] = 0x310,
 };
-static DkMemBlock g_c0_ring;
-static uint32_t g_c0_cs_rows[C0_SSBO_SLOTS][4];
-static uint32_t g_c0_ring_off;
-static DkGpuAddr g_c0_cs_slot; /* the ring slot holding g_c0_cs_rows, 0 none */
-/* The workgroup counts in g_c0_cs_slot, and those the next compute dispatch
-   wants there (~0u each: an indirect dispatch, whose counts the GPU copies in
-   from its buffer after the slot is written). */
-static uint32_t g_c0_cs_groups[3], g_c0_want_groups[3];
 static uint64_t g_c0_groups_sent, g_c0_groups_copied;
 
 /* The driver's bank 2 (c2): its texture handle tables (nvn_pack.h
    O2N_PACK_C2_*), which shaders read to pair separate textures and samplers
    or to index a table at run time. The replay keeps the handles the game
    binds (NvnReplayState tex, img, septex, sepsamp) and gives a shader that
-   reads bank 2 a block laid out the same way: graphics stages a part of the
-   queue's bank 0 block, after the bank 0 parts, brought up to date with
-   dkCmdBufPushConstants from the bytes the binds changed; compute a slot
-   of the compute ring, written anew when the tables differ from the last
-   slot's. */
+   reads bank 2 a block laid out the same way. Each stage has its own
+   section in the queue's block, updated only for changed intervals. */
 #define C2_SIZE 0xA00u /* O2N_PACK_C2_END rounded up to a uniform buffer's 0x100 */
 #define C2_GFX_BASE (DkStage_MaxGraphics * C0_GFX_SIZE)
 #define C24_BASE (C2_GFX_BASE + DkStage_MaxGraphics * C2_SIZE)
 #define C24_SIZE (O2N_MB_PUSH_BLOCKS * O2N_MB_PUSH_BLOCK_BYTES)
-#define C0_QUEUE_BLOCK (C24_BASE + 2 * C24_SIZE)
+#define C0_CS_BASE (C24_BASE + 2 * C24_SIZE)
+#define C2_CS_BASE (C0_CS_BASE + C0_CS_SIZE)
+#define C0_QUEUE_BLOCK (C2_CS_BASE + C2_SIZE)
+/* Relative to a fence-owned auxiliary dispatch slice. */
+#define CS_C0_OFFSET C24_SIZE
+#define CS_C2_OFFSET (CS_C0_OFFSET + C0_CS_SIZE)
+#define CS_SNAPSHOT_SIZE (CS_C2_OFFSET + C2_SIZE)
+_Static_assert(DkStage_Compute == DkStage_MaxGraphics, "last stage stores compute rows");
+_Static_assert(C0_CS_BASE % DK_UNIFORM_BUF_ALIGNMENT == 0 &&
+                   C2_CS_BASE % DK_UNIFORM_BUF_ALIGNMENT == 0 &&
+                   C0_CS_SIZE >= 0x310 + C0_TABLE && C2_SIZE >= O2N_PACK_C2_END,
+               "compute bank extents");
 _Static_assert(C24_SIZE == sizeof(O2nMbPush), "push constant block layout");
 _Static_assert(C24_BASE % DK_UNIFORM_BUF_ALIGNMENT == 0 &&
                    C24_SIZE % DK_UNIFORM_BUF_ALIGNMENT == 0,
                "push constant block alignment");
-static DkGpuAddr g_c2_cs_slot; /* the ring slot holding g_c2_cs_words, 0 none */
-static uint32_t g_c2_cs_words[O2N_PACK_C2_END / 4];
 
-/* Space for a compute constant block in the ring. When the ring comes
-   round, no bank keeps using a slot it wrote before: each writes its next
-   block anew, so a slot is not written again until the ring has come round
-   once since it was last in use. */
-static uint32_t cs_ring_take(uint32_t size)
+/* The CPU must not overwrite constants while a pending dispatch can still
+   read them. Inline DMA and its data belong to the command list, whose
+   slices already have retirement fences. */
+static void cs_upload(DkCmdBuf cb, DkGpuAddr dst, const void *data, uint32_t size)
 {
-    if (g_c0_ring_off + size > C0_RING_SIZE) {
-        g_c0_ring_off = 0;
-        g_c0_cs_slot = 0;
-        g_c2_cs_slot = 0;
-    }
-    uint32_t off = g_c0_ring_off;
-    g_c0_ring_off += size;
-    return off;
+    dkCmdBufBarrier(cb, DkBarrier_Full, 0);
+    dkCmdBufPushData(cb, dst, data, size);
+    dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader);
 }
 
 /* The word the driver keeps at byte off of bank 2 for NVN stage ns: the
@@ -2230,35 +2218,21 @@ static void c2_touch(NvnReplayState *rs, uint32_t ns, uint32_t off)
 static DkBufExtents c2_stage(DkCmdBuf cb, NvnReplayState *rs, uint32_t st, uint32_t ns)
 {
     static uint32_t w[O2N_PACK_C2_END / 4];
-    if (st == DkStage_Compute) {
-        if (!g_c0_ring) {
-            return (DkBufExtents){0, 0};
-        }
-        for (uint32_t off = 0; off < O2N_PACK_C2_END; off += 8) {
-            w[off / 4] = c2_word(rs, ns, off);
-            w[off / 4 + 1] = 0;
-        }
-        if (!g_c2_cs_slot || memcmp(w, g_c2_cs_words, sizeof(w))) {
-            uint32_t off = cs_ring_take(C2_SIZE);
-            memcpy((uint8_t *)dkMemBlockGetCpuAddr(g_c0_ring) + off, w, sizeof(w));
-            g_c2_cs_slot = dkMemBlockGetGpuAddr(g_c0_ring) + off;
-            /* The slot may have been read before the ring came round. */
-            dkCmdBufBarrier(cb, DkBarrier_None, DkInvalidateFlags_Shader);
-            memcpy(g_c2_cs_words, w, sizeof(w));
-        }
-        return (DkBufExtents){g_c2_cs_slot, C2_SIZE};
-    }
-    if (!rs->c0_gpu || st >= DkStage_MaxGraphics || ns >= NVN_STAGES) {
+    if (!rs->c0_gpu || st > DkStage_Compute || ns >= NVN_STAGES) {
         return (DkBufExtents){0, 0};
     }
-    DkGpuAddr base = rs->c0_gpu + C2_GFX_BASE + (DkGpuAddr)st * C2_SIZE;
+    DkGpuAddr base = rs->c0_gpu + (st == DkStage_Compute ? C2_CS_BASE
+                                                        : C2_GFX_BASE + st * C2_SIZE);
     uint32_t lo = rs->c2_lo[ns], hi = rs->c2_hi[ns];
     if (lo < hi) {
         for (uint32_t off = lo; off < hi; off += 8) {
             w[(off - lo) / 4] = c2_word(rs, ns, off);
             w[(off - lo) / 4 + 1] = 0;
         }
-        dkCmdBufPushConstants(cb, base, C2_SIZE, lo, hi - lo, w);
+        if (st == DkStage_Compute)
+            cs_upload(cb, base + lo, w, hi - lo);
+        else
+            dkCmdBufPushConstants(cb, base, C2_SIZE, lo, hi - lo, w);
         rs->c2_lo[ns] = rs->c2_hi[ns] = 0;
     }
     return (DkBufExtents){base, C2_SIZE};
@@ -2282,11 +2256,7 @@ static DkBufExtents c24_stage(DkCmdBuf cb, NvnReplayState *rs, bool compute)
         hi = (hi + 3u) & ~3u;
         const uint8_t *data = (const uint8_t *)&rs->mesh_push[group] + lo;
         if (compute) {
-            /* Inline DMA orders the write with compute when bracketed by
-               full barriers. The 3D constant update orders with draws. */
-            dkCmdBufBarrier(cb, DkBarrier_Full, 0);
-            dkCmdBufPushData(cb, base + lo, data, hi - lo);
-            dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader);
+            cs_upload(cb, base + lo, data, hi - lo);
         } else {
             dkCmdBufPushConstants(cb, base, C24_SIZE, lo, hi - lo, data);
         }
@@ -2295,48 +2265,38 @@ static DkBufExtents c24_stage(DkCmdBuf cb, NvnReplayState *rs, bool compute)
     return (DkBufExtents){base, C24_SIZE};
 }
 
-/* The bank 0 extents for a stage that reads it, its table brought up to date
-   with the game's storage buffer bindings first; {0, 0} if there is none. */
+static void ssbo_rows(const NvnReplayState *rs, uint32_t ns, uint32_t rows[][4])
+{
+    for (uint32_t r = 0; r < C0_SSBO_SLOTS; r++) {
+        uint64_t a = rs->ssbo[ns][r][0], n = rs->ssbo[ns][r][1];
+        rows[r][0] = (uint32_t)a;
+        rows[r][1] = (uint32_t)(a >> 32);
+        rows[r][2] = n > UINT32_MAX ? UINT32_MAX : (uint32_t)n;
+        rows[r][3] = 0;
+    }
+}
+
+/* Queue-local driver bank 0. The indirect grid arrives just before dispatch. */
 static DkBufExtents c0_stage(DkCmdBuf cb, NvnReplayState *rs, uint32_t st, uint32_t ns)
 {
-    uint32_t rows[C0_SSBO_SLOTS][4] = {{0}};
-    if (k_c0_ssbo[st]) {
-        for (uint32_t r = 0; r < C0_SSBO_SLOTS; r++) {
-            uint64_t a = rs->ssbo[ns][r][0], n = rs->ssbo[ns][r][1];
-            rows[r][0] = (uint32_t)a;
-            rows[r][1] = (uint32_t)(a >> 32);
-            rows[r][2] = n > 0xFFFFFFFFu ? 0xFFFFFFFFu : (uint32_t)n;
-        }
-    }
-    if (st == DkStage_Compute) {
-        if (!g_c0_ring) {
-            return (DkBufExtents){0, 0};
-        }
-        if (!g_c0_cs_slot || memcmp(rows, g_c0_cs_rows, sizeof(rows)) ||
-            memcmp(g_c0_want_groups, g_c0_cs_groups, sizeof(g_c0_cs_groups))) {
-            uint32_t off = cs_ring_take(C0_CS_SIZE);
-            uint8_t *cpu = (uint8_t *)dkMemBlockGetCpuAddr(g_c0_ring) + off;
-            memcpy(cpu + k_c0_ssbo[st], rows, sizeof(rows));
-            memcpy(cpu + C0_CS_GROUPS, g_c0_want_groups, sizeof(g_c0_want_groups));
-            g_c0_cs_slot = dkMemBlockGetGpuAddr(g_c0_ring) + off;
-            /* The slot may have been read before the ring came round. */
-            dkCmdBufBarrier(cb, DkBarrier_None, DkInvalidateFlags_Shader);
-            memcpy(g_c0_cs_rows, rows, sizeof(rows));
-            memcpy(g_c0_cs_groups, g_c0_want_groups, sizeof(g_c0_cs_groups));
-        }
-        return (DkBufExtents){g_c0_cs_slot, C0_CS_SIZE};
-    }
-    if (!rs->c0_gpu || st >= DkStage_MaxGraphics) {
+    if (!rs->c0_gpu || st > DkStage_Compute || ns >= NVN_STAGES)
         return (DkBufExtents){0, 0};
-    }
-    DkGpuAddr base = rs->c0_gpu + (DkGpuAddr)st * C0_GFX_SIZE;
+    bool compute = st == DkStage_Compute;
+    DkGpuAddr base = rs->c0_gpu + (compute ? C0_CS_BASE : st * C0_GFX_SIZE);
+    if (compute && !rs->cs_indirect)
+        cs_upload(cb, base + C0_CS_GROUPS, rs->cs_groups, sizeof(rs->cs_groups));
+    uint32_t rows[C0_SSBO_SLOTS][4];
+    if (k_c0_ssbo[st]) ssbo_rows(rs, ns, rows);
     if (k_c0_ssbo[st] &&
         (!rs->c0_valid[st] || memcmp(rows, rs->c0_rows[st], sizeof(rows)))) {
-        dkCmdBufPushConstants(cb, base, C0_GFX_SIZE, k_c0_ssbo[st], sizeof(rows), rows);
+        if (compute)
+            cs_upload(cb, base + k_c0_ssbo[st], rows, sizeof(rows));
+        else
+            dkCmdBufPushConstants(cb, base, C0_GFX_SIZE, k_c0_ssbo[st], sizeof(rows), rows);
         memcpy(rs->c0_rows[st], rows, sizeof(rows));
         rs->c0_valid[st] = 1;
     }
-    return (DkBufExtents){base, C0_GFX_SIZE};
+    return (DkBufExtents){base, compute ? C0_CS_SIZE : C0_GFX_SIZE};
 }
 
 /* Before a draw: the vertex stage's base instance word in the queue's block. */
@@ -2349,26 +2309,16 @@ static void c0_base_instance(DkCmdBuf cb, NvnReplayState *rs, uint32_t base_inst
     }
 }
 
-/* Before a compute dispatch of shader cs: the workgroup counts its bank 0
-   carries (groups NULL: an indirect dispatch; a fresh ring slot then takes
-   the GPU's copy of its counts, c0_cs_copy_groups). True when the compute
-   bindings must be sent again to bind a slot with them. */
-static bool c0_cs_groups(const NvnShader *cs, const uint32_t *groups)
+/* A different queue can have the same grid without this queue having
+   bound it. Every indirect job needs its own copy, even for a repeated
+   address. A subsequent direct job must restore the explicit dimensions. */
+static bool c0_cs_groups(NvnReplayState *rs, const NvnShader *cs, const uint32_t *groups)
 {
-    if (!cs || !reads_bank(cs, 0)) {
+    if (!cs || !reads_bank(cs, 0)) return false;
+    if (groups && !rs->cs_indirect && !memcmp(groups, rs->cs_groups, sizeof(rs->cs_groups)))
         return false;
-    }
-    uint32_t g[3] = {~0u, ~0u, ~0u};
-    if (groups) {
-        memcpy(g, groups, sizeof(g));
-    }
-    memcpy(g_c0_want_groups, g, sizeof(g));
-    if (groups && g_c0_cs_slot && !memcmp(g, g_c0_cs_groups, sizeof(g))) {
-        return false;
-    }
-    if (!groups) {
-        g_c0_cs_slot = 0;
-    }
+    rs->cs_indirect = groups == NULL;
+    if (groups) memcpy(rs->cs_groups, groups, sizeof(rs->cs_groups));
     g_c0_groups_sent++;
     if (g_c0_groups_sent == 1) {
         O2N_INFO("NVN: compute shader %016lx reads the driver's constant bank 0: its dispatch's "
@@ -2378,18 +2328,16 @@ static bool c0_cs_groups(const NvnShader *cs, const uint32_t *groups)
     return true;
 }
 
-/* After the bindings of an indirect dispatch whose shader reads bank 0: the
-   GPU copies the counts from the dispatch's buffer into the slot just bound,
-   before the dispatch reads them. */
-static void c0_cs_copy_groups(DkCmdBuf cb, DkGpuAddr counts)
+/* The bound bank has a fixed address for the queue lifetime. Finish
+   previous readers and the producer of the counts before replacing them. */
+static void c0_cs_copy_groups(DkCmdBuf cb, const NvnReplayState *rs, DkGpuAddr counts)
 {
-    if (!g_c0_cs_slot || g_c0_cs_groups[0] != ~0u) {
-        return;
-    }
-    dkCmdBufCopyBuffer(cb, counts, g_c0_cs_slot + C0_CS_GROUPS, 12);
+    dkCmdBufBarrier(cb, DkBarrier_Full, 0);
+    dkCmdBufCopyBuffer(cb, counts, rs->c0_gpu + C0_CS_BASE + C0_CS_GROUPS, sizeof(rs->cs_groups));
     dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader);
     g_c0_groups_copied++;
 }
+
 static DkImage g_dummy_img;
 static uint32_t g_gpu_sms, g_gpu_warps; /* SMs and warps per SM (0: not known yet) */
 DkImageDescriptor g_nvn_dummy_tex;
@@ -2468,20 +2416,6 @@ static uint32_t make_device(uint32_t origin, uint32_t depth)
         memcpy(p + 0x90, vp, 16);
         float sz[4] = {SC_WIDTH, SC_HEIGHT, 1.0f, 0.0f};
         memcpy(p + 0xA0, sz, 16);
-    }
-    /* Bank 0 (c0_stage): the compute ring, zeroed (the graphics blocks are
-       the queues', queue_init). */
-    dkMemBlockMakerDefaults(&mm, g_nvn.dev, C0_RING_SIZE);
-    g_c0_ring = memblock_create(&mm);
-    if (g_c0_ring) {
-        memset(dkMemBlockGetCpuAddr(g_c0_ring), 0, C0_RING_SIZE);
-    }
-    g_c0_ring_off = 0;
-    g_c0_cs_slot = 0;
-    g_c2_cs_slot = 0;
-    if (!g_c0_ring) {
-        O2N_ERR("NVN: the compute constant bank 0 ring: failed (compute shaders reading it "
-                "read nothing)");
     }
     make_dummies();
     g_nvn.origin = origin;
@@ -5797,7 +5731,7 @@ static uint32_t queue_init(uint32_t slot, uint32_t flags)
     DkMemBlockMaker mm;
     dkMemBlockMakerDefaults(&mm, g_nvn.dev, r->nslices * RING_SLICE);
     r->ring = memblock_create(&mm);
-    /* Graphics banks 0 and 2, and both c24 groups. Words nothing sets read 0. */
+    /* Queue-owned graphics and compute banks. Unset words read zero. */
     dkMemBlockMakerDefaults(&mm, g_nvn.dev,
                             (C0_QUEUE_BLOCK + DK_MEMBLOCK_ALIGNMENT - 1) &
                                 ~(DK_MEMBLOCK_ALIGNMENT - 1));
@@ -5827,7 +5761,7 @@ static uint32_t queue_init(uint32_t slot, uint32_t flags)
     dkCmdBufMakerDefaults(&cm, g_nvn.dev);
     cm.userData = q;
     cm.cbAddMem = cb_add_mem;
-    q->cb = r->ring ? dkCmdBufCreate(&cm) : NULL;
+    q->cb = r->ring && r->c0 ? dkCmdBufCreate(&cm) : NULL;
     uint32_t scratch = main_taken ? SMALL_SCRATCH_PER_WARP : g_queue_scratch;
     DkQueueMaker qm;
     dkQueueMakerDefaults(&qm, g_nvn.dev);
@@ -6562,7 +6496,7 @@ static void mesh_clear_slots(DkCmdBuf cb,DkStage st,bool storage,uint32_t mask)
 }
 
 static void emit_bindings_impl(DkCmdBuf cb, NvnReplayState *rs, bool compute, uint32_t qi,
-                               NvnShader *pixel_override, DkGpuAddr c24_snapshot)
+                               NvnShader *pixel_override, DkGpuAddr cs_snapshot)
 {
     /* Each stage's shader from the program bound at that stage. */
     uint32_t st0 = pixel_override ? DkStage_Fragment : compute ? DkStage_Compute : 0;
@@ -6613,12 +6547,14 @@ static void emit_bindings_impl(DkCmdBuf cb, NvnReplayState *rs, bool compute, ui
             } else if (bank == O2N_PACK_CBUF_OWN) {
                 e = (DkBufExtents){s->c1_gpu, s->c1_size};
             } else if (bank == 0) {
-                e = c0_stage(cb, rs, st, ns);
+                e = cs_snapshot ? (DkBufExtents){cs_snapshot + CS_C0_OFFSET, C0_CS_SIZE}
+                                : c0_stage(cb, rs, st, ns);
             } else if (bank == O2N_PACK_CBUF_C2) {
-                e = c2_stage(cb, rs, st, ns);
+                e = cs_snapshot ? (DkBufExtents){cs_snapshot + CS_C2_OFFSET, C2_SIZE}
+                                : c2_stage(cb, rs, st, ns);
             } else if (bank == O2N_PACK_CBUF_PUSH) {
-                e = c24_snapshot ? (DkBufExtents){c24_snapshot, C24_SIZE}
-                                 : c24_stage(cb, rs, compute);
+                e = cs_snapshot ? (DkBufExtents){cs_snapshot, C24_SIZE}
+                                : c24_stage(cb, rs, compute);
             }
             if (e.addr && e.size) {
                 bind_ubo(cb, want, st, s->cbuf[k].binding, e);
@@ -6761,7 +6697,35 @@ static void flush_bindings(NvnQueueHost *q, bool compute)
 #define BIG_SLICES 16u
 #define BIG_SLICE (16u << 10) /* one dispatch's commands, bindings included */
 #define BIG_CMDMEM (BIG_SLICES * BIG_SLICE)
-#define BIG_MEM (BIG_CMDMEM + BIG_SLICES * C24_SIZE)
+#define BIG_MEM (BIG_CMDMEM + BIG_SLICES * CS_SNAPSHOT_SIZE)
+_Static_assert(BIG_MEM % DK_MEMBLOCK_ALIGNMENT == 0 &&
+                   CS_SNAPSHOT_SIZE % DK_UNIFORM_BUF_ALIGNMENT == 0,
+               "auxiliary compute constant alignment");
+
+/* big_dispatch waits for the slice fence before writing. No edits to the
+   game queue's pending ranges or the direct grid it last bound. */
+static void cs_snapshot_write(uint8_t *dst, const NvnReplayState *rs, const NvnShader *cs,
+                              const uint32_t groups[3])
+{
+    if (reads_bank(cs, O2N_PACK_CBUF_PUSH))
+        memcpy(dst, &rs->mesh_push[1], C24_SIZE);
+    if (reads_bank(cs, 0)) {
+        uint8_t *c0 = dst + CS_C0_OFFSET;
+        memset(c0, 0, C0_CS_SIZE);
+        memcpy(c0 + C0_CS_GROUPS, groups, sizeof(rs->cs_groups));
+        uint32_t rows[C0_SSBO_SLOTS][4];
+        ssbo_rows(rs, NVN_STAGE_COMPUTE, rows);
+        memcpy(c0 + k_c0_ssbo[DkStage_Compute], rows, sizeof(rows));
+    }
+    if (reads_bank(cs, O2N_PACK_CBUF_C2)) {
+        uint8_t *c2 = dst + CS_C2_OFFSET;
+        memset(c2, 0, C2_SIZE);
+        for (uint32_t off = 0; off < O2N_PACK_C2_END; off += 8) {
+            uint32_t v = c2_word(rs, NVN_STAGE_COMPUTE, off);
+            memcpy(c2 + off, &v, sizeof(v));
+        }
+    }
+}
 
 static uint64_t g_presents_seen; /* the game's presents so far (pass_present) */
 
@@ -6994,16 +6958,9 @@ static bool big_dispatch(NvnQueueHost *q, const NvnShader *cs, const uint32_t gr
     /* The auxiliary high-scratch queue owns independent caches. */
     dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache);
     dkCmdBufBindShaders(cb, DkStageFlag_Compute, &sh, 1);
-    DkGpuAddr c24_snapshot = 0;
-    if (reads_bank(cs, O2N_PACK_CBUF_PUSH)) {
-        /* Use memory owned by this queue until the dispatch's slice retires.
-           On a failed submit this memory is quarantined with the commands. */
-        uint32_t off = BIG_CMDMEM + si * C24_SIZE;
-        memcpy((uint8_t *)dkMemBlockGetCpuAddr(b->mem) + off, &rs->mesh_push[1], C24_SIZE);
-        c24_snapshot = dkMemBlockGetGpuAddr(b->mem) + off;
-        dkCmdBufBarrier(cb, DkBarrier_None, DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache);
-    }
-    emit_bindings_impl(cb, rs, true, NVN_MAX_QUEUES, NULL, c24_snapshot);
+    uint32_t off = BIG_CMDMEM + si * CS_SNAPSHOT_SIZE;
+    cs_snapshot_write((uint8_t *)dkMemBlockGetCpuAddr(b->mem) + off, rs, cs, groups);
+    emit_bindings_impl(cb, rs, true, NVN_MAX_QUEUES, NULL, dkMemBlockGetGpuAddr(b->mem) + off);
     uint32_t pred_reset = compute_predicate_begin(rs, cb);
     dkCmdBufDispatchCompute(cb, groups[0], groups[1], groups[2]);
     engine_predicate_end(cb, pred_reset);
@@ -12807,9 +12764,6 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             g_bisect_left_out++;
             break;
         }
-        if (c0_cs_groups(cs, r->words)) {
-            rs->dirty |= NVN_DIRTY_COMPUTE;
-        }
         if (cs && cs->scratch > q->scratch) {
             oq_big();
             if (big_dispatch(q, cs, r->words)) {
@@ -12818,6 +12772,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
                 q->skipped_draws++;
             }
             break;
+        }
+        if (c0_cs_groups(rs, cs, r->words)) {
+            rs->dirty |= NVN_DIRTY_COMPUTE;
         }
         if (!mesh_restore_compute(q, cs)) {
             q->skipped_draws++;
@@ -13161,7 +13118,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
             q->skipped_draws++;
             break;
         }
-        if (c0_cs_groups(cs, NULL)) {
+        if (c0_cs_groups(rs, cs, NULL)) {
             rs->dirty |= NVN_DIRTY_COMPUTE;
         }
         if (!mesh_restore_compute(q, cs)) {
@@ -13173,7 +13130,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         }
         compute_order_cs(q, cs ? cs->key : 0);
         if (cs && reads_bank(cs, 0)) {
-            c0_cs_copy_groups(cb, r->addr);
+            c0_cs_copy_groups(cb, rs, r->addr);
         }
         bool oq = oq_start(q, cs ? cs->key : 0);
         uint32_t pred_reset = compute_predicate_begin(rs, cb);
@@ -14644,11 +14601,6 @@ static uint32_t device_reset(void)
         dkMemBlockDestroy(g_dummy_mem);
         g_dummy_mem = NULL;
     }
-    if (g_c0_ring) {
-        dkMemBlockDestroy(g_c0_ring);
-        g_c0_ring = NULL;
-    }
-    g_c0_cs_slot = 0;
     if (g_support) {
         dkMemBlockDestroy(g_support);
         g_support = NULL;

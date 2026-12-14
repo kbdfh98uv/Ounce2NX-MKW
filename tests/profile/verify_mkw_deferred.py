@@ -117,6 +117,43 @@ class Probe:
                     assert struct.unpack_from("<I", ring, 8)[0] == base + first * 8
                     assert struct.unpack_from(f"<{count}Q", ring, 12) == tuple(values)
 
+    def compute(self):
+        # MAIN passes independent X/Y/Z dimensions in the direct path.
+        # The indirect path passes a 64-bit GPU address, possibly 4 mod 8.
+        # Leave it unmapped so that a CPU load would fail this test.
+        self.begin()
+        self.run(SDK + 0x691130, CMD, 5, 6, 7)
+        self.run(SDK + 0x6912F0, CMD, 0x1234567804)
+        assert self.get(CMD + 0x28) == CTRL + 32
+        assert self.get(CTRL) & 0xFF == 0x0F
+        assert struct.unpack("<III", self.cpu.mem_read(CTRL + 4, 12)) == (5, 6, 7)
+        assert self.get(CTRL + 16) & 0xFF == 0x10
+        assert self.get(CTRL + 24) == 0x1234567804
+
+        # The two MAIN push sites use selector zero and 16/32 stack bytes.
+        # Confirm the original command buffers retain those bytes even if the
+        # caller immediately reuses its stack. Also exercise a partial block.
+        for selector, offset in ((0, 0), (3, 8)):
+            data = bytes(range(32))
+            self.begin()
+            self.put(CMD, RING, RING + 4096)
+            self.cpu.mem_write(VALUES, data)
+            self.run(SDK + 0x67AE40, CMD, selector, offset, 16, VALUES)
+            self.cpu.mem_write(VALUES, bytes(32))
+            assert self.get(CMD) == RING + 24
+            assert self.get(RING) >> 32 == selector | offset << 8
+            assert self.cpu.mem_read(RING + 8, 16) == data[:16]
+
+            self.begin()
+            self.cpu.mem_write(VALUES, data)
+            self.run(SDK + 0x67B3A0, CMD, selector, offset, 32, VALUES)
+            self.cpu.mem_write(VALUES, bytes(32))
+            assert (
+                self.get(CTRL) & 0xFFFFFFFF
+                == 0x24 | selector << 8 | (offset // 4) << 16 | 8 << 24
+            )
+            assert self.cpu.mem_read(CTRL + 4, 32) == data
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
@@ -126,6 +163,10 @@ if __name__ == "__main__":
     probe = Probe(parser.parse_args().exefs)
     probe.wrapper()
     probe.records()
+    probe.compute()
+    print(
+        "PASS direct and indirect dispatch records, graphics and compute immediate constants"
+    )
     print(
         "PASS original MAIN SDK and inline routes, four SDK encoders, 20 submissions to scratch RAM"
     )

@@ -131,6 +131,7 @@ jobs:
           test -f "$deko_header"
           export O2N_DEKO_INCLUDE="$(dirname "$deko_header")"
           python3 tests/profile/test_mkw_deferred.py
+          python3 tests/profile/test_mkw_compute_banks.py
           python3 tests/shaders/test_mesh_binding_completion.py
           python3 tests/shaders/test_mesh_restore.py
           python3 tests/shaders/test_mesh_nvn.py

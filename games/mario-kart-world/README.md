@@ -57,7 +57,7 @@ python3 -I tools/shaders/o2n_shbuild.py --profile games/mario-kart-world --pack 
 
 Retain failed.txt and extraction counters privately; review the actual NDSR member. Do not discard errors or substitute the isolated mesh fragment pack for the complete conventional pack.
 
-Recompile the conventional shaders after updating UAM. Repacking existing DKSH alone cannot change generated code. The current writer preserves bank 24 bindings. Use the corresponding runtime for NVN2 graphics and compute push constants. Deferred push methods still need implementation and the immediate path still needs a console run.
+Recompile the conventional shaders after updating UAM. Repacking existing DKSH alone cannot change generated code. The current writer preserves bank 24 bindings. Use the corresponding runtime for NVN2 graphics and compute push constants. The [deferred texture and image bindings](../../docs/mkw/research/nvn-deferred-handles.md) and [queue-local compute constants](../../docs/mkw/research/compute-constants.md) use the same pack format. Deferred buffer ranges and deferred push methods still need implementation. Hardware behavior remains unverified.
 
 Add `--hmma-candidates` to the same shader build to retry compute shaders that hit UAM's TGSI temporary limit. Check `<private-work>/hmma-candidates/candidates.json` for the candidate hashes and resource usage. The experimental DKSH files stay outside the conventional pack pending numerical validation on Maxwell.
 
