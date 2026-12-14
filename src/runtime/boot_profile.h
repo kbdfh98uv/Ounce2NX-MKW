@@ -49,6 +49,23 @@ static const char *boot_profile_error(const BootProfile *profile, const O2nGameI
         gi->gpu_pool_share_kib != profile->share_kib) {
         return "game.ini memory or GPU pool settings differ from the boot profile";
     }
+    /* These settings live outside patch[] and the cave. They can install
+       additional hooks, change memory visibility or suppress real work
+       even with an identical patch digest. Keep passive logging available. */
+    if (gi->game_log_count || gi->probe_count || gi->has_present_gate ||
+        gi->has_scene_gpu_time || gi->scene_site_count) {
+        return "game.ini adds hooks or scene patches outside the boot profile";
+    }
+    if (gi->nvn_discard_pool || gi->bisect_n || gi->shader_swap_count ||
+        gi->shader_depth_off_count || gi->romfs_hide_count) {
+        return "game.ini overrides resources, shaders or draws outside the boot profile";
+    }
+    if (gi->cached_pools != O2N_CACHED_POOLS_UNCACHED || gi->async_submit_off ||
+        gi->barrier_l2 != O2N_BARRIER_L2_OFF || gi->tiled_cache != O2N_TILED_CACHE_OFF ||
+        gi->bind_cache != O2N_BIND_CACHE_OFF || gi->clear_skip != O2N_CLEAR_SKIP_ON ||
+        gi->timestamps != O2N_TS_NS) {
+        return "game.ini GPU cache, submission or timing differs from the boot profile";
+    }
     O2nSha256 hash;
     uint8_t digest[32];
     o2n_sha256_init(&hash);

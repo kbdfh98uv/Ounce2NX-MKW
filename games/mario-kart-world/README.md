@@ -109,6 +109,8 @@ The installer is staged at `switch/ounce2nx/install/Mario Kart World.nsp`. The m
 
 For this revision, the `boot profile: update 917504` line confirms the selected five build IDs, 15 patches and 96 cave words matched before loading. Check the subsequent module loading and RomFS results separately. The supervisor's `threads: sampled` and `threads: highest observed` lines report live application counts at sampling times. A burst can end between observations. Successful creation totals include threads that may already have exited.
 
+The launcher also checks for [extra effects outside the patch table](../../docs/mkw/research/tenth-boot-readiness.md#extra-effects-outside-the-patch-table). In particular, `nvn_discard_pool` and `gpu_bisect` can remove textures or draws from a run. If the launcher reports extra hooks, resource overrides or a GPU policy mismatch, preserve the old INI outside the active games directory and regenerate it from the matching profile. Passive stall logging and the system clock selection remain available.
+
 ## Install a conventional shader pack
 
 Use the existing full-dump [shader build commands](#first-real-boot-guarded-experimental-loader-probe). Put the generated pack's absolute path in the ignored `games/mario-kart-world/local.ini` as `shader_pack = /path/to/private-pack/shaders.pack`. Stage the runtime and pack together for the next physical run. The pack command transfers the shader files associated with that path.

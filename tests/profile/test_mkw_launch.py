@@ -85,6 +85,49 @@ class Launch(unittest.TestCase):
         self.config.write_bytes(self.ini + b"handheld_clocks = system\n# local comment\n")
         self.check()
 
+    def test_extra_effects_outside_the_patch_table(self):
+        for message, lines in (
+            ("adds hooks", (
+                "game_log = main+0x20 0xd503201f",
+                "probe = main+0x20 0xd503201f",
+                "present_gate = main+0x20 0x390002a8 w8 max2",
+                "scene_gpu_time = main+0x20 0x9e220000 x0",
+                "scene_size = main+0x20 0xbd400101 0x1e2e1001 dyn",
+            )),
+            ("overrides resources", (
+                "nvn_discard_pool = 1",
+                "gpu_bisect = 0123456789abcdef",
+                "shader_swap = 0123456789abcdef 1123456789abcdef",
+                "shader_depth_off = 0123456789abcdef",
+                "romfs_hide = test",
+            )),
+            ("GPU cache", (
+                "gpu_cached_pools = cached",
+                "gpu_async_submit = off",
+                "gpu_barrier_l2 = alternate",
+                "gpu_tiled_cache = on",
+                "gpu_bind_cache = on",
+                "gpu_clear_skip = off",
+                "gpu_timestamps = raw",
+            )),
+        ):
+            for line in lines:
+                with self.subTest(line=line):
+                    self.config.write_bytes(self.ini + (line + "\n").encode())
+                    self.check(message)
+
+    def test_passive_logging_and_explicit_gpu_defaults(self):
+        self.config.write_bytes(self.ini + b"""stall_samples = 30 90
+gpu_cached_pools = uncached
+gpu_async_submit = on
+gpu_barrier_l2 = off
+gpu_tiled_cache = off
+gpu_bind_cache = off
+gpu_clear_skip = on
+gpu_timestamps = ns
+""")
+        self.check()
+
     def test_wrong_update_missing_module_and_parked_copy(self):
         other = self.update.with_name("917505")
         (other / "romfs").mkdir(parents=True)

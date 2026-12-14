@@ -82,6 +82,26 @@ and system-clock INIs. It refused run nine's INI and each of the three
 mutations above. The RomFS directory was a placeholder for path discovery.
 This test does not read game assets or launch the guest.
 
+### Extra effects outside the patch table
+
+With the original five modules and an unchanged patch table, the previous
+launcher accepted a diagnostic pool discard, draw bisection, cached GPU
+pools and extra entry hooks. Passing this check did not mean a later hook
+would match an instruction. It did mean that a pool discard or draw filter
+could invalidate a memory or first-frame measurement without changing
+the patch digest. There is no evidence these settings caused run nine.
+
+The reviewed profile now rejects extra code hooks and scene sites, hidden
+resources, shader replacements, depth overrides, discarded pools and draw
+filters. It also checks the GPU cache policies, submission mode, clear
+optimization and timestamp units used by the reference profile. Regression
+tests cover 17 individual changes and accept explicit defaults, passive
+stall logging and system clocks. Other titles are unaffected. Separate
+settings files, overlays, the shader pack and the contents of the RomFS
+still require independent checks.
+
+### Measuring the thread budget
+
 The supervisor samples the application's real thread count when it observes
 new guest creation requests or failures and once more at stop. The
 `threads: highest observed` line is a lower bound on peak occupancy.
