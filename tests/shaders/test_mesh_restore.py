@@ -23,6 +23,7 @@ class MeshRestore(unittest.TestCase):
         names = (
             "static inline void render_predicate_begin(",
             "static bool mesh_observe(void *ctx,DkCmdBuf cb,unsigned phase,bool primitive)\n{",
+            "static void shader_visibility(",
             "static void mesh_invalidate_compute(",
             "static void mesh_clear_slots(",
             "static bool mesh_restore_graphics(",

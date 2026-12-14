@@ -50,11 +50,12 @@ REPLAY = r'''
 typedef int DkCmdBuf;
 typedef int DkIdxFormat;
 typedef int DkPrimitive;
-typedef struct { unsigned q, cb, rs; } NvnQueueHost;
+typedef struct { unsigned q, cb, rs, skipped_draws; } NvnQueueHost;
 typedef struct { int mem; } QueueBlock;
 static struct { NvnQueueHost queues[1]; } g_nvn;
 static struct { QueueBlock stg; } g_rings[1];
-static uint32_t staged_count, gpu_count, draw_count;
+static uint32_t gpu_count, draw_count, staged[16384], args[24], copy_bytes;
+static uint64_t copy_source;
 static unsigned progress;
 static uint64_t expected_args, draws[3];
 static bool gpu_error;
@@ -63,36 +64,41 @@ enum { DkBarrier_Full = 1 };
 static bool indirect_buffer_mapped(uint64_t address, uint64_t size)
 {
     if (address == 0x2000) return size == 4;
-    if (address == 0x3000) return size == 2;
+    if (address >= 0x3000) return address < 0x3100 && size <= 0x3100-address;
     assert(address == 0x1000);
     return size == expected_args;
 }
 static bool queue_block(QueueBlock *b, uint64_t n, const char *label, bool *grown)
 {
     (void)label;
-    assert(progress == 0 && n == 4);
+    assert(progress == 0 && n == 65536);
     *grown = b->mem == 0;
     b->mem = 1;
     return true;
 }
-static void tc_flush(int cb, unsigned *rs) { (void)cb; (void)rs; assert(progress++ == 0); }
+static void tc_flush(int cb, unsigned *rs) { (void)cb; (void)rs; assert(progress++ % 7 == 0); }
 static void dkCmdBufBarrier(int cb, int scope, int flags)
 {
     (void)cb;
-    assert(scope == DkBarrier_Full && flags == 0 && (progress == 1 || progress == 3));
+    assert(scope == DkBarrier_Full && flags == 0 && (progress % 7 == 1 || progress % 7 == 3));
     progress++;
 }
 static uint64_t dkMemBlockGetGpuAddr(int mem) { assert(mem == 1); return 0x4000; }
 static void dkCmdBufCopyBuffer(int cb, uint64_t src, uint64_t dst, uint32_t n)
 {
     (void)cb;
-    assert(progress++ == 2 && src == 0x2000 && dst == 0x4000 && n == 4);
+    assert(progress++ % 7 == 2 && dst == 0x4000);
+    if (src == 0x2000) assert(n == 4);
+    else assert((src == 0x1000 && n <= sizeof args) || (src == 0x11000 && n == 20));
+    copy_source=src;
+    copy_bytes=n;
 }
-static void ring_submit(NvnQueueHost *q) { (void)q; assert(progress++ == 4); }
-static void dkQueueWaitIdle(int q) { (void)q; assert(progress++ == 5); staged_count = gpu_count; }
-static void ring_begin(NvnQueueHost *q) { (void)q; assert(progress++ == 6); }
+static void ring_submit(NvnQueueHost *q) { (void)q; assert(progress++ % 7 == 4); }
+static void dkQueueWaitIdle(int q) { (void)q; assert(progress++ % 7 == 5); if (copy_source == 0x2000) staged[0] = gpu_count;
+    else memcpy(staged, args, copy_bytes); }
+static void ring_begin(NvnQueueHost *q) { (void)q; assert(progress++ % 7 == 6); }
 static bool dkQueueIsInErrorState(int q) { (void)q; return gpu_error; }
-static void *dkMemBlockGetCpuAddr(int mem) { assert(progress == 7 && mem == 1); return &staged_count; }
+static void *dkMemBlockGetCpuAddr(int mem) { assert(progress % 7 == 0 && mem == 1); return staged; }
 static bool draw_ready(NvnQueueHost *q) { (void)q; return true; }
 static void dkCmdBufBindIdxBuffer(int cb, int it, uint64_t addr)
 {
@@ -131,18 +137,36 @@ int main(void)
     assert(cmd.records == 2);
 
     /* The count is only visible after the GPU-to-staging copy retires. */
+    for (int i=0;i<3;i++) {
+        args[i*8]=3; args[i*8+1]=2; args[i*8+2]=i*3;
+        args[i*8+3]=(uint32_t)-1; /* valid signed base vertex */
+    }
     gpu_count = 5;
     expected_args = 84;
     multi_draw_count(&g_nvn.queues[0], &cmd.r);
-    assert(progress == 7 && draw_count == 3 && draws[2] == 0x1040);
+    assert(progress == 14 && draw_count == 3 && draws[2] == 0x4040);
 
     progress = draw_count = 0;
     gpu_count = 2;
     expected_args = 52;
     multi_draw_count(&g_nvn.queues[0], &cmd.r);
-    assert(progress == 7 && draw_count == 2 && draws[1] == 0x1020);
+    assert(progress == 14 && draw_count == 2 && draws[1] == 0x4020);
 
     progress = draw_count = 0;
+    args[0] = 0x3f800000; /* 1.0f in the index count, as in PR #1 */
+    multi_draw_count(&g_nvn.queues[0], &cmd.r);
+    assert(progress==14 && draw_count==1 && draws[0]==0x4020);
+    assert(g_nvn.queues[0].skipped_draws==1);
+    progress=draw_count=0;
+    args[0]=0; /* legitimate zero, no range read or error */
+    multi_draw_count(&g_nvn.queues[0], &cmd.r);
+    assert(draw_count==1 && g_nvn.queues[0].skipped_draws==1);
+    progress=draw_count=0;
+    args[0]=3; cmd.r.stride=65536; expected_args=65556;
+    multi_draw_count(&g_nvn.queues[0], &cmd.r);
+    assert(progress==21 && draw_count==2 && draws[1]==0x4000);
+    cmd.r.stride=32;
+    progress=draw_count=0;
     expected_args = 16; /* first record fits, full live span fails */
     multi_draw_count(&g_nvn.queues[0], &cmd.r);
     assert(progress == 7 && draw_count == 0);

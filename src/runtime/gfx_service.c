@@ -322,6 +322,7 @@ static void service_main(void *arg)
             o2n_gate_park();
         }
         bool overlay = g_o2n_gfx.nvn_window && g_o2n_gfx.overlay;
+        bool poll = overlay || o2n_nvn_probe_pending();
         uint32_t bell = o2n_gfx_bell();
         uint64_t a[2];
         uint32_t seq;
@@ -335,12 +336,12 @@ static void service_main(void *arg)
         } else if (op != O2N_GFX_OP_NONE) {
             o2n_gfx_serve_done(serve(op, a)); /* the queue ran dry meanwhile */
         } else {
-            if (!o2n_gfx_wait_bell(bell, overlay ? NVN_IDLE_NS : UINT64_MAX) && overlay) {
+            if (!o2n_gfx_wait_bell(bell, poll ? NVN_IDLE_NS : UINT64_MAX) && poll) {
                 o2n_nvn_idle();
             }
             continue;
         }
-        if (overlay && !o2n_nv_resource_stopped()) {
+        if (poll && !o2n_nv_resource_stopped()) {
             o2n_nvn_idle(); /* a busy service thread must not hide a stall */
         }
     }

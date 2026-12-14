@@ -25,8 +25,11 @@ typedef struct {
     unsigned used, acquired, release_pending;
     int32_t ntex, next;
     unsigned tex[NVN_WINDOW_TEXTURES], tex_gen[NVN_WINDOW_TEXTURES];
+    uint64_t color_draws[NVN_WINDOW_TEXTURES];
     DkFence release[NVN_WINDOW_TEXTURES];
 } NvnWinHost;
+typedef struct { unsigned tex; } Color;
+typedef struct { unsigned ncolor; Color color[8]; } RecRenderTargets;
 typedef struct { unsigned op; uint64_t a[5]; } NvnCall;
 static struct {
     NvnWinHost wins[NVN_MAX_WINDOWS];
@@ -60,6 +63,15 @@ int main(void)
     textures[0] = (NvnTexHost){.used = 1, .gen = 5};
     textures[1] = (NvnTexHost){.used = 1, .gen = 6};
     textures[2] = (NvnTexHost){.used = 1, .gen = 7};
+    /* One draw, two live window images. No double counting, recycled
+       texture slots and offscreen targets cannot create frame evidence. */
+    RecRenderTargets rt={4,{{1},{1},{2},{7}}};
+    probe_count_draw(&rt);
+    assert(w->color_draws[0]==1 && w->color_draws[1]==1 && !w->color_draws[2]);
+    textures[0].gen++;
+    probe_count_draw(&rt);
+    textures[0].gen--;
+    assert(w->color_draws[0]==1 && w->color_draws[1]==2);
     NvnSyncHost *s = &g_nvn.syncs[0];
     *s = (NvnSyncHost){.used = 1};
     NvnCall c = {.a = {1, 3, 1, 99}};
@@ -115,11 +127,12 @@ class WindowAcquire(unittest.TestCase):
         private = (ROOT / 'src/runtime/nvn_priv.h').read_text()
         retry = re.search(r'^#define NVN_WIN_ACQUIRE_RETRY .+$', private, re.M)[0]
         source = re.search(r'^static NvnTexHost \*window_source\(.*?^}', runtime, re.M | re.S)[0]
+        count = re.search(r'^static void probe_count_draw\(.*?^}', runtime, re.M | re.S)[0]
         acquire = re.search(r'^static uint32_t win_acquire\(.*?^}', runtime, re.M | re.S)[0]
         with tempfile.TemporaryDirectory() as tmp:
             test = Path(tmp) / 'window.c'
             binary = test.with_suffix('')
-            test.write_text('\n'.join((HEADER, retry, source, acquire, CASES)))
+            test.write_text('\n'.join((HEADER, retry, source, count, acquire, CASES)))
             subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-O2', '-Wall', '-Wextra',
                             '-Werror', '-Iinclude', str(test), '-o', str(binary)],
                            cwd=ROOT, check=True)

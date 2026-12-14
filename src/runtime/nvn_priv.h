@@ -726,6 +726,7 @@ typedef struct {
     bool cs_open;
     uint32_t cs_bits;
     uint32_t native_video_ver;
+    uint32_t shader_generation; /* code visible to this queue */
     uint64_t cs_keys[8]; /* the open stretch's distinct compute shaders (the first 8) */
     uint8_t cs_nkeys;
 } NvnQueueHost;
@@ -741,6 +742,7 @@ typedef struct {
     int32_t ntex;
     uint32_t tex[NVN_WINDOW_TEXTURES]; /* texture slots */
     uint32_t tex_gen[NVN_WINDOW_TEXTURES];
+    uint64_t color_draws[NVN_WINDOW_TEXTURES]; /* service thread, diagnostic only */
     int32_t next;
     uint32_t acquired;       /* textures owned by the guest or a present in progress */
     uint32_t release_pending; /* release fences recorded by presentation */
@@ -872,6 +874,7 @@ typedef struct {
 typedef struct {
     NvnCall c;
     uint64_t handles[NVN_POST_HANDLES];
+    uint64_t control[512]; /* 256 KiB across 64 slots, synchronous overflow */
     O2nMbDeferred mesh_deferred; /* bounded, no per-submit allocation */
 } NvnPostEntry;
 typedef struct {

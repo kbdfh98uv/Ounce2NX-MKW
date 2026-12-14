@@ -16,6 +16,7 @@
  */
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "o2n/cpuload.h"
@@ -210,6 +211,10 @@ void o2n_gate_log_backtrace(int level, uint64_t fp);
 /* True if every page of [addr, addr + size) is mapped readable
    (svcQueryMemory). Safe on any thread. */
 bool o2n_gate_readable(uint64_t addr, uint64_t size);
+/* Command storage can cross reclaimed zero pages. Recheck after re-mapping. */
+bool o2n_gate_command_readable(uint64_t addr, uint64_t size);
+/* Flush only resident spans, for a nonempty range inside the lazy heap. */
+uint32_t o2n_gate_flush_lazy(uint64_t addr, uint64_t size, void (*clean)(void *, size_t));
 /* Mapped readable and writable over the whole range. */
 bool o2n_gate_writable(uint64_t addr, uint64_t size);
 

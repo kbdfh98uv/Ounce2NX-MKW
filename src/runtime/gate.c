@@ -18,6 +18,7 @@
 #include "o2n/commit.h"
 #include "o2n/commit_boot.h"
 #include "o2n/giveback.h"
+#include "o2n/nvn_cmd.h"
 #include "o2n/util.h"
 
 #define RC_NOT_IMPLEMENTED 0x4201u /* kernel NotImplemented */
@@ -308,6 +309,41 @@ static bool mapped_with(uint64_t addr, uint64_t size, u32 perm)
 bool o2n_gate_readable(uint64_t addr, uint64_t size)
 {
     return mapped_with(addr, size, Perm_R);
+}
+
+/* Whole-pool flushes can span hundreds of MiB of untouched pages (PR #1).
+   Walk the kernel mappings, including holes within a partially reclaimed
+   chunk. Keep the real result of every kernel flush and query. */
+uint32_t o2n_gate_flush_lazy(uint64_t addr, uint64_t size, void (*clean)(void *, size_t))
+{
+    if (!size || size > UINT64_MAX - addr || !o2n_commit_inside(&g_o2n_commit, addr) ||
+        !o2n_commit_inside(&g_o2n_commit, addr + size - 1)) return RC_INVALID_MEMORY_REGION;
+    uint64_t end = addr + size;
+    uint64_t skipped = 0;
+    while (addr < end) {
+        MemoryInfo mi;
+        u32 page;
+        uint32_t rc = svcQueryMemory(&mi, &page, addr);
+        if (rc) return rc;
+        if (mi.addr > addr || addr - mi.addr >= mi.size) return RC_INVALID_CURRENT_MEMORY;
+        uint64_t n = mi.size - (addr - mi.addr);
+        if (n > end - addr) n = end - addr;
+        if (mi.type == MemType_Unmapped) {
+            skipped += n;
+        } else if (clean) {
+            if (!(mi.perm & Perm_R)) return RC_INVALID_CURRENT_MEMORY;
+            clean((void *)(uintptr_t)addr, n);
+        } else {
+            rc = svcFlushDataCache((void *)(uintptr_t)addr, n);
+            if (rc) return rc;
+        }
+        addr += n;
+    }
+    static uint32_t reports;
+    if (skipped >= (8ull << 20) && __atomic_fetch_add(&reports, 1, __ATOMIC_RELAXED) < 8)
+        O2N_INFO("lazy: %s cache maintenance %lu MiB, %lu MiB unmapped",
+                 clean ? "NVN" : "SVC", (unsigned long)(size >> 20), (unsigned long)(skipped >> 20));
+    return 0;
 }
 
 bool o2n_gate_writable(uint64_t addr, uint64_t size)
@@ -803,6 +839,29 @@ static uint32_t g_lazy_fail_logged, g_lazy_missed_logged[0x80];
 static const O2nGbOps k_gate_gb_ops = {o2n_commit_svc_unmap, o2n_commit_svc_map,
                                        o2n_safe_all_zero};
 static uint32_t g_gb_fail_logged;
+
+/* PR #1, runs 111 and 114. Only restore the same zero-backed regions a
+   CPU read could fault in. Never interpret discarded data as an end marker.
+   One attempt, no locks or waiting for reclaim while the post lock is held. */
+bool o2n_gate_command_readable(uint64_t addr, uint64_t size)
+{
+    if (!addr || addr >= (1ull << 47) || !size || size > (1ull << 47) - addr) return false;
+    if (o2n_gate_readable(addr, size)) return true;
+    if (size > O2N_NVN_PIECE_MAX) return false;
+    if (o2n_commit_inside(&g_o2n_commit, addr) &&
+        o2n_commit_inside(&g_o2n_commit, addr + size - 1)) {
+        if (o2n_commit_range(&g_o2n_commit, addr, size)) return false;
+    } else {
+        if (!__atomic_load_n(&g_o2n_gb.bits, __ATOMIC_ACQUIRE) || !g_o2n_gb.dropped ||
+            o2n_gb_drop_check(&g_o2n_gb, addr, size)) return false;
+        for (uint64_t c = addr & ~(O2N_GB_CHUNK - 1); c < addr + size; c += O2N_GB_CHUNK) {
+            if (o2n_gb_is_out(&g_o2n_gb, c) &&
+                o2n_gb_is_lost(&g_o2n_gb_keep, &g_o2n_gb, c)) return false;
+        }
+        if (o2n_gb_back(&g_o2n_gb, addr, size, &k_gate_gb_ops)) return false;
+    }
+    return o2n_gate_readable(addr, size);
+}
 
 static uint32_t gb_ahead(uint64_t addr, uint64_t size, uint32_t svc)
 {
@@ -1484,7 +1543,11 @@ static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in, Infl
         o2n_gate_park();
     }
 
-    if (g_o2n_gate.lazy) {
+    bool sparse_flush = n == 0x2B && g_o2n_gate.lazy && in[1] &&
+                        in[1] <= UINT64_MAX - in[0] &&
+                        o2n_commit_inside(&g_o2n_commit, in[0]) &&
+                        o2n_commit_inside(&g_o2n_commit, in[0] + in[1] - 1);
+    if (g_o2n_gate.lazy && !sparse_flush) {
         lazy_args(n, r);
     }
 
@@ -1876,6 +1939,14 @@ static void dispatch(O2nGateFrame *f, uint64_t game_fp, const uint64_t *in, Infl
             __atomic_store_n(&g_o2n_hid_shmem, 0, __ATOMIC_RELEASE); /* before the unmap */
         }
         o2n_svc_invoke(r, n);
+        break;
+    case 0x2B: /* FlushDataCache */
+        if (sparse_flush) {
+            r[0] = o2n_gate_flush_lazy(in[0], in[1], NULL);
+            note = "(resident cache lines)";
+        } else {
+            o2n_svc_invoke(r, n);
+        }
         break;
     case 0x2C: /* MapPhysicalMemory(addr, size) */
     case 0x2D: /* UnmapPhysicalMemory(addr, size) */

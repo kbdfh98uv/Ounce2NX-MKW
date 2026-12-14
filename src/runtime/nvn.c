@@ -38,6 +38,7 @@
 #include "o2n/nvn_state.h"
 #include "o2n/nvn_vmap.h"
 #include "o2n/gate.h"
+#include "o2n/giveback.h"
 #include "o2n/livesize.h"
 #include "o2n/pgate.h"
 #include "o2n/util.h"
@@ -490,7 +491,9 @@ static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
         post_lock(&p->lock);
     }
     NvnPostEntry *e = &p->e[p->head % NVN_POST_SLOTS];
-    if (c->op == NC_SUBMIT && !mesh_deferred_snapshot(&e->mesh_deferred, h, n)) {
+    if (c->op == NC_SUBMIT &&
+        (!o2n_nvn_cmd_snapshot(e->handles, h, n, e->control, O2N_ARRAY_SIZE(e->control)) ||
+         !mesh_deferred_snapshot(&e->mesh_deferred, e->handles, n))) {
         /* The existing synchronous fallback reads deferred values before
            returning to the game. Never publish a partial snapshot. */
         post_unlock(&p->lock);
@@ -498,9 +501,6 @@ static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
         return false;
     }
     e->c = *c;
-    for (uint32_t i = 0; i < n; i++) {
-        e->handles[i] = h[i];
-    }
     if (c->op == NC_QUEUE_FENCE) {
         uint32_t s = (uint32_t)c->a[1];
         __atomic_add_fetch(&g_nvn.syncs[s - 1].posted, 1, __ATOMIC_RELEASE);
@@ -937,10 +937,27 @@ static void cache_flush(const NvnPool *p, int64_t off, size_t n)
         (uint64_t)off >= h->size || !n) {
         return; /* no CPU memory (a virtual pool) or nothing cached */
     }
-    if ((uint64_t)off + n > h->size) {
-        n = (size_t)(h->size - (uint64_t)off);
+    if (n > h->size - (uint64_t)off) n = h->size - (uint64_t)off;
+    uint64_t a = (uintptr_t)(h->cpu + off);
+    if (n > UINT64_MAX - a) return;
+    uint64_t end = a + n;
+    if (o2n_commit_inside(&g_o2n_commit, a) && o2n_commit_inside(&g_o2n_commit, end - 1)) {
+        /* Keep small descriptor updates cheap when the whole chunk is live. */
+        if (n <= 4096 - (a & 4095) && o2n_commit_mapped(&g_o2n_commit, a) &&
+            !o2n_commit_has_holes(&g_o2n_commit, a)) {
+            dcache_flush((void *)(uintptr_t)a, n);
+            return;
+        }
+        uint32_t rc = o2n_gate_flush_lazy(a, n, dcache_flush);
+        if (rc) ONCE("NVN: pool cache flush failed 0x%x", rc);
+        return;
     }
-    dcache_flush(h->cpu + off, n);
+    while (a < end) {
+        uint64_t step = O2N_GB_CHUNK - (a & (O2N_GB_CHUNK - 1));
+        if (step > end - a) step = end - a;
+        if (!o2n_nvn_gb_out(a)) dcache_flush((void *)(uintptr_t)a, step);
+        a += step;
+    }
 }
 
 /* --- watched textures: how their data arrives (diagnostic) --------------------
@@ -2565,6 +2582,11 @@ static void nvnQueueSubmitCommands(NvnQueue *q, int n, const uint64_t *h)
 {
     FIRST("nvnQueueSubmitCommands");
     if (!queue_ok(q) || n <= 0 || !h) {
+        return;
+    }
+    if (((uintptr_t)h & 7) || !o2n_nvn_read_span((uintptr_t)h, (uint64_t)n * 8)) {
+        ONCE("NVN: unreadable submit handle array");
+        o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, 0, (uintptr_t)h, n, "NVN submit array");
         return;
     }
     q->submits++;
@@ -5004,7 +5026,7 @@ static bool nvnCommandBufferInitialize(O2nNvnCmd *c, void *d)
 static void nvnCommandBufferFinalize(O2nNvnCmd *c)
 {
     if (c->drops) {
-        O2N_ERR("NVN: a command buffer dropped %u record(s) for lack of memory", c->drops);
+        ONCE("NVN: command buffer finalized with %u recording errors", c->drops);
     }
     c->magic = 0;
 }
@@ -5051,7 +5073,10 @@ static uint64_t nvnCommandBufferEndRecording(O2nNvnCmd *c)
 {
     uint64_t h = o2n_nvn_cmd_end(c);
     if (!h) {
-        ONCE("NVN: recording invalid or not active; no partial handle published");
+        static uint32_t reports;
+        if (__atomic_fetch_add(&reports, 1, __ATOMIC_RELAXED) < 12)
+            O2N_ERR("NVN: invalid recording, flags 0x%x op %u size %u, failures %u",
+                    c->drop_why, c->drop_op, c->drop_size, c->drops);
     }
     return h;
 }
@@ -6609,6 +6634,7 @@ static bool nvnEventInitialize(NvnEvent *e, const NvnEventBuilder *b)
     FIRST("nvnEventInitialize");
     o2n_memset(e, 0, sizeof(*e));
     if (!b || !b->pool || b->pool->magic != NVN_POOL_MAGIC || b->off < 0 || !b->pool->mem ||
+        (((uintptr_t)b->pool->mem + (uint64_t)b->off) & 3) ||
         (uint64_t)b->off + 4 > b->pool->size) {
         ONCE("NVN: an event without valid storage; not initialized");
         return false;
@@ -6638,7 +6664,9 @@ static uint32_t nvnEventGetValue(const NvnEvent *e)
     if (!p) {
         return 0;
     }
-    cache_flush(e->pool, e->off, 4); /* lines cached before the GPU wrote */
+    /* Guest pool flags may differ from the CPU mapping. Always maintain
+       the event line, including for guest CPU-uncached pools (PR #1). */
+    dcache_flush((void *)p, sizeof(*p));
     return __atomic_load_n(p, __ATOMIC_ACQUIRE);
 }
 
@@ -6651,11 +6679,12 @@ static void nvnEventSignal(NvnEvent *e, int mode, uint32_t value)
         return;
     }
     if (mode == 1) {
+        dcache_flush((void *)p, sizeof(*p));
         __atomic_fetch_add(p, value, __ATOMIC_RELEASE);
     } else {
         __atomic_store_n(p, value, __ATOMIC_RELEASE);
     }
-    cache_flush(e->pool, e->off, 4);
+    dcache_flush((void *)p, sizeof(*p));
 }
 
 /* --- more texture calls ---------------------------------------------------------------- */

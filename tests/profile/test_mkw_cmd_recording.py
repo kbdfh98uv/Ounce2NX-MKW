@@ -11,6 +11,10 @@ C = r'''
 #include <string.h>
 #include "o2n/nvn_cmd.h"
 
+static uintptr_t guard;
+static bool readable(uint64_t a,uint64_t n) {
+    return !(a<=guard && guard-a<n);
+}
 typedef struct { uint64_t cmd[8], ctl[8]; unsigned calls; } Extra;
 static void refill(void *buf,int event,size_t min,void *data) {
     O2nNvnCmd *c=buf;
@@ -52,11 +56,16 @@ int main(void) {
     o2n_nvn_cmd_begin(&c);put(&c,1);
     assert(!o2n_nvn_cmd_put(&c,2,8));assert(!o2n_nvn_cmd_end(&c));
     assert(c.drops && !c.recording);
+    assert(c.drop_why==O2N_NVN_DROP_COMMAND && c.drop_op==2 && c.drop_size==16);
     /* Missing control memory when closing the final piece. */
     o2n_nvn_cmd_add_command(&c,a,64);
     o2n_nvn_cmd_add_control(&c,b,8);
     o2n_nvn_cmd_begin(&c);put(&c,1);
     assert(!o2n_nvn_cmd_end(&c));
+    assert(c.drop_why==O2N_NVN_DROP_CONTROL);
+    o2n_nvn_cmd_begin(&c);
+    assert(!o2n_nvn_cmd_put(&c,100,65536));
+    assert(!o2n_nvn_cmd_end(&c) && c.drop_why==O2N_NVN_DROP_LARGE && c.drop_size==65535);
     /* Normal refill, then valid linked recording with both commands. */
     Extra e={0};o2n_nvn_cmd_set_callback(&c,refill);
     o2n_nvn_cmd_set_callback_data(&c,&e);
@@ -66,6 +75,33 @@ int main(void) {
     uint64_t h=o2n_nvn_cmd_end(&c);assert(h && e.calls==2);
     seen=0;o2n_nvn_cmd_walk(h,visit,&seen,&w);
     assert(!w.bad && w.links==1 && seen==2);
+    /* Queuing owns the control tables. Both original control buffers can
+       be overwritten before service, leaving both payloads live. */
+    o2n_nvn_readable=readable;
+    uint64_t handles[]={valid,h}, frozen[2], storage[5];
+    assert(!o2n_nvn_cmd_snapshot(frozen,handles,2,storage,4));
+    assert(o2n_nvn_cmd_snapshot(frozen,handles,2,storage,5));
+    assert(!c.drop_why);
+    memset(b,0,sizeof b);memset(e.ctl,0,sizeof e.ctl);
+    for(int i=0;i<2;i++) {
+        seen=0;o2n_nvn_cmd_walk(frozen[i],visit,&seen,&w);
+        assert(!w.bad && !w.links && seen==2);
+    }
+    guard=(uintptr_t)cmd+12;
+    seen=0;o2n_nvn_cmd_walk(frozen[0],visit,&seen,&w);
+    assert(w.bad==4 && seen==0);
+    guard=(uintptr_t)ctl;
+    assert(!o2n_nvn_cmd_snapshot(frozen,handles,2,storage,5));
+    o2n_nvn_cmd_walk(valid,0,0,&w);assert(w.bad==4);
+    guard=0;
+    uint64_t cycle[2], loop=(uintptr_t)cycle;
+    cycle[0]=(2ull<<62)|((loop+8)>>3);cycle[1]=(2ull<<62)|(loop>>3);
+    assert(!o2n_nvn_cmd_snapshot(frozen,&loop,1,storage,5));
+    o2n_nvn_cmd_walk(loop,0,0,&w);assert(w.bad==3 && w.links<=4);
+    o2n_nvn_cmd_begin(&c);
+    assert(!o2n_nvn_cmd_call(&c,loop));assert(!o2n_nvn_cmd_end(&c));
+    cycle[0]=1ull<<62;
+    assert(!o2n_nvn_cmd_snapshot(frozen,&loop,1,storage,5));
     o2n_nvn_cmd_set_callback(&c,0);
     /* Failed CallCommands must poison even a previously recorded prefix. */
     o2n_nvn_cmd_add_command(&c,a,64);

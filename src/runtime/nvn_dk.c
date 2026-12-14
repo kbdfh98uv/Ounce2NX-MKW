@@ -1550,6 +1550,17 @@ static void sh_table_reset(void)
     g_sh_table_n = 0;
 }
 
+/* PR #1: code is uploaded by the CPU, but a channel can still hold
+   instructions from the previous occupant. All three functions run on
+   the graphics service thread. Track visibility per queue, not per bind. */
+static uint32_t g_shader_generation;
+static void shader_visibility(NvnQueueHost *q)
+{
+    if (q->shader_generation == g_shader_generation) return;
+    dkCmdBufBarrier(q->cb, DkBarrier_Full, DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache);
+    q->shader_generation = g_shader_generation;
+}
+
 static NvnShader *load_shader(uint64_t key)
 {
     NvnShader *kept = sh_kept(key);
@@ -1670,6 +1681,7 @@ static NvnShader *load_shader(uint64_t key)
         free(buf);
         return NULL;
     }
+    ++g_shader_generation;
     s->dk_stage = pe->dk_stage;
     s->scratch = scratch;
     s->key = key;
@@ -5823,6 +5835,7 @@ static uint32_t queue_init(uint32_t slot, uint32_t flags)
     qm.commandMemorySize = main_taken ? SMALL_QUEUE_CMDMEM : QUEUE_CMDMEM;
     qm.flushThreshold = qm.commandMemorySize;
     q->q = q->cb ? dkQueueCreate(&qm) : NULL;
+    q->shader_generation = 0;
     q->scratch = q->q ? scratch : 0;
     q->main = q->q && !main_taken;
     if (q->q) {
@@ -6186,6 +6199,9 @@ static uint32_t g_tc_mode; /* gpu_tiled_cache, below */
 
 void o2n_nvn_set_async_submit(bool on)
 {
+    /* Called at boot before self-tests or guest threads. Checks every
+       contiguous readable region, including pieces crossing VM boundaries. */
+    o2n_nvn_readable = o2n_gate_command_readable;
     __atomic_store_n(&g_nvn_post.on, on ? 1u : 0u, __ATOMIC_RELEASE);
 }
 
@@ -6975,6 +6991,8 @@ static bool big_dispatch(NvnQueueHost *q, const NvnShader *cs, const uint32_t gr
         dkCmdBufBindSamplerDescriptorSet(cb, rs->samp_pool[0], (uint32_t)rs->samp_pool[1]);
     }
     const DkShader *sh = &cs->shader;
+    /* The auxiliary high-scratch queue owns independent caches. */
+    dkCmdBufBarrier(cb, DkBarrier_Full, DkInvalidateFlags_Shader | DkInvalidateFlags_L2Cache);
     dkCmdBufBindShaders(cb, DkStageFlag_Compute, &sh, 1);
     DkGpuAddr c24_snapshot = 0;
     if (reads_bank(cs, O2N_PACK_CBUF_PUSH)) {
@@ -7116,6 +7134,7 @@ static bool mesh_restore_graphics(NvnQueueHost *q)
             if (s->scratch > q->scratch) return false;
             sh[n++] = &s->shader;
         }
+        shader_visibility(q);
         dkCmdBufBindShaders(q->cb, mask, sh, n);
         o2n_mr_bound(r, mask);
     }
@@ -7133,6 +7152,7 @@ static bool mesh_restore_compute(NvnQueueHost *q,const NvnShader *cs)
     if (!cs || cs->scratch > q->scratch) return false;
     mesh_invalidate_compute(q);
     const DkShader *sh = &cs->shader;
+    shader_visibility(q);
     dkCmdBufBindShaders(q->cb, DkStageFlag_Compute, &sh, 1);
     o2n_mr_bound(r, O2N_MR_COMPUTE);
     q->rs.dirty |= NVN_DIRTY_COMPUTE;
@@ -7286,6 +7306,7 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
     }
     if (pixel) o2n_mn_set(&rs->mesh_selection, O2N_MN_PIXEL, pixel_key, pixel_key != 0);
     if (mask) {
+        shader_visibility(q);
         dkCmdBufBindShaders(q->cb, mask, sh, n);
         /* Vertex cannot be unbound and compute requires one real shader. */
         uint32_t restored = mask;
@@ -7345,6 +7366,7 @@ static NvnShader *mesh_pixel_shader(NvnQueueHost *q,const O2nMpProgram *p)
     if(!s||s->dk_stage!=DkStage_Fragment||s->scratch>q->scratch||s->ntex||s->nimg||s->nc2tex||
        (s->nsbuf&&g_sbuf_nfix)||reads_bank(s,O2N_PACK_CBUF_C2))return NULL;
     if(reads_bank(s,O2N_PACK_CBUF_OWN)&&!s->c1_gpu&&!c1_upload(s,prog->c1[i],prog->c1n[i]))return NULL;
+    shader_visibility(q);
     const unsigned ns=1; /* existing NVN fragment resource stage */
     for(unsigned k=0;k<s->ncbuf;k++){
         unsigned bank=s->cbuf[k].slot;
@@ -10968,7 +10990,7 @@ static void multi_draw_count(NvnQueueHost *q, const RecMultiDraw *r)
     }
     QueueBlock *staging = &g_rings[q - g_nvn.queues].stg;
     bool grown;
-    if (!queue_block(staging, 4, "multi-draw count readback", &grown)) {
+    if (!queue_block(staging, 65536, "multi-draw count/arguments", &grown)) {
         return;
     }
     tc_flush(q->cb, &q->rs);
@@ -10998,12 +11020,46 @@ static void multi_draw_count(NvnQueueHost *q, const RecMultiDraw *r)
         ONCE("NVN: multi-draw arguments or index base are not in mapped buffers");
         return;
     }
-    DkCmdBuf cb = q->cb;
+    /* PR #1 found old data in indirect arguments after a failed channel.
+       Read bounded batches in queue order, even from GPU-only buffers.
+       Check the actual index interval instead of guessing a maximum count.
+       Replay the checked copy. The barrier orders its next reuse after all
+       preceding draws, including across a large batch's staging boundary. */
+    uint32_t width = idx ? 20 : 16;
+    uint32_t batch = 1 + (65536 - width) / stride;
+    uint64_t base = dkMemBlockGetGpuAddr(staging->mem);
     for (uint32_t i = 0; i < n; i++) {
-        if (!draw_ready(q)) {
-            break;
+        uint32_t slot = i % batch;
+        if (!slot) {
+            uint32_t take = n - i < batch ? n - i : batch;
+            uint32_t size = (take - 1) * stride + width;
+            tc_flush(q->cb, &q->rs);
+            dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+            dkCmdBufCopyBuffer(q->cb, r->indirect + (uint64_t)i * stride, base, size);
+            dkCmdBufBarrier(q->cb, DkBarrier_Full, 0);
+            ring_submit(q);
+            dkQueueWaitIdle(q->q);
+            ring_begin(q);
+            if (dkQueueIsInErrorState(q->q)) {
+                ONCE("NVN: multi-draw argument readback failed");
+                return;
+            }
         }
-        uint64_t a = r->indirect + (uint64_t)i * stride;
+        uint32_t w[5];
+        memcpy(w, (const uint8_t *)dkMemBlockGetCpuAddr(staging->mem) + slot * stride, width);
+        if (!w[0] || !w[1]) continue; /* zero vertices/indices or instances */
+        uint64_t last = (uint64_t)w[2] + w[0];
+        if (last > (1ull << 32) ||
+            (idx && !indirect_buffer_mapped(r->ib + ((uint64_t)w[2] << r->type),
+                                            (uint64_t)w[0] << r->type))) {
+            ONCE("NVN: invalid multi-draw %u of %u, first=%u count=%u instances=%u",
+                 i, n, w[2], w[0], w[1]);
+            q->skipped_draws++;
+            continue;
+        }
+        if (!draw_ready(q)) break;
+        DkCmdBuf cb = q->cb;
+        uint64_t a = base + slot * stride;
         if (idx) {
             dkCmdBufBindIdxBuffer(cb, (DkIdxFormat)r->type, r->ib);
             render_predicate_begin(q);
@@ -11021,15 +11077,18 @@ static void event_op(NvnQueueHost *q, const RecEvent *r)
 {
     DkMemBlock mb;
     uint32_t off;
-    if (!gpu_block(r->gpu, 4, &mb, &off)) {
-        ONCE("NVN: an event's memory at 0x%lx is in no GPU block; its signals and waits are "
-             "skipped",
-             (unsigned long)r->gpu);
+    if ((r->gpu & 3) || !gpu_block(r->gpu, 4, &mb, &off)) {
+        ONCE("NVN: event address 0x%lx is unaligned or unmapped", (unsigned long)r->gpu);
+        o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, r->gpu, 0, "NVN event mapping");
         return;
     }
     DkVariable v;
     dkVariableInitialize(&v, mb, off);
     if (r->wait) {
+        /* Publish a possible host write before the hardware starts polling.
+           Use the exact backing block, even for a subrange of a pool. */
+        uint8_t *cpu = dkMemBlockGetCpuAddr(mb);
+        if (cpu) armDCacheFlush(cpu + off, 4);
         /* NVNeventWaitMode: 0 equal, 1 greater or equal (with wrap). */
         dkCmdBufWaitVariable(q->cb, &v, r->mode ? DkVarCompareOp_Sequential : DkVarCompareOp_Equal,
                              r->value);
@@ -11040,6 +11099,7 @@ static void event_op(NvnQueueHost *q, const RecEvent *r)
                             : r->loc == 1 ? DkPipelinePos_Rasterizer
                                           : DkPipelinePos_Bottom;
         dkCmdBufSignalVariable(q->cb, &v, r->mode ? DkVarOp_Add : DkVarOp_Set, r->value, pos);
+        dkCmdBufBarrier(q->cb, DkBarrier_None, DkInvalidateFlags_L2Cache);
     }
 }
 
@@ -13235,6 +13295,19 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
     if (!q->q) {
         return k_fail;
     }
+    /* A synchronous fallback may still have a linked guest list. Check
+       the complete batch before emitting even its first GPU command. */
+    if (!mesh_deferred) {
+        for (uint32_t i = 0; i < n; ++i) {
+            O2nNvnWalk w;
+            o2n_nvn_cmd_walk(handles[i], NULL, NULL, &w);
+            if (w.bad) {
+                o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, w.bad_at, w.bad,
+                                   "NVN invalid synchronous list");
+                return k_fail;
+            }
+        }
+    }
     q->rs.mesh_deferred = mesh_deferred;
     q->rs.mesh_deferred_cursor = 0;
     q->rs.unshown = (flags & NVN_SUBMIT_UNSHOWN) != 0;
@@ -13263,6 +13336,7 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
     g_split[slot - 1].n = 0;
     g_split[slot - 1].on = true;
     g_split[slot - 1].timed = timed;
+    bool broken = false;
     const uint64_t rp_t0 = armGetSystemTick(), rp_r0 = q->records;
     for (uint32_t i = 0; i < n; i++) {
         O2nNvnWalk w;
@@ -13270,6 +13344,10 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
         if (w.bad) {
             O2N_ERR("NVN: command buffer 0x%lx: list broken (%d) at 0x%lx after %u records",
                     (unsigned long)handles[i], w.bad, (unsigned long)w.bad_at, w.records);
+            o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, w.bad_at, w.bad,
+                               "NVN invalid replay list");
+            broken = true;
+            break;
         }
     }
     {
@@ -13292,12 +13370,12 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
     cs_submit_edge();
     ring_submit(q);
     if (q->submits <= 3 || (q->submits & (q->submits - 1)) == 0) {
-        O2N_INFO("NVN: queue %u submit %lu: %lu records, %lu draws, %lu skipped (no shader) so "
+        O2N_INFO("NVN: queue %u submit %lu: %lu records, %lu draws, %lu skipped so "
                  "far; %u deko3d errors",
                  slot, (unsigned long)q->submits, (unsigned long)q->records,
                  (unsigned long)q->draws, (unsigned long)q->skipped_draws, g_dk_errors);
     }
-    return 0;
+    return broken ? k_fail : 0;
 }
 
 /* --- windows ------------------------------------------------------------------------- */
@@ -13348,6 +13426,7 @@ static uint32_t win_init(uint32_t slot)
     w->acquired = 0;
     w->release_pending = 0;
     w->presents = 0;
+    memset(w->color_draws, 0, sizeof(w->color_draws));
     for (int32_t i = 0; i < w->ntex; i++) {
         const NvnTexHost *t = nvn_tex_host(w->tex[i]);
         if (!t || !t->used || t->fini) {
@@ -13534,6 +13613,26 @@ static DkFence g_probe_fence;
 static bool g_probe_armed, g_probe_failed;
 static uint64_t g_probe_present;
 static uint32_t g_probe_tslot, g_probe_format;
+static uint64_t g_probe_draws;
+
+/* As in PR #1, separate commands targeting the guest window from compute,
+   clears, copies and the runtime overlay. Predication can still suppress
+   fragments. Only report the count next to a fenced source readback. */
+static void probe_count_draw(const RecRenderTargets *r)
+{
+    for (uint32_t i = 0; i < NVN_MAX_WINDOWS; ++i) {
+        NvnWinHost *w = &g_nvn.wins[i];
+        if (!w->sc) continue;
+        for (int32_t k = 0; k < w->ntex && k < NVN_WINDOW_TEXTURES; ++k) {
+            for (uint32_t j = 0; j < r->ncolor && j < 8; ++j) {
+                if (r->color[j].tex == w->tex[k] && window_source(w, k)) {
+                    ++w->color_draws[k];
+                    break;
+                }
+            }
+        }
+    }
+}
 
 static bool pass_frame(uint64_t after_present);
 
@@ -13566,6 +13665,7 @@ static void probe_read(void)
     g_probe_grid_armed = false;
     const volatile uint8_t *g = (const volatile uint8_t *)dkMemBlockGetCpuAddr(g_probe_grid);
     uint32_t lit = 0, unwritten = 0, x0 = GRID_W, x1 = 0, y0 = GRID_H, y1 = 0, top = 0;
+    uint32_t first = 0, valid = 0, different = 0;
     for (uint32_t y = 0; y < GRID_H; y++) {
         for (uint32_t x = 0; x < GRID_W; x++) {
             uint32_t v = *(const volatile uint32_t *)(g + (y * GRID_W + x) * GRID_STRIDE);
@@ -13573,6 +13673,8 @@ static void probe_read(void)
                 unwritten++;
                 continue;
             }
+            if (!valid++) first = v;
+            if ((first ^ v) & 0x00FFFFFFu) ++different;
             /* The first three bytes (RGB for RGBA8): not black. */
             if (v & 0x00FFFFFFu) {
                 lit++;
@@ -13586,6 +13688,11 @@ static void probe_read(void)
             }
         }
     }
+    O2N_INFO("NVN: present %lu window slot %u, %lu color draws issued since window init, "
+             "%u/%u valid source samples, %u differ from first (low 24 bits)",
+             (unsigned long)g_probe_present, g_probe_tslot, (unsigned long)g_probe_draws,
+             valid, GRID_W * GRID_H, different);
+    if (!valid) return;
     if (lit) {
         O2N_INFO("NVN: present %lu: the game picture has %u of %u grid samples not black (columns "
                  "%u-%u, rows %u-%u of %ux%u; brightest %08x)%s",
@@ -14310,6 +14417,7 @@ static bool present_frame(NvnQueueHost *q, NvnWinHost *w, uint32_t idx, uint64_t
     bisect_record(q, &dv, w);
     if (!stall_ms) {
         probe_read();
+        if (!g_probe_armed) g_probe_draws = w->color_draws[idx];
         probe_record(q, &dv, w->width, w->height, w->height - OVL_H + 4, t,
                      tslot, w->presents + 1);
         shot_write();
@@ -14387,8 +14495,16 @@ static uint32_t present(uint32_t qslot, uint32_t wslot, uint32_t idx)
     return 0;
 }
 
+bool o2n_nvn_probe_pending(void)
+{
+    return g_probe_armed && __atomic_load_n(&g_nvn.device_up, __ATOMIC_ACQUIRE);
+}
+
 void o2n_nvn_idle(void)
 {
+    /* A single present can be the last before a stall. Poll without
+       waiting for another present or requiring the overlay. */
+    if (o2n_nvn_probe_pending()) probe_read();
     if (!g_o2n_gfx.overlay || !g_ovl.have_last || g_ovl.failed ||
         !__atomic_load_n(&g_nvn.device_up, __ATOMIC_ACQUIRE)) {
         return;
@@ -14922,6 +15038,7 @@ static void ds_draw(NvnQueueHost *q, uint64_t vs, uint64_t ps);
 
 static void fp_draw(NvnQueueHost *q, bool use_shaders)
 {
+    probe_count_draw(&q->rs.last_rt);
     if (!fp_queue(q)) {
         return;
     }

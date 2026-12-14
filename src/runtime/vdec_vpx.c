@@ -31,6 +31,9 @@
 static const char *const k_codec[] = {"VP8", "VP9", "H.264", "AV1"};
 
 static Thread g_worker;
+/* PR #1: the codec may outlive the load phase. Budget it at boot,
+   before the deferred worker is published to any decoder. */
+static unsigned g_vpx_threads = O2N_VPX_THREADS;
 static vpx_codec_ctx_t g_vpx[VD_MAX_DEC];
 static bool g_vpx_on[VD_MAX_DEC];
 static O2nVpxFbSet g_fbs[VD_MAX_DEC];
@@ -152,9 +155,9 @@ static void codec_close(uint32_t k)
 static bool codec_open(VdDec *d, uint32_t k)
 {
     const char *name = k_codec[d->codec];
-    unsigned threads = O2N_VPX_THREADS;
+    unsigned threads = g_vpx_threads;
     u64 handle = 0;
-    if (R_SUCCEEDED(svcGetInfo(&handle, InfoType_ResourceLimit, INVALID_HANDLE, 0)) && handle) {
+    if (threads > 1 && R_SUCCEEDED(svcGetInfo(&handle, InfoType_ResourceLimit, INVALID_HANDLE, 0)) && handle) {
         s64 current = -1, limit = -1;
         svcGetResourceLimitCurrentValue(&current, (Handle)handle, LimitableResource_Threads);
         svcGetResourceLimitLimitValue(&limit, (Handle)handle, LimitableResource_Threads);
@@ -186,7 +189,7 @@ static bool codec_open(VdDec *d, uint32_t k)
                     "is used",
                     d->key & 0xff, vpx_codec_err_to_string(e));
         }
-        vpx_codec_control(&g_vpx[k], VP9D_SET_ROW_MT, 1);
+        vpx_codec_control(&g_vpx[k], VP9D_SET_ROW_MT, threads > 1);
         vpx_codec_control(&g_vpx[k], VP9D_SET_LOOP_FILTER_OPT, 1);
     }
     g_vpx_on[k] = true;
@@ -465,13 +468,14 @@ bool o2n_vdec_start(void)
     if (ok) {
         O2N_INFO("vdec: nn::codec decoder worker up (priority 0x%x, cores 0x%x, %d libvpx "
                  "threads); picture conversion self-test %s",
-                 WORKER_PRIO, WORKER_CORES, O2N_VPX_THREADS, bad ? "FAILED" : "ok");
+                 WORKER_PRIO, WORKER_CORES, g_vpx_threads, bad ? "FAILED" : "ok");
     }
     return ok;
 }
 
-void o2n_vdec_defer(void)
+void o2n_vdec_defer(bool single_thread)
 {
+    g_vpx_threads = single_thread ? 1 : O2N_VPX_THREADS;
     __atomic_store_n(&g_vd.worker_want, VD_WORKER_DEFERRED, __ATOMIC_RELEASE);
     O2N_INFO("vdec: decoder worker deferred until first use");
 }

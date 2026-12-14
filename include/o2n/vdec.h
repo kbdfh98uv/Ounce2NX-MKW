@@ -62,7 +62,7 @@ void o2n_vdec_set_sdk(const O2nVdecSdk *sdk);
 /* Boot, launcher thread, outside virtmemLock: starts the decoder's worker.
    Without it every decoder the game makes fails (logged). */
 bool o2n_vdec_start(void);
-void o2n_vdec_defer(void);
+void o2n_vdec_defer(bool single_thread);
 void o2n_vdec_tick(void);
 /* Native decoder image metadata and referenced picture snapshot. */
 bool o2n_vdec_native_info(uint32_t handle, uint16_t *w, uint16_t *h);

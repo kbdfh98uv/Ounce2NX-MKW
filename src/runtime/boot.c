@@ -1903,7 +1903,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
         o2n_movie_start();
     }
     if (vdec_hooks > 0) {
-        o2n_vdec_defer();
+        o2n_vdec_defer(worker_affinity);
     }
     for (uint32_t m = 0; m < g_b.lay.count; m++) {
         const O2nModuleLayout *ml = &g_b.lay.mod[m];

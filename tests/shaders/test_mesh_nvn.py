@@ -22,7 +22,8 @@ class NvnIntegration(unittest.TestCase):
         # Compile actual API recorders and the original call/copy walker.
         (p/'rec.h').write_text(rec)
         dk=(ROOT/'src/runtime/nvn_dk.c').read_text()
-        (p/'bind.h').write_text(dk[dk.index('static uint32_t nvn_stage_mask_to_dk('):dk.index('/* Lazy discovery and replay preflight.')])
+        (p/'bind.h').write_text(function(dk, 'shader_visibility')+'\n'+
+            dk[dk.index('static uint32_t nvn_stage_mask_to_dk('):dk.index('/* Lazy discovery and replay preflight.')])
         cls.exe=p/'mesh-nvn'
         subprocess.run(['cc','-std=c99','-Wall','-Wextra','-Werror','-O2','-Iinclude','-I'+str(p),
                         'tests/shaders/mesh_nvn_mock.c','src/common/mesh_nvn.c','src/common/mesh_pack.c',

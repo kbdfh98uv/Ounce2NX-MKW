@@ -16,7 +16,7 @@ typedef struct {
     uint32_t dirty;
     NvnShader *programs[DkStage_MaxGraphics];
 } NvnReplayState;
-typedef struct { DkQueue q; DkCmdBuf cb; NvnReplayState rs; uint32_t scratch; } NvnQueueHost;
+typedef struct { DkQueue q; DkCmdBuf cb; NvnReplayState rs; uint32_t scratch, shader_generation; } NvnQueueHost;
 static struct { NvnQueueHost queues[2]; } g_nvn;
 static struct { uint32_t sbuf_m; } g_bc[2][DkStage_MaxGraphics];
 static struct { unsigned state; DkQueue queue; unsigned stream; } g_mesh_gpu;
@@ -50,6 +50,12 @@ void dkCmdBufBindStorageBuffers(DkCmdBuf cb,DkStage st,uint32_t first,const DkBu
 void dkCmdBufBindUniformBuffers(DkCmdBuf cb,DkStage st,uint32_t first,const DkBufExtents *v,uint32_t n) {
     assert(cb==g_nvn.queues[0].cb&&st==DkStage_Compute&&first+n<=16);
     zeroes(v,n);zero_ubo|=((1u<<n)-1u)<<first;
+}
+static uint32_t g_shader_generation=1, visibility_calls;
+void dkCmdBufBarrier(DkCmdBuf cb,DkBarrier mode,uint32_t flags) {
+    assert(cb==g_nvn.queues[0].cb && mode==DkBarrier_Full);
+    assert(flags==(DkInvalidateFlags_Shader|DkInvalidateFlags_L2Cache));
+    visibility_calls++;
 }
 #include "restore_hooks.h"
 
@@ -90,8 +96,10 @@ int main(void) {
     assert(mesh_restore_graphics(q)&&shader_calls==1&&restart_calls==2);
     assert(!mesh_restore_compute(q,NULL)&&shader_calls==1);
     cs.scratch=513;assert(!mesh_restore_compute(q,&cs)&&shader_calls==1);
+    assert(visibility_calls==1);
+    g_shader_generation++;
     cs.scratch=0;assert(mesh_restore_compute(q,&cs)&&shader_calls==2&&last_mask==32&&last_n==1);
-    assert(invalidate_calls==1&&!g_mesh_gpu.stream);
+    assert(invalidate_calls==1&&!g_mesh_gpu.stream && visibility_calls==2);
     assert(mesh_restore_compute(q,&cs)&&shader_calls==2);
     mesh_clear_slots(q->cb,DkStage_Vertex,true,0x8007);
     mesh_clear_slots(q->cb,DkStage_Compute,false,0x3f);

@@ -39,6 +39,11 @@
 #define O2N_NVN_PIECE_MAX (((1ull << 18) - 1) * 8)
 #define O2N_NVN_REC_MAX 0x10000u /* largest record, header included */
 
+enum {
+    O2N_NVN_DROP_IDLE = 1, O2N_NVN_DROP_LARGE = 2, O2N_NVN_DROP_COMMAND = 4,
+    O2N_NVN_DROP_CONTROL = 8, O2N_NVN_DROP_LIST = 16, O2N_NVN_DROP_SPAN = 32
+};
+
 typedef void (*O2nNvnMemCb)(void *cmdbuf, int event, size_t min_size, void *data);
 
 typedef struct {
@@ -62,8 +67,11 @@ typedef struct {
     uint64_t pending;    /* 0x78 a closed piece not yet written into control memory */
     int64_t copy_row;    /* 0x80 SetCopyRowStride: command buffer state */
     int64_t copy_image;  /* 0x88 SetCopyImageStride */
-    uint32_t drops;      /* 0x90 records dropped for lack of memory */
+    uint32_t drops;      /* 0x90 failed recording operations */
     uint32_t cb_depth;   /* 0x94 inside the game's memory callback */
+    uint32_t drop_op;    /* 0x98 first offending opcode (0 for list operations) */
+    uint16_t drop_size;  /* bytes including header, saturated */
+    uint16_t drop_why;   /* accumulated O2N_NVN_DROP_* reasons */
 } O2nNvnCmd;
 
 _Static_assert(offsetof(O2nNvnCmd, game10) == 0x10, "game-owned bytes");
@@ -102,7 +110,7 @@ typedef struct {
     uint32_t records;
     uint32_t pieces;
     uint32_t links;
-    int bad;            /* 0, or why the walk stopped: 1 bad entry, 2 bad record, 3 too long */
+    int bad;            /* 0, or why the walk stopped: 1 bad entry, 2 bad record, 3 too long, 4 unreadable */
     uint64_t bad_at;    /* address of the bad entry or record */
 } O2nNvnWalk;
 
@@ -117,6 +125,22 @@ void o2n_nvn_cmd_walk(uint64_t handle, O2nNvnRecFn fn, void *ctx, O2nNvnWalk *ou
 /* Entries in one list before the walk gives up (a cycle in bad memory). */
 #define O2N_NVN_WALK_MAX_ENTRIES (1u << 22)
 
+/* Installed once before starting the guest. Host tests can supply a synthetic
+   mapping. Never trust a cached mapping across calls or use a GPU address
+   as an unchecked CPU pointer. */
+typedef bool (*O2nNvnReadable)(uint64_t addr, uint64_t len);
+extern O2nNvnReadable o2n_nvn_readable;
+static inline bool o2n_nvn_read_span(uint64_t a, uint64_t n)
+{
+    return a && a < (1ull << 47) && n && n <= (1ull << 47) - a &&
+           (!o2n_nvn_readable || o2n_nvn_readable(a, n));
+}
+
+/* Capture control descriptors, including terminators, into the queue
+   entry. False requests synchronous replay before the submitter returns. */
+bool o2n_nvn_cmd_snapshot(uint64_t *handles, const uint64_t *src, uint32_t count,
+                          uint64_t *data, uint32_t room);
+
 /* o2n_nvn_cmd_walk inlined into its caller: with fn a static function the
    compiler inlines too, a record costs no call (the service thread's replay,
    nvn_dk.c replay_list). */
@@ -126,6 +150,7 @@ o2n_nvn_cmd_walk_inline(uint64_t handle, O2nNvnRecFn fn, void *ctx, O2nNvnWalk *
     O2nNvnWalk w = {0};
     const uint64_t *e = (const uint64_t *)(uintptr_t)handle;
     uint32_t steps = 0;
+    const uint64_t *anchor = NULL;
     if (!e || ((uintptr_t)e & 7) || (handle >> 47)) {
         w.bad = 1;
         w.bad_at = handle;
@@ -133,9 +158,17 @@ o2n_nvn_cmd_walk_inline(uint64_t handle, O2nNvnRecFn fn, void *ctx, O2nNvnWalk *
         return;
     }
     while (e) {
-        if (++steps > O2N_NVN_WALK_MAX_ENTRIES) {
+        /* Brent's cycle detection avoids repeated mapping queries on
+           corrupt links without limiting the length of a valid chain. */
+        if (e == anchor || ++steps > O2N_NVN_WALK_MAX_ENTRIES) {
             w.bad = 3;
             w.bad_at = (uint64_t)(uintptr_t)e;
+            break;
+        }
+        if ((steps & (steps - 1)) == 0) anchor = e;
+        if (!o2n_nvn_read_span((uintptr_t)e, 8)) {
+            w.bad = 4;
+            w.bad_at = (uintptr_t)e;
             break;
         }
         uint64_t v = *e;
@@ -164,6 +197,11 @@ o2n_nvn_cmd_walk_inline(uint64_t handle, O2nNvnRecFn fn, void *ctx, O2nNvnWalk *
         if (!addr || !len || len > (1ull << 47) - (uintptr_t)addr) {
             w.bad = 1;
             w.bad_at = (uint64_t)(uintptr_t)e;
+            break;
+        }
+        if (!o2n_nvn_read_span((uintptr_t)addr, len)) {
+            w.bad = 4;
+            w.bad_at = (uintptr_t)addr;
             break;
         }
         w.pieces++;

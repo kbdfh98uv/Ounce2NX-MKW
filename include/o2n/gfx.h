@@ -285,6 +285,8 @@ uint32_t o2n_nvn_window_flush(void *ctx);
    game has not presented for a second, presents its last picture again with
    the status strip and a stall banner. Cheap when there is nothing to do. */
 void o2n_nvn_idle(void);
+/* Service thread only. A present readback is waiting on a real GPU fence. */
+bool o2n_nvn_probe_pending(void);
 /* The graphics service thread's handle (0 before it starts). */
 uint32_t o2n_gfx_service_handle(void);
 
