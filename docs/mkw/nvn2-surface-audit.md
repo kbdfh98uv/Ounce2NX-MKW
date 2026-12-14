@@ -24,7 +24,7 @@ The combined getter is indexed at SDK RVA 0x662120; split getters at 0x662130 an
 
 ## Outstanding
 
-The remaining missing route is `nvnCommandBufferConvertCooperativeVectorMatrix`. The two device-level matrix helpers have exact-build CPU [forwarding](research/native-cpu-nvn.md). Texture and sampler [descriptor-table writes](research/native-descriptor-write.md) accept recognized Maxwell descriptors. Arbitrary Ampere and GPU-generated descriptor payloads still require translation. Eight commands are explicitly unsupported: seven Transform Feedback operations and `SetProgramSubroutines`. `DrawTexture`, conditional compute and conditional copies have Maxwell replay paths awaiting physical qualification. Deferred binding, mesh replay and media require effective-call and lifetime evidence. [Conditional replay](research/conditional-engines.md)
+The remaining missing route is `nvnCommandBufferConvertCooperativeVectorMatrix`. The two device-level matrix helpers have exact-build CPU [forwarding](research/native-cpu-nvn.md). Texture and sampler [descriptor-table writes](research/native-descriptor-write.md) accept recognized Maxwell descriptors. Arbitrary Ampere and GPU-generated descriptor payloads still require translation. Eight commands are explicitly unsupported: seven Transform Feedback operations and `SetProgramSubroutines`. `DrawTexture`, conditional compute and conditional copies have Maxwell replay paths awaiting physical qualification. [Deferred handle arrays](research/nvn-deferred-handles.md) now have submit-time capture and conventional replay. Deferred buffer ranges, deferred push constants, mesh replay and media still require evidence. [Conditional replay](research/conditional-engines.md)
 
 ## Reproduction with private catalog
 

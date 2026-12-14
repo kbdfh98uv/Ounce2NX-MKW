@@ -1,0 +1,131 @@
+"""Exercise MKW 917504's own deferred handle encoder and the SDK submit path.
+
+Pass the owner's ExeFS. Only the public behavior and synthetic values are
+checked. No game code is saved. The queue points to ordinary scratch RAM.
+"""
+
+import argparse
+import struct
+import sys
+from pathlib import Path
+
+import unicorn as uc
+from unicorn import arm64_const as arm
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
+from mkw_exefs_audit import audit
+from o2n_shextract import nso_image
+
+SDK = 0x4000000
+OBJ, CMD, CTRL, ARRAY, VALUES = (0x6000000 + i * 4096 for i in range(5))
+QUEUE, RING, DONE, TOP = 0x6010000, 0x6020000, 0x6030000, 0x6040000
+# Entry, control type, bank 2 row base, slot count.
+ENCODERS = (
+    (0x687C30, 0x17, 0x020, 32),
+    (0x688B30, 0x1C, 0x120, 8),
+    (0x686270, 0x18, 0x168, 128),
+    (0x687170, 0x19, 0x568, 128),
+)
+
+
+class Probe:
+    def __init__(self, exefs):
+        report = audit(exefs)
+        assert report["verified_segments"] == 15
+        self.cpu = uc.Uc(uc.UC_ARCH_ARM64, uc.UC_MODE_ARM)
+        self.cpu.ctl_set_cpu_model(arm.UC_CPU_ARM64_MAX)
+        for name, base in (("main", 0), ("sdk", SDK)):
+            image = nso_image(exefs / name)
+            self.cpu.mem_map(base, report["modules"][name]["mapped_bytes"])
+            self.cpu.mem_write(base, bytes(image))
+        self.cpu.mem_map(OBJ, TOP - OBJ)
+        self.put(OBJ + 0xD8, CMD)
+        self.put(0x36CF348, SDK + 0xFE3EA0)  # nvnPrivate0 import
+        self.put(self.get(0x36E0E18), SDK + ENCODERS[0][0])
+        self.put(ARRAY, CTRL)
+
+    def put(self, addr, *data):
+        self.cpu.mem_write(addr, struct.pack(f"<{len(data)}Q", *data))
+
+    def get(self, addr):
+        return struct.unpack("<Q", self.cpu.mem_read(addr, 8))[0]
+
+    def run(self, pc, *args):
+        for i, arg in enumerate(args):
+            self.cpu.reg_write(arm.UC_ARM64_REG_X0 + i, arg)
+        self.cpu.reg_write(arm.UC_ARM64_REG_SP, TOP)
+        self.cpu.reg_write(arm.UC_ARM64_REG_LR, DONE)
+        self.cpu.emu_start(pc, DONE, count=20000)
+        assert self.cpu.reg_read(arm.UC_ARM64_REG_PC) == DONE
+        assert self.cpu.reg_read(arm.UC_ARM64_REG_SP) == TOP
+
+    def begin(self):
+        self.cpu.mem_write(CMD, bytes(0x100))
+        self.cpu.mem_write(CTRL, bytes(4096))
+        self.put(CMD + 0x28, CTRL, CTRL + 4096)
+
+    def submit(self):
+        self.cpu.mem_write(QUEUE, bytes(0x4000))
+        self.put(QUEUE + 0x2BE8, RING, RING + 4096)
+        self.run(SDK + 0x66D240, QUEUE, 1, ARRAY)
+        size = self.get(QUEUE + 0x2BE8) - RING
+        assert 0 <= size <= 4096
+        return bytes(self.cpu.mem_read(RING, size))
+
+    def wrapper(self):
+        # The original wrapper selects vertex slot 3 and fragment slot 7
+        # from a packed selector, both pointing at handle number two.
+        for inline in (0, 1):
+            self.begin()
+            self.cpu.mem_write(SDK + 0xFE3EA0, struct.pack("<I", inline))
+            self.put(VALUES, 1, 2, 3)
+            self.run(0x2605520, OBJ, VALUES, 2, 0xFF07FF03)
+            assert self.get(CMD + 0x28) == CTRL + 32
+            for i, slot in enumerate((3, 7)):
+                record = CTRL + 16 * i
+                assert self.get(record) & 0xFFFFFFFF == 0x1000017 | slot << 16 | i << 8
+                assert self.get(record + 8) == VALUES + 16
+            for value in (0xABC12345, 0x123ABCDE):
+                self.put(VALUES + 16, value)
+                ring = self.submit()
+                assert len(ring) == 40
+                for i, slot in enumerate((3, 7)):
+                    assert struct.unpack_from("<IQ", ring, i * 20 + 8) == (
+                        0x20 + 8 * slot,
+                        value,
+                    )
+
+    def records(self):
+        for entry, op, base, limit in ENCODERS:
+            for count in (1, limit):
+                first = limit - count
+                self.begin()
+                self.put(VALUES, *([0] * count))
+                self.run(SDK + entry, CMD, 1, first, count, VALUES)
+                assert self.get(CMD + 0x28) == CTRL + 16
+                assert (
+                    self.get(CTRL) & 0xFFFFFFFF
+                    == op | 1 << 8 | first << 16 | count << 24
+                )
+                assert self.get(CTRL + 8) == VALUES
+                for seed in (0x10100000, 0x20200000):
+                    values = list(range(seed, seed + count))
+                    self.put(VALUES, *values)
+                    ring = self.submit()
+                    assert len(ring) == 12 + count * 8
+                    assert struct.unpack_from("<I", ring, 8)[0] == base + first * 8
+                    assert struct.unpack_from(f"<{count}Q", ring, 12) == tuple(values)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("exefs", type=Path)
+    if not __debug__:
+        parser.error("assertions are required")
+    probe = Probe(parser.parse_args().exefs)
+    probe.wrapper()
+    probe.records()
+    print(
+        "PASS original MAIN SDK and inline routes, four SDK encoders, 20 submissions to scratch RAM"
+    )

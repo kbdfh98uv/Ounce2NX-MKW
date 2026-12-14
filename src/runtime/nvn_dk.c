@@ -7757,7 +7757,7 @@ static const char *const k_op_name[OP_COUNT] = {
     [OP_MULTI_DRAW_COUNT] = "DRAW indirect count",
     [OP_SEP_TEXTURE] = "separate texture",  [OP_SEP_SAMPLER] = "separate sampler",
     [OP_MESH_DRAW] = "mesh draw (experimental)",
-    [OP_MESH_PUSH] = "mesh push snapshot", [OP_MESH_DEFERRED_HANDLES] = "mesh deferred handles",
+    [OP_MESH_PUSH] = "mesh push snapshot", [OP_DEFERRED_HANDLES] = "deferred resource handles",
     [OP_DRAW_TEXTURE] = "DRAW texture",
 };
 
@@ -12233,6 +12233,56 @@ static __attribute__((noinline)) void rec_extras(NvnQueueHost *q, uint32_t rx, u
     }
 }
 
+/* Immediate and deferred records must change the same logical tables,
+   dirty intervals and stage revisions. A zero handle unbinds the slot. */
+static bool replay_handle(NvnReplayState *rs, uint32_t stage, uint32_t kind,
+                          uint32_t slot, uint64_t handle)
+{
+    if (!o2n_mb_handle_range(stage, kind, slot, 1)) return false;
+    if (stage >= O2N_MB_TASK) {
+        unsigned i = stage - O2N_MB_TASK;
+        return o2n_mb_capture_handle(&rs->mesh_resources[i], &rs->mesh_revision[i],
+                                     kind, slot, handle);
+    }
+    static const uint32_t offsets[] = {O2N_PACK_C2_TEX, O2N_PACK_C2_IMG,
+                                      O2N_PACK_C2_SEPTEX, O2N_PACK_C2_SEPSAMP};
+    switch (kind) {
+    case 0: rs->tex[stage][slot] = handle; break;
+    case 1: rs->img[stage][slot] = handle; break;
+    case 2: rs->septex[stage][slot] = (uint32_t)handle; break;
+    case 3: rs->sepsamp[stage][slot] = (uint32_t)handle; break;
+    default: return false;
+    }
+    c2_touch(rs, stage, offsets[kind] + 8 * slot);
+    rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
+    return true;
+}
+
+static void check_deferred_source(void *ctx, uint32_t op, const void *pl, uint32_t size)
+{
+    if (op == OP_DEFERRED_HANDLES && !deferred_source_ok(pl, size))
+        *(bool *)ctx = false;
+}
+
+static bool replay_deferred_handles(NvnReplayState *rs, const RecDeferredHandles *r, uint32_t size)
+{
+    const uint32_t *snapshot = NULL;
+    const uint64_t *live = NULL;
+    if (rs->deferred_handles) {
+        if (size != sizeof(*r) || !r->count ||
+            !o2n_mb_defer_read(rs->deferred_handles, &rs->deferred_handles_cursor,
+                               r->stage, r->kind, r->first, r->count, &snapshot)) return false;
+    } else {
+        if (!deferred_source_ok(r, size)) return false;
+        live = (const uint64_t *)(uintptr_t)r->source;
+    }
+    for (uint32_t i = 0; i < r->count; ++i) {
+        uint32_t h = snapshot ? snapshot[i] : (uint32_t)live[i];
+        if (!replay_handle(rs, r->stage, r->kind, r->first + i, h)) return false;
+    }
+    return true;
+}
+
 /* Inlined into the walk's loop (replay_list): the prologue and the call
    come once a list, not once a record. */
 static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t op,
@@ -12240,6 +12290,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
 {
     NvnQueueHost *q = ctx;
     NvnReplayState *rs = &q->rs;
+    if (rs->deferred_failed) return;
     q->records++;
     const uint32_t rx = __atomic_load_n(&g_rx.bits, __ATOMIC_RELAXED);
     if (rx & RX_FR) {
@@ -12487,33 +12538,9 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         }
         break;
     }
-    case OP_MESH_DEFERRED_HANDLES: {
-        const RecMeshDeferred *r = pl;
-        if (size != sizeof(*r) || !o2n_mb_handle_range(r->stage, r->kind, r->first, r->count)) {
-            rs->mesh_resource_fault = true;
-            break;
-        }
-        const uint32_t *snapshot = NULL;
-        if (rs->mesh_deferred) {
-            if (!o2n_mb_defer_read(rs->mesh_deferred, &rs->mesh_deferred_cursor,
-                                  r->stage, r->kind, r->first, r->count, &snapshot)) {
-                rs->mesh_resource_fault = true;
-                ONCE("NVN: deferred mesh snapshot does not match submitted list");
-                break;
-            }
-        } else if (!r->source || (r->source & 7u) ||
-                   !o2n_gate_readable(r->source, (uint64_t)r->count * 8)) {
-            rs->mesh_resource_fault = true;
-            ONCE("NVN: invalid deferred mesh handle source");
-            break;
-        }
-        const uint64_t *source = (const uint64_t *)(uintptr_t)r->source;
-        for (uint32_t i = 0; i < r->count; ++i)
-            (void)o2n_mb_capture_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
-                                        &rs->mesh_revision[r->stage - O2N_MB_TASK],
-                                        r->kind, r->first + i, snapshot ? snapshot[i] : source[i]);
+    case OP_DEFERRED_HANDLES:
+        if (!replay_deferred_handles(rs, pl, size)) rs->deferred_failed = true;
         break;
-    }
     case OP_UBO:
     case OP_SSBO: {
         if (size != sizeof(RecBuffer)) {
@@ -12535,51 +12562,13 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         break;
     }
     case OP_TEXTURE:
-    case OP_IMAGE: {
-        if (size != sizeof(RecHandle)) {
-            rs->mesh_resource_fault = true;
-            break;
-        }
-        const RecHandle *r = pl;
-        if (r->stage < NVN_STAGES) {
-            if (op == OP_TEXTURE && r->slot < 32) {
-                rs->tex[r->stage][r->slot] = r->handle;
-                c2_touch(rs, r->stage, O2N_PACK_C2_TEX + 8 * r->slot);
-            } else if (op == OP_IMAGE && r->slot < 8) {
-                rs->img[r->stage][r->slot] = r->handle;
-                c2_touch(rs, r->stage, O2N_PACK_C2_IMG + 8 * r->slot);
-            }
-            rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
-        } else if (r->stage >= O2N_MB_TASK && r->stage <= O2N_MB_MESH) {
-            if (!o2n_mb_capture_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
-                                       &rs->mesh_revision[r->stage - O2N_MB_TASK],
-                                       op == OP_IMAGE, r->slot, r->handle))
-                rs->mesh_resource_fault = true;
-        }
-        break;
-    }
+    case OP_IMAGE:
     case OP_SEP_TEXTURE:
     case OP_SEP_SAMPLER: {
-        if (size != sizeof(RecHandle)) {
-            rs->mesh_resource_fault = true;
-            break;
-        }
         const RecHandle *r = pl;
-        if (r->stage < NVN_STAGES && r->slot < O2N_PACK_C2_SEP_SLOTS) {
-            if (op == OP_SEP_TEXTURE) {
-                rs->septex[r->stage][r->slot] = (uint32_t)r->handle;
-                c2_touch(rs, r->stage, O2N_PACK_C2_SEPTEX + 8 * r->slot);
-            } else {
-                rs->sepsamp[r->stage][r->slot] = (uint32_t)r->handle;
-                c2_touch(rs, r->stage, O2N_PACK_C2_SEPSAMP + 8 * r->slot);
-            }
-            rs->dirty |= NVN_DIRTY_GFX | NVN_DIRTY_COMPUTE;
-        } else if (r->stage >= O2N_MB_TASK && r->stage <= O2N_MB_MESH) {
-            if (!o2n_mb_capture_handle(&rs->mesh_resources[r->stage - O2N_MB_TASK],
-                                       &rs->mesh_revision[r->stage - O2N_MB_TASK],
-                                       op == OP_SEP_SAMPLER ? 3 : 2, r->slot, r->handle))
-                rs->mesh_resource_fault = true;
-        }
+        uint32_t kind = op == OP_TEXTURE ? 0 : op == OP_IMAGE ? 1 : op == OP_SEP_TEXTURE ? 2 : 3;
+        if (size != sizeof(*r) || !replay_handle(rs, r->stage, kind, r->slot, r->handle))
+            rs->mesh_resource_fault = true;
         break;
     }
     case OP_VBUF: {
@@ -13289,7 +13278,7 @@ static void fp_present(uint32_t qslot);
 static uint32_t g_present_group;
 
 static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint32_t flags,
-                       const O2nMbDeferred *mesh_deferred)
+                       const O2nMbDeferred *deferred_handles)
 {
     NvnQueueHost *q = &g_nvn.queues[slot - 1];
     if (!q->q) {
@@ -13297,10 +13286,16 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
     }
     /* A synchronous fallback may still have a linked guest list. Check
        the complete batch before emitting even its first GPU command. */
-    if (!mesh_deferred) {
+    if (!deferred_handles) {
         for (uint32_t i = 0; i < n; ++i) {
             O2nNvnWalk w;
-            o2n_nvn_cmd_walk(handles[i], NULL, NULL, &w);
+            bool valid = true;
+            o2n_nvn_cmd_walk(handles[i], check_deferred_source, &valid, &w);
+            if (!valid) {
+                o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, handles[i], i,
+                                   "NVN invalid deferred handle array");
+                return k_fail;
+            }
             if (w.bad) {
                 o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, w.bad_at, w.bad,
                                    "NVN invalid synchronous list");
@@ -13308,8 +13303,6 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
             }
         }
     }
-    q->rs.mesh_deferred = mesh_deferred;
-    q->rs.mesh_deferred_cursor = 0;
     q->rs.unshown = (flags & NVN_SUBMIT_UNSHOWN) != 0;
     q->rs.pgate = nvn_pgate_on();
     /* Both stay as they are from the start; rx_set writes only a change. */
@@ -13322,6 +13315,9 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
         o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, 0, 0, "native video GPU upload");
         return k_fail;
     }
+    q->rs.deferred_failed = false;
+    q->rs.deferred_handles = deferred_handles;
+    q->rs.deferred_handles_cursor = 0;
     ring_begin(q);
     if (q->native_video_ver != g_native_video_ver) {
         dkCmdBufBarrier(q->cb, DkBarrier_Full, DkInvalidateFlags_Image);
@@ -13341,6 +13337,7 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
     for (uint32_t i = 0; i < n; i++) {
         O2nNvnWalk w;
         replay_list(q, handles[i], &w);
+        if (q->rs.deferred_failed) break;
         if (w.bad) {
             O2N_ERR("NVN: command buffer 0x%lx: list broken (%d) at 0x%lx after %u records",
                     (unsigned long)handles[i], w.bad, (unsigned long)w.bad_at, w.records);
@@ -13356,11 +13353,13 @@ static uint32_t submit(uint32_t slot, uint32_t n, const uint64_t *handles, uint3
         g_rp[un].ticks += armGetSystemTick() - rp_t0;
         g_rp[un].recs += q->records - rp_r0;
     }
-    if (mesh_deferred && q->rs.mesh_deferred_cursor != mesh_deferred->used) {
-        q->rs.mesh_resource_fault = true;
-        ONCE("NVN: unconsumed deferred mesh snapshot");
+    if (q->rs.deferred_failed ||
+        (deferred_handles && q->rs.deferred_handles_cursor != deferred_handles->used)) {
+        o2n_gate_stop_what(O2N_STOP_UNIMPLEMENTED, k_fail, slot, q->rs.deferred_handles_cursor,
+                           "NVN deferred handle replay mismatch");
+        broken = true;
     }
-    q->rs.mesh_deferred = NULL;
+    q->rs.deferred_handles = NULL;
     g_split[slot - 1].on = false;
     if (g_split[slot - 1].timed) {
         fp_mark(q, O2N_PT_SUBMIT_END);
@@ -17612,7 +17611,7 @@ bool o2n_nvn_post_step(void)
     NvnCall c = e->c;
     if (c.op == NC_SUBMIT) {
         c.p[0] = e->handles; /* the entry stays until tail moves past it */
-        c.p[1] = &e->mesh_deferred;
+        c.p[1] = &e->deferred_handles;
     }
     o2n_nvn_service(&c);
     if (c.op == NC_QUEUE_FENCE) {

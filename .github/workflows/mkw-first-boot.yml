@@ -37,6 +37,7 @@ on:
       - 'tests/shaders/test_uam_menu.py'
       - 'tests/shaders/test_mesh_nvn.py'
       - 'tests/shaders/test_mesh_restore.py'
+      - 'tests/shaders/test_mesh_binding_completion.py'
       - 'tests/shaders/mesh_nvn_mock.c'
       - 'tests/shaders/mesh_restore_hooks_mock.c'
       - 'tests/shaders/test_agl.py'
@@ -70,6 +71,7 @@ on:
       - 'tests/shaders/test_uam_menu.py'
       - 'tests/shaders/test_mesh_nvn.py'
       - 'tests/shaders/test_mesh_restore.py'
+      - 'tests/shaders/test_mesh_binding_completion.py'
       - 'tests/shaders/mesh_nvn_mock.c'
       - 'tests/shaders/mesh_restore_hooks_mock.c'
       - 'tests/shaders/test_agl.py'
@@ -127,7 +129,10 @@ jobs:
           python3 tests/shaders/test_uam_menu.py
           deko_header="$(dkp-pacman -Ql deko3d | awk '$2 ~ /\/deko3d\.h$/ {print $2; exit}')"
           test -f "$deko_header"
-          O2N_DEKO_INCLUDE="$(dirname "$deko_header")" python3 tests/shaders/test_mesh_restore.py
+          export O2N_DEKO_INCLUDE="$(dirname "$deko_header")"
+          python3 tests/profile/test_mkw_deferred.py
+          python3 tests/shaders/test_mesh_binding_completion.py
+          python3 tests/shaders/test_mesh_restore.py
           python3 tests/shaders/test_mesh_nvn.py
           make -C app FRONT=game
           "${DEVKITPRO:-/opt/devkitpro}/devkitA64/bin/aarch64-none-elf-readelf" -h build/o2n-game.elf | grep -E 'Machine: +AArch64'

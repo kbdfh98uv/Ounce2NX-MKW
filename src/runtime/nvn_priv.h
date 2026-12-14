@@ -100,7 +100,7 @@ enum {
     OP_SEP_TEXTURE, /* nvnCommandBufferBindSeparateTexture(s): RecHandle */
     OP_SEP_SAMPLER, /* nvnCommandBufferBindSeparateSampler(s): RecHandle */
     OP_MESH_PUSH, /* raw NVN2 group/selector, inline byte snapshot */
-    OP_MESH_DEFERRED_HANDLES, /* mesh-only submit-time handle array */
+    OP_DEFERRED_HANDLES, /* submit-time handle array, all resource stages */
     OP_MESH_DRAW, /* typed 1D direct/indirect record; diagnostic only */
     OP_DRAW_TEXTURE,
     OP_COUNT
@@ -165,7 +165,17 @@ typedef struct {
 typedef struct {
     uint32_t stage, kind, first, count;
     uint64_t source;
-} RecMeshDeferred;
+} RecDeferredHandles;
+
+/* The source has a CPU lifetime through QueueSubmitCommands. A queued
+   replay must never consult that mapping again after taking its snapshot. */
+static inline bool deferred_source_ok(const RecDeferredHandles *r, uint32_t size)
+{
+    return size == sizeof(*r) && r->count &&
+           o2n_mb_handle_range(r->stage, r->kind, r->first, r->count) &&
+           !(r->source & 7u) && o2n_nvn_read_span(r->source, (uint64_t)r->count * 8);
+}
+
 
 typedef struct {
     uint32_t n, reserved;
@@ -701,11 +711,12 @@ typedef struct {
     O2nMbPush mesh_push[2]; /* raw graphics/compute groups, no stage alias */
     /* Bytes of each group's conventional c24 block pending upload. */
     uint16_t c24_lo[2], c24_hi[2];
-    const O2nMbDeferred *mesh_deferred; /* valid only during one submit */
-    uint32_t mesh_deferred_cursor;
+    const O2nMbDeferred *deferred_handles; /* valid only during one submit */
+    uint32_t deferred_handles_cursor;
     uint32_t mesh_bind_mask; /* raw mask for ABI diagnostics */
     O2nMrState mesh_restore; /* physical clobbers survive list splits */
     O2nMnSelection mesh_selection; /* exact logical keys; never use a stale tuple */
+    bool deferred_failed; /* stop the batch on a bad source or mismatched snapshot */
     bool mesh_resource_fault; /* sticky until queue reset; future draws must reject */
 } NvnReplayState;
 
@@ -875,7 +886,7 @@ typedef struct {
     NvnCall c;
     uint64_t handles[NVN_POST_HANDLES];
     uint64_t control[512]; /* 256 KiB across 64 slots, synchronous overflow */
-    O2nMbDeferred mesh_deferred; /* bounded, no per-submit allocation */
+    O2nMbDeferred deferred_handles; /* bounded, no per-submit allocation */
 } NvnPostEntry;
 typedef struct {
     uint32_t lock;  /* game threads: 0 free, 1 held, 2 held with waiters */

@@ -106,7 +106,7 @@ bool o2n_mb_push_write(O2nMbPush *p,unsigned block,size_t off,size_t n,const voi
 }
 bool o2n_mb_handle_range(unsigned stage,unsigned kind,unsigned first,unsigned count) {
     static const unsigned sizes[]={32,8,128,128};
-    return base(stage)&&kind<4&&first<=sizes[kind]&&count<=sizes[kind]-first;
+    return stage<=O2N_MB_MESH&&kind<4&&first<=sizes[kind]&&count<=sizes[kind]-first;
 }
 static uint32_t defer_tag(unsigned stage,unsigned kind,unsigned first,unsigned count) {
     return stage | (kind<<4) | (first<<8) | (count<<16);

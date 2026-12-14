@@ -37,8 +37,9 @@ void o2n_mb_diff(const O2nMbBinds *have,const O2nMbBinds *want,uint32_t dirty[4]
 enum { O2N_MB_PUSH_BLOCKS=8, O2N_MB_PUSH_BLOCK_BYTES=256, O2N_MB_DEFER_WORDS=1024 };
 typedef struct { uint8_t bytes[O2N_MB_PUSH_BLOCKS][O2N_MB_PUSH_BLOCK_BYTES]; } O2nMbPush;
 bool o2n_mb_push_write(O2nMbPush *p,unsigned block,size_t off,size_t n,const void *data);
-/* Bounded per-submit handle snapshots. Append/consume in replay order; no guest
- * pointers survive in the snapshot. Only low 32 bits are used by NVN replay. */
+/* Bounded per-submit handle snapshots shared by stages 0..5 and task/mesh.
+ * Append and consume in replay order. Only the Maxwell handle word survives,
+ * never a guest pointer. */
 typedef struct { uint32_t used; uint32_t words[O2N_MB_DEFER_WORDS]; } O2nMbDeferred;
 bool o2n_mb_defer_append(O2nMbDeferred *d,unsigned stage,unsigned kind,unsigned first,unsigned count,const uint64_t *handles);
 bool o2n_mb_defer_read(const O2nMbDeferred *d,uint32_t *cursor,unsigned stage,unsigned kind,unsigned first,unsigned count,const uint32_t **handles);

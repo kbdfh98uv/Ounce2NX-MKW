@@ -86,17 +86,16 @@ class Completion(unittest.TestCase):
         # Compile exact recorder/snapshot functions, with real command walker
         # and a mock mapped-memory predicate; full runtime needs devkitPro.
         nvn=(ROOT/'src/runtime/nvn.c').read_text();priv=(ROOT/'src/runtime/nvn_priv.h').read_text()
-        defs=priv[priv.index('typedef struct {\n    uint32_t group, selector'):priv.index('} RecMeshDeferred;')+len('} RecMeshDeferred;')]
-        capture=nvn[nvn.index('static bool g_mesh_deferred_seen;'):nvn.index('bool o2n_nvn_post_busy(void)')]
-        record=nvn[nvn.index('static void put_mesh_deferred('):nvn.index('static void nvnCommandBufferBindImagesDeferred(')]
+        defs=priv[priv.index('typedef struct {\n    uint32_t group, selector'):priv.index('\n}',priv.index('static inline bool deferred_source_ok'))+2]
+        capture=nvn[nvn.index('static bool g_deferred_handles_seen;'):nvn.index('bool o2n_nvn_post_busy(void)')]
+        record=nvn[nvn.index('static void put_deferred_handles('):nvn.index('static void nvnCommandBufferBindImagesDeferred(')]
         push=nvn[nvn.index('static void put_mesh_push('):nvn.index('static void nvnCommandBufferPushComputeConstants(')]
         src=pathlib.Path(self.tmp.name)/'walk.c';exe=src.with_suffix('')
         src.write_text('#include <assert.h>\n#include "o2n/mesh_binding.h"\n#include "o2n/nvn_cmd.h"\n#include "o2n/util.h"\n'+defs+r'''
 #define OP_MESH_PUSH 101
-#define OP_MESH_DEFERRED_HANDLES 102
+#define OP_DEFERRED_HANDLES 102
 #define PUT(c,op,T) ((T*)o2n_nvn_cmd_put(c,op,sizeof(T)))
 #define ONCE(...) ((void)0)
-static bool o2n_gate_readable(uint64_t a,uint64_t n){return a && n;}
 '''+capture+record+push+r'''
 static O2nMbPush seen_push;static unsigned seen_records;
 static void replay(void *ctx,uint32_t op,const void *pl,uint32_t size){(void)ctx;seen_records++;if(op==OP_MESH_PUSH){const RecMeshPush*r=pl;assert(size>=sizeof(*r)+r->size);assert(r->group==0);assert(o2n_mb_push_write(&seen_push,r->selector,r->offset,r->size,r->data));}}
@@ -104,11 +103,11 @@ int main(void){
     O2nNvnCmd c={0},d={0};uint64_t cmd[512]={0},ctl[128]={0},cmd2[512]={0},ctl2[128]={0};
     uint64_t handles[]={1,2};uint8_t p[]={7,8,9};
     o2n_nvn_cmd_init(&c,0);o2n_nvn_cmd_add_command(&c,cmd,sizeof cmd);o2n_nvn_cmd_add_control(&c,ctl,sizeof ctl);o2n_nvn_cmd_begin(&c);
-    put_mesh_deferred(&c,6,0,2,handles,0);put_mesh_push(&c,0,2,10,3,p);p[0]=55;
+    put_deferred_handles(&c,6,0,2,handles,0);put_mesh_push(&c,0,2,10,3,p);p[0]=55;
     uint64_t h=o2n_nvn_cmd_end(&c);assert(h);
     o2n_nvn_cmd_init(&d,0);o2n_nvn_cmd_add_command(&d,cmd2,sizeof cmd2);o2n_nvn_cmd_add_control(&d,ctl2,sizeof ctl2);o2n_nvn_cmd_begin(&d);
     assert(o2n_nvn_cmd_call(&d,h));assert(o2n_nvn_cmd_copy(&d,h));uint64_t h2=o2n_nvn_cmd_end(&d);assert(h2);
-    O2nMbDeferred a,b;handles[0]=11;assert(mesh_deferred_snapshot(&a,&h2,1));handles[0]=22;assert(mesh_deferred_snapshot(&b,&h2,1));handles[0]=33;
+    O2nMbDeferred a,b;handles[0]=11;assert(deferred_handles_snapshot(&a,&h2,1));handles[0]=22;assert(deferred_handles_snapshot(&b,&h2,1));handles[0]=33;
     assert(a.used==6&&b.used==6);for(unsigned i=0;i<2;i++){uint32_t cursor=i*3;const uint32_t*values;assert(o2n_mb_defer_read(&a,&cursor,6,0,0,2,&values)&&values[0]==11&&values[1]==2);cursor=i*3;assert(o2n_mb_defer_read(&b,&cursor,6,0,0,2,&values)&&values[0]==22);}
     O2nNvnWalk walk;o2n_nvn_cmd_walk(h2,replay,0,&walk);assert(!walk.bad&&seen_records==4&&seen_push.bytes[2][10]==7&&seen_push.bytes[2][12]==9);
     return 0;

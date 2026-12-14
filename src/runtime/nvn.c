@@ -410,30 +410,27 @@ static uint32_t rpc(NvnCall *c)
 /* --- queued queue work (nvn_priv.h NvnPost) ------------------------------------------- */
 
 NvnPost g_nvn_post;
-/* Ordinary titles never take the additional snapshot walk. Once a mesh
-   deferred bind is recorded, capture only its handle values at submit. */
-static bool g_mesh_deferred_seen;
-typedef struct { O2nMbDeferred *out; bool ok; } MeshDeferredCapture;
-static void mesh_deferred_capture(void *ctx, uint32_t op, const void *pl, uint32_t size)
+/* Skip the extra walk until the first deferred handle array. Take its
+   values for this submit only, including each occurrence in called lists. */
+static bool g_deferred_handles_seen;
+typedef struct { O2nMbDeferred *out; bool ok; } DeferredCapture;
+static void deferred_handles_capture(void *ctx, uint32_t op, const void *pl, uint32_t size)
 {
-    MeshDeferredCapture *c = ctx;
-    if (!c->ok || op != OP_MESH_DEFERRED_HANDLES) return;
-    if (size != sizeof(RecMeshDeferred)) { c->ok = false; return; }
-    const RecMeshDeferred *r = pl;
-    c->ok = o2n_mb_handle_range(r->stage, r->kind, r->first, r->count) &&
-            r->source && !(r->source & 7u) &&
-            o2n_gate_readable(r->source, (uint64_t)r->count * 8) &&
+    DeferredCapture *c = ctx;
+    if (!c->ok || op != OP_DEFERRED_HANDLES) return;
+    const RecDeferredHandles *r = pl;
+    c->ok = deferred_source_ok(r, size) &&
             o2n_mb_defer_append(c->out, r->stage, r->kind, r->first, r->count,
                                (const uint64_t *)(uintptr_t)r->source);
 }
-static bool mesh_deferred_snapshot(O2nMbDeferred *out, const uint64_t *handles, uint32_t n)
+static bool deferred_handles_snapshot(O2nMbDeferred *out, const uint64_t *handles, uint32_t n)
 {
     out->used = 0;
-    if (!__atomic_load_n(&g_mesh_deferred_seen, __ATOMIC_ACQUIRE)) return true;
-    MeshDeferredCapture c = {out, true};
+    if (!__atomic_load_n(&g_deferred_handles_seen, __ATOMIC_ACQUIRE)) return true;
+    DeferredCapture c = {out, true};
     for (uint32_t i = 0; i < n && c.ok; ++i) {
         O2nNvnWalk w;
-        o2n_nvn_cmd_walk_inline(handles[i], mesh_deferred_capture, &c, &w);
+        o2n_nvn_cmd_walk_inline(handles[i], deferred_handles_capture, &c, &w);
         if (w.bad) c.ok = false;
     }
     return c.ok;
@@ -493,7 +490,7 @@ static bool post(const NvnCall *c, const uint64_t *h, uint32_t n, uint32_t kind)
     NvnPostEntry *e = &p->e[p->head % NVN_POST_SLOTS];
     if (c->op == NC_SUBMIT &&
         (!o2n_nvn_cmd_snapshot(e->handles, h, n, e->control, O2N_ARRAY_SIZE(e->control)) ||
-         !mesh_deferred_snapshot(&e->mesh_deferred, e->handles, n))) {
+         !deferred_handles_snapshot(&e->deferred_handles, e->handles, n))) {
         /* The existing synchronous fallback reads deferred values before
            returning to the game. Never publish a partial snapshot. */
         post_unlock(&p->lock);
@@ -7369,32 +7366,28 @@ S2(nvnCommandBufferBindAccelerationStructures, S2_RT)
 S2(nvnCommandBufferBindAccelerationStructuresDeferred, S2_RT)
 S2(nvnCommandBufferBindDeviceMessageBuffer, S2_DEVCMD)
 S2(nvnCommandBufferBindDeviceMessageBufferDeferred, S2_DEVCMD)
-/* Known handle-array ABI, mesh stages only. Conventional deferred APIs
-   retain their previous unsupported behavior until independently validated. */
-static void put_mesh_deferred(O2nNvnCmd *c, int st, int first, int n,
-                              const uint64_t *h, unsigned kind)
+/* Deferred binds keep the CPU pointer through recording, CallCommands
+   and CopyCommands. The submitter resolves it before returning to the game. */
+static void put_deferred_handles(O2nNvnCmd *c, int st, int first, int n,
+                                 const uint64_t *h, unsigned kind)
 {
-    if (st != O2N_MB_TASK && st != O2N_MB_MESH) {
-        ONCE("NVN: conventional deferred handles are not implemented");
-        return;
-    }
     if (!n) return;
-    RecMeshDeferred *r = PUT(c, OP_MESH_DEFERRED_HANDLES, RecMeshDeferred);
+    RecDeferredHandles *r = PUT(c, OP_DEFERRED_HANDLES, RecDeferredHandles);
     if (!r) return;
     r->stage = (uint32_t)st; r->kind = kind; r->first = (uint32_t)first;
     r->count = (uint32_t)n; r->source = (uint64_t)(uintptr_t)h;
-    __atomic_store_n(&g_mesh_deferred_seen, true, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_deferred_handles_seen, true, __ATOMIC_RELEASE);
 }
 static void nvnCommandBufferBindImagesDeferred(O2nNvnCmd *c, int st, int first, int n, const uint64_t *h)
-{ put_mesh_deferred(c, st, first, n, h, 1); }
+{ put_deferred_handles(c, st, first, n, h, 1); }
 static void nvnCommandBufferBindSeparateSamplersDeferred(O2nNvnCmd *c, int st, int first, int n, const uint64_t *h)
-{ put_mesh_deferred(c, st, first, n, h, 3); }
+{ put_deferred_handles(c, st, first, n, h, 3); }
 static void nvnCommandBufferBindSeparateTexturesDeferred(O2nNvnCmd *c, int st, int first, int n, const uint64_t *h)
-{ put_mesh_deferred(c, st, first, n, h, 2); }
+{ put_deferred_handles(c, st, first, n, h, 2); }
 S2(nvnCommandBufferBindShadingRateImage, S2_VRS)
 S2(nvnCommandBufferBindStorageBuffersDeferred, S2_S2U)
 static void nvnCommandBufferBindTexturesDeferred(O2nNvnCmd *c, int st, int first, int n, const uint64_t *h)
-{ put_mesh_deferred(c, st, first, n, h, 0); }
+{ put_deferred_handles(c, st, first, n, h, 0); }
 S2(nvnCommandBufferBindUniformBuffersDeferred, S2_S2U)
 S2(nvnCommandBufferBuildAccelerationStructures, S2_RT)
 S2(nvnCommandBufferCompactAccelerationStructure, S2_RT)
