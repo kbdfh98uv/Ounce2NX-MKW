@@ -140,8 +140,27 @@ except ImportError:
         _zstd = None
 
 
+# Some hosts already have python-zstandard (the MKW image tools and
+# PR #1). Like the stdlib reader, consume all concatenated frames.
+try:
+    import zstandard as _zstandard
+except ImportError:
+    _zstandard = None
+
+
 def zstd_decompress(d):
-    return None if _zstd is None else _zstd.decompress(bytes(d))
+    if _zstd is not None:
+        return _zstd.decompress(bytes(d))
+    if _zstandard is None:
+        return None
+    chunks = []
+    while d:
+        stream = _zstandard.ZstdDecompressor().decompressobj()
+        chunks.append(stream.decompress(d))
+        if not stream.eof or len(stream.unused_data) >= len(d):
+            raise ValueError("incomplete zstd frame")
+        d = stream.unused_data
+    return b"".join(chunks)
 
 
 # --- control sections and keys ------------------------------------------------
@@ -775,6 +794,10 @@ def main():
             continue
         with open(p, "rb") as f:
             head = f.read(4)
+        if (expected_main and head == ZSTD_MAGIC and
+                _zstd is None and _zstandard is None):
+            sys.exit("o2n_shextract: missing zstd support for verified extraction. "
+                     "Install tools/shaders/requirements.txt")
         if head == o2n_cra.MAGIC:
             cj = cra_jobs(p, r, nros)
             if cj is None:
@@ -815,6 +838,9 @@ def main():
                 census[ident] = (old + count, min(first, source))
             print("o2n_shextract: %d/%d files, %s: %d shader(s)" % (done, len(jobs), label,
                                                                    len(index)), flush=True)
+    if expected_main and any("no zstd module" in reason for reason in skipped):
+        sys.exit("o2n_shextract: skipped compressed shader sources. "
+                 "Install tools/shaders/requirements.txt")
     # Keys in job order (main, then the RomFS by size), the first copy kept.
     for _p, label, _cra, _size in jobs:
         part, index = results[label]

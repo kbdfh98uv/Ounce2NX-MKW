@@ -57,12 +57,26 @@ class FirstBoot(unittest.TestCase):
         report = boot.preflight(self.profile, inventory=self.inventory)
         self.assertEqual(report["pack_stages"], {"ps": 1})
         self.assertEqual(report["inventory_missing"], 2)
+        self.assertEqual(report["missing_by_stage"], {"vs": 1, "cs": 1})
+        self.assertIsNone(report["pack_uam_current"])
         with self.assertRaisesRegex(ValueError, "graphics probe"):
             boot.preflight(self.profile, inventory=self.inventory, graphics=True)
 
     def test_inventory_coverage(self):
         self.configure_pack([(1, "vs"), (2, "ps"), (3, "cs")])
         self.assertTrue(boot.preflight(self.profile, inventory=self.inventory, graphics=True)["graphics_inventory_covered"])
+
+    def test_compiler_receipt_is_advisory(self):
+        self.configure_pack([(1, "vs"), (2, "ps"), (3, "cs")])
+        receipt = self.root / boot.shpack.RECORD_NAME
+        receipt.write_text('{"uam_id":"6f5c8745a605bd60"}')
+        report = boot.preflight(self.profile, inventory=self.inventory, graphics=True)
+        self.assertFalse(report["pack_uam_current"])
+        self.assertIn("11539", str(report["warnings"]))
+        receipt.write_text('{"uam_id":"%s"}' % report["latest_uam_id"])
+        self.assertTrue(boot.preflight(self.profile)["pack_uam_current"])
+        receipt.write_text("[]")
+        self.assertIsNone(boot.preflight(self.profile)["pack_uam_current"])
 
     def test_fix_precedence_and_missing_part(self):
         self.configure_pack([(1, "vs"), (2, "ps"), (3, "cs")])

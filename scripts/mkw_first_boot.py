@@ -97,6 +97,33 @@ def expected_inventory(path):
     return entries
 
 
+def compiler_report(pack, entries):
+    """A compiler receipt is a hint. Only the supplied inventory gates coverage."""
+    history = ROOT / "tools/shaders/uam/changes.json"
+    current = (json.loads(history.read_text(encoding="utf-8"))["changes"][-1]["id"]
+               if history.is_file() else None)
+    used, warnings = None, []
+    if pack:
+        try:
+            record = json.loads((pack.parent / shpack.RECORD_NAME).read_text(encoding="utf-8"))
+            if isinstance(record, dict) and isinstance(record.get("uam_id"), str):
+                used = record["uam_id"] or None
+        except (OSError, ValueError):
+            pass
+        if not used:
+            warnings.append("Missing or unreadable shader compiler receipt")
+        elif current and used != current:
+            warnings.append("Pack compiler differs from this checkout. Rebuild the private DKSH")
+        if (pack.parent / "shaders.fix.pack").exists():
+            warnings.append("An override pack takes precedence. Check its compiler separately")
+        # Historical measurement in docs/mkw/research/local-inventory-180.md.
+        if entries < 11539:
+            warnings.append("Fewer than 11539 keys observed in the earlier 1.8.0 extraction. Check summary.txt")
+    return dict(pack_uam_id=used, latest_uam_id=current,
+                pack_uam_current=(used == current) if used and current else None,
+                warnings=warnings)
+
+
 def preflight(profile, exefs=None, inventory=None, graphics=False, deep=False):
     profile = pathlib.Path(profile).resolve()
     values = identity._profile_values(profile)
@@ -121,15 +148,18 @@ def preflight(profile, exefs=None, inventory=None, graphics=False, deep=False):
     packs = values.get("shader_pack", [])
     if len(packs) > 1:
         raise ValueError("ambiguous local shader_pack")
-    actual = pack_inventory(pathlib.Path(packs[0]).expanduser()) if packs else {}
+    pack = pathlib.Path(packs[0]).expanduser() if packs else None
+    actual = pack_inventory(pack) if pack else {}
     expected = expected_inventory(inventory) if inventory else {}
     missing = sorted(k for k, stage in expected.items() if actual.get(k) != stage)
     counts = dict(collections.Counter(actual.values()))
+    by_stage = dict(collections.Counter(expected[k] for k in missing))
     # This is a coverage check for the supplied inventory, not proof that
     # the inventory is complete, nor that shader semantics are correct.
     has_graphics = all(counts.get(s, 0) for s in ("vs", "ps", "cs"))
     if graphics and (not expected or missing or not has_graphics):
-        raise ValueError("graphics probe needs VS/PS/CS and complete supplied inventory coverage")
+        raise ValueError(f"graphics probe needs VS/PS/CS and complete supplied inventory coverage "
+                         f"(present {counts}, missing {by_stage})")
     return dict(mode="graphics" if graphics else "loader-only",
                 identity="PASS", version=report["version"],
                 matching_modules=len(report["modules"]),
@@ -137,6 +167,7 @@ def preflight(profile, exefs=None, inventory=None, graphics=False, deep=False):
                 verified_patch_words=deep_report["verified_patch_words"] if deep_report else 0,
                 mapped_module_bytes=deep_report["mapped_module_bytes"] if deep_report else None,
                 pack_stages=counts, pack_entries=len(actual),
+                missing_by_stage=by_stage, **compiler_report(pack, len(actual)),
                 inventory_keys=len(expected), inventory_missing=len(missing),
                 graphics_inventory_covered=bool(expected and not missing and has_graphics),
                 packed_romfs_verified=False, title_built=False,

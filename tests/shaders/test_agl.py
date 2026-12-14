@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -156,6 +157,27 @@ class TestAgl(unittest.TestCase):
             rows = (p/'out/census.tsv').read_text().splitlines()[1:]
             self.assertEqual(sum(int(r.split('\t')[3]) for r in rows), 4)
             self.assertEqual(len((p/'out/shaders.tsv').read_text().splitlines()), 3)
+
+    @unittest.skipUnless(o._zstandard, "install the optional image dependencies")
+    def test_zstandard_fallback(self):
+        encode = o._zstandard.ZstdCompressor(write_content_size=False).compress
+        blob = fixture()
+        zs = encode(blob[:200]) + encode(blob[200:])
+        with mock.patch.object(o, '_zstd', None):
+            self.assertEqual(o.zstd_decompress(zs), blob)
+            with self.assertRaises(ValueError):
+                o.zstd_decompress(zs[:-1])
+
+    def test_no_silent_zstd_loss(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            (d/"main").write_bytes(b"NSO0" + bytes(92))
+            (d/"file.zs").write_bytes(o.ZSTD_MAGIC)
+            args = ["extract", "--expect-main", "00"*32, tmp, tmp, str(d/"out")]
+            with mock.patch.object(o, '_zstd', None), mock.patch.object(o, '_zstandard', None), \
+                    mock.patch.object(sys, "argv", args), self.assertRaisesRegex(SystemExit, "missing zstd"):
+                o.main()
+            self.assertFalse((d/"out").exists())
 
     def test_pairing(self):
         d = array_fixture()
