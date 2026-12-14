@@ -1,0 +1,5 @@
+# Optional, host only. The runtime never opens these private source files.
+zstandard>=0.22,<1
+numpy>=1.26,<3
+Pillow>=10.3,<14
+texture2ddecoder==1.0.6

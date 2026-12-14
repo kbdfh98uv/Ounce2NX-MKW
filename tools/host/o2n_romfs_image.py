@@ -149,13 +149,19 @@ class Writer:
             self.file = None
 
 
-def build(root, output, version):
+def build(root, output, version, *, replacements=None):
+    """Build from original files plus optional, existing-path-only overrides."""
     root, output = root.resolve(), output.resolve()
     if not root.is_dir() or output.exists() or root in output.parents or output == root:
         raise ValueError('source must exist and output must be new, outside source')
     if not 0 <= version <= NONE:
         raise ValueError('invalid numeric version')
     dirs, files = inventory(root)
+    replacements = replacements or {}
+    for key, replacement in replacements.items():
+        if key not in files or not stat.S_ISREG(replacement.lstat().st_mode):
+            raise ValueError('invalid RomFS replacement')
+        files[key] = replacement.stat().st_size
     header, meta, extents, total = layout(dirs, files)
     output.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(tempfile.mkdtemp(prefix='.romfs-build-', dir=output.parent))
@@ -165,7 +171,8 @@ def build(root, output, version):
         w.pad(0x200)
         for path, off, size in extents:
             w.pad(off)
-            with (root / path.decode('utf-8')).open('rb') as f:
+            source = replacements.get(path, root / path.decode('utf-8'))
+            with source.open('rb') as f:
                 left = size
                 while left:
                     data = f.read(min(left, 1 << 20))
