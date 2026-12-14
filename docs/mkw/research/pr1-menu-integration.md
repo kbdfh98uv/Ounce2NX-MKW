@@ -64,8 +64,13 @@ every key and DKSH stage. Comparing against compiler `6f5c8745a605bd60`,
 all 40 modules were byte-identical. The synthetic signed-product shader
 **did** change. UAM `cb4b40da7dfd5490` emitted single-negation shifted
 adds for −7 and −15 and preserved −9 and −17 as signed multipliers.
-The early-return fixture checks for an exit. It does not verify every
-path's rendered output. The translator self-tests passed.
+A separate differential check of 420 generated fragments with branches
+and early returns found 409 identical binaries and 11 where the old compiler
+emitted no EXIT and the new one emitted one. Both compilers accepted all
+420 inputs. The [isolated regression](../../../tests/shaders/test_uam_menu.py)
+retains a two-branch example that reproduced the missing EXIT without any
+integer multiplication. These are instruction checks. The translator
+self-tests passed. Rendered pixel values still require GPU verification.
 
 Run nine loaded 3,893 private shaders. The earlier full extraction recorded
 11,539 conventional keys before the additional NDSR work. Counts alone

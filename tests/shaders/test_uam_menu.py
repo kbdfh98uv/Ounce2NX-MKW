@@ -27,6 +27,25 @@ void main() {
 """
 
 
+# In the old traversal the two paths rejoin, but the epilogue never
+# reaches the emitter. Keep this independent of the ISCADD test.
+EARLY = """#version 450
+layout(location=1) in vec4 v;
+layout(location=0) out vec4 color;
+void main() {
+    vec4 x = v;
+    if (int(v.x) < 12) {
+        x = x.wzyx;
+    } else {
+        x = x.yxwz + v;
+        color = x;
+        return;
+    }
+    color = x + v;
+}
+"""
+
+
 def source_id():
     script = (ROOT / "scripts/build-shader-tools.sh").read_text()
     commit = re.search(r"^UAM_COMMIT=([0-9a-f]+)$", script, re.MULTILINE).group(1)
@@ -46,35 +65,44 @@ class MenuShaders(unittest.TestCase):
         memo["uam_id"] = current
         self.assertTrue(cache.keeps(memo, FRAG.encode(), None))
 
-    @unittest.skipUnless(UAM.is_file(), "run after building o2n-uam")
-    def test_maxwell_products_and_exit(self):
-        self.assertEqual(
-            subprocess.check_output([UAM, "--o2n-id"], text=True).strip(), source_id()
-        )
+    def compile_ops(self, shader):
         with tempfile.TemporaryDirectory() as tmp:
             src, module, raw = [
                 Path(tmp) / x for x in ("test.frag", "test.dksh", "test.raw")
             ]
-            src.write_text(FRAG)
+            src.write_text(shader)
             subprocess.run(
                 [UAM, "-s", "frag", "-o", module, "-r", raw, src], check=True
             )
             self.assertEqual(module.read_bytes()[:4], b"DKSH")
             # Maxwell schedule words occupy every fourth slot. Match the
-            # emitter's GPR ISCADD encoding, independent of register allocation.
-            ops = [
+            # emitter's instructions independently of register allocation.
+            return [
                 w
                 for n, (w,) in enumerate(struct.iter_unpack("<Q", raw.read_bytes()))
                 if n % 4
             ]
-            self.assertTrue(any(w >> 52 == 0xE30 for w in ops), "no EXIT")
-            adds = [w for w in ops if (w >> 48) & 0xFFF8 == 0x5C18]
-            self.assertEqual(
-                sorted(((w >> 39) & 31, (w >> 48) & 3) for w in adds), [(3, 2), (4, 2)]
-            )
-            # -(2^n+1) must retain its signed multiplier, never ISCADD with two negations.
-            immediates = {(w >> 20) & 0xFFFFFFFF for w in ops if w >> 56 == 1}
-            self.assertLessEqual({(-9) & 0xFFFFFFFF, (-17) & 0xFFFFFFFF}, immediates)
+
+    @unittest.skipUnless(UAM.is_file(), "run after building o2n-uam")
+    def test_cross_edge_emits_exit(self):
+        self.assertTrue(
+            any(w >> 52 == 0xE30 for w in self.compile_ops(EARLY)), "no EXIT"
+        )
+
+    @unittest.skipUnless(UAM.is_file(), "run after building o2n-uam")
+    def test_maxwell_products_and_exit(self):
+        self.assertEqual(
+            subprocess.check_output([UAM, "--o2n-id"], text=True).strip(), source_id()
+        )
+        ops = self.compile_ops(FRAG)
+        self.assertTrue(any(w >> 52 == 0xE30 for w in ops), "no EXIT")
+        adds = [w for w in ops if (w >> 48) & 0xFFF8 == 0x5C18]
+        self.assertEqual(
+            sorted(((w >> 39) & 31, (w >> 48) & 3) for w in adds), [(3, 2), (4, 2)]
+        )
+        # -(2^n+1) must retain its signed multiplier, never ISCADD with two negations.
+        immediates = {(w >> 20) & 0xFFFFFFFF for w in ops if w >> 56 == 1}
+        self.assertLessEqual({(-9) & 0xFFFFFFFF, (-17) & 0xFFFFFFFF}, immediates)
 
 
 if __name__ == "__main__":
