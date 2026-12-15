@@ -911,6 +911,8 @@ def main():
     if not __debug__:
         parser.error("assertions are required")
     args = parser.parse_args()
+    if uc is None:
+        parser.error("install unicorn==2.1.4 for the private ARM64 replay")
     images = prepare(args.exefs, args.bundle)
     for old in (True, False):
         Runner(*images).boot(old)

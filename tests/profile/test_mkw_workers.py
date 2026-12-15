@@ -13,7 +13,8 @@ try:
     import unicorn as uc
     from unicorn import arm64_const as arm
 except ImportError:
-    uc = None
+    # The C loader can still be tested without the optional CPU emulator.
+    uc = arm = None
 
 PROFILE = Path(__file__).resolve().parents[2] / "games/mario-kart-world/versions/917504"
 CAVE = 0x5900000
