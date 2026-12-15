@@ -31,6 +31,8 @@ Packaging requires the normal Ounce2NX toolchain and the user's own keyset. A su
 
 ## Evidence boundary
 
+The [run ten verification report in Spanish](../../docs/mkw/research/arranque-10-verificacion.md) covers the worker regression, the packaged runtime and the limits of the private host replay.
+
 The five IDs were transcribed from the sanitized local inventory report. The host workflow at https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48183542745 passed six synthetic tests of the verifier; those fixtures are not original game files. Actual local deep preflight and physical guest execution subsequently passed; see [hardware report](../../docs/mkw/first-boot-2026-12-10.md). Full shader pack and gameplay remain pending.
 
 

@@ -2,6 +2,8 @@
 
 ## Physical boot status
 
+[Informe del décimo arranque en español](research/arranque-10-verificacion.md) · Pruebas, resultados del paquete y límites de la verificación.
+
 See the [tenth boot readiness review](research/tenth-boot-readiness.md) for the verified runtime, negative tests, transfer checks and remaining limits. The most recent console log is still from run nine.
 
 The launcher now refuses duplicate title folders and checks the selected module build IDs and effective patch instructions before mapping. The supervisor records observed kernel thread usage during creation bursts. The [SD checks and sampling limits](research/tenth-boot-readiness.md#checks-on-the-selected-sd-files) distinguish these diagnostics from physical boot evidence.

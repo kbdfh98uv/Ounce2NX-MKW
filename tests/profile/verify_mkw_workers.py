@@ -1,6 +1,6 @@
 """Optional, local-only MKW 917504 execution test.
 
-python3 -I tests/profile/verify_mkw_workers.py /path/to/exefs [--stress]
+python3 -I tests/profile/verify_mkw_workers.py /path/to/exefs [--stress] [--bundle DIR]
 Requires a C compiler, Unicorn 2.1.4 and the shader extraction requirements.
 Only the owner's private NSOs supply original instructions. No output images
 are written. Host mocks cover OS calls, heap allocation, worker creation and
@@ -21,6 +21,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "scripts"), str(Path(__file__).resolve().parent)]
+import mkw_first_boot as boot
 from mkw_exefs_audit import ORDER, audit, identity, lz4_block
 from test_mkw_workers import (
     BATCH,
@@ -42,22 +43,80 @@ ASYNC = 0x8C844
 STUBS = 0x5300000
 MAX_PATCH = 0x500000
 
-# Compile exactly the runtime's classifier and lowering pass for the host.
-WRAPPER = r"""
-#include "o2n/rewrite.h"
-#include <stdio.h>
-long rewrite(void *data, size_t bytes, uint64_t addr, void *stubs, size_t extent, uint64_t here) {
-    O2nRewriteTarget t = {data, bytes/4, addr, stubs, extent/4, 0, here};
-    O2nRewriteOptions opt = {.scale_ticks=true, .gate_entry=0x7000000};
-    O2nRewriteStats st;
-    char err[160];
-    if (o2n_rewrite_apply(&t,&opt,&st,err,sizeof(err))) {
-        fprintf(stderr, "rewrite failed: %s\n", err);
-        return -1;
-    }
-    return t.patch_used*4;
-}
-"""
+
+def loader():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "workers.so"
+        subprocess.run(
+            [
+                os.environ.get("CC", "cc"),
+                "-shared",
+                "-fPIC",
+                "-O2",
+                "-Iinclude",
+                "tests/profile/worker_loader.c",
+                "src/runtime/rewrite.c",
+                *(
+                    f"src/common/{name}.c"
+                    for name in (
+                        "config",
+                        "util",
+                        "patch",
+                        "peek",
+                        "pgate",
+                        "bisect",
+                        "upscale",
+                    )
+                ),
+                "-o",
+                str(path),
+            ],
+            check=True,
+            cwd=ROOT,
+        )
+        lib = ctypes.CDLL(str(path))
+    lib.rewrite.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint64] * 2
+    lib.rewrite.restype = ctypes.c_long
+    lib.place.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+    ]
+    lib.place.restype = ctypes.c_int
+    return lib
+
+
+def place(lib, ini, main, text_size, sdk_offset, sdk_size):
+    # Keep callback and ninth-boot test addresses at +0x800 and above free.
+    assert 0 < text_size <= len(main)
+    cave = ctypes.create_string_buffer(0x800)
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "game.ini"
+        path.write_bytes(ini)
+        size = lib.place(
+            os.fsencode(path),
+            (ctypes.c_char * len(main)).from_buffer(main),
+            text_size,
+            sdk_offset,
+            sdk_size,
+            cave,
+            CAVE,
+            len(cave),
+        )
+    if size <= 0:
+        raise ValueError("C loader rejected the worker replay plan or original words")
+    # Independently encode the worker assembly for comparison. Only the
+    # loader output is executable in this replay.
+    for pc, expected in program()[0].items():
+        buf, pos = (cave, pc - CAVE) if pc >= CAVE else (main, pc)
+        if struct.unpack_from("<I", buf, pos)[0] != expected:
+            raise ValueError(f"worker word mismatch at {pc:#x}")
+    return cave.raw[:size]
 
 
 def verify_callers(image, text_bytes):
@@ -122,7 +181,16 @@ def verify_callers(image, text_bytes):
         assert struct.unpack_from("<Q", image, slot)[0] == target
 
 
-def prepare(exefs):
+def prepare(exefs, bundle=None):
+    boot.check_recipe(boot.PROFILE)
+    ini = boot.reference_ini(boot.PROFILE)
+    if bundle:
+        verified = boot.check_bundle(bundle)
+        packaged = (bundle / "game.ini").read_bytes()
+        if packaged != ini:
+            raise ValueError("packaged game.ini differs from the reviewed profile")
+        ini = packaged
+        print("Verified bundle", verified["commit"], verified["runtime_id"])
     patches = identity._profile_values(PROFILE.parents[1])["patch"]
     report = audit(exefs, patches)
     assert report["verified_segments"] == 15
@@ -133,31 +201,7 @@ def prepare(exefs):
         report["verified_patch_words"],
         "original patch words",
     )
-    with tempfile.TemporaryDirectory() as tmp:
-        lib = Path(tmp) / "rewrite.so"
-        subprocess.run(
-            [
-                os.environ.get("CC", "cc"),
-                "-shared",
-                "-fPIC",
-                "-O2",
-                "-Iinclude",
-                "src/runtime/rewrite.c",
-                "src/common/util.c",
-                "-x",
-                "c",
-                "-",
-                "-o",
-                str(lib),
-            ],
-            input=WRAPPER,
-            text=True,
-            check=True,
-            cwd=ROOT,
-        )
-        rewrite = ctypes.CDLL(str(lib)).rewrite
-    rewrite.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint64] * 2
-    rewrite.restype = ctypes.c_long
+    lib = loader()
     addr, used = 0, 0
     stubs = ctypes.create_string_buffer(MAX_PATCH)
     _, originals = program()
@@ -176,7 +220,7 @@ def prepare(exefs):
             verify_callers(image, text_bytes)
         # Keep MAIN's unrelocated pointers as RVAs in the emulator.
         delta = report["modules"]["rtld"]["mapped_bytes"]
-        size = rewrite(
+        size = lib.rewrite(
             (ctypes.c_char * len(image)).from_buffer(image),
             text_bytes,
             addr,
@@ -190,14 +234,27 @@ def prepare(exefs):
         if module == "main":
             for pc, old in originals.items():
                 assert struct.unpack_from("<I", image, pc)[0] == old
-            main = bytes(image)
+            main = image
+        if module == "sdk":
+            sdk_offset = addr - delta
         addr += meta["mapped_bytes"]
     assert addr - delta <= STUBS and STUBS + used < CAVE
-    return main, stubs.raw[:used]
+    cave = place(
+        lib,
+        ini,
+        main,
+        report["modules"]["main"]["text_bytes"],
+        sdk_offset,
+        report["modules"]["sdk"]["text_bytes"],
+    )
+    print(
+        "PASS C loader applied 19 patches and verified 11 worker branches and 169 cave words"
+    )
+    return bytes(main), stubs.raw[:used], cave
 
 
 class Runner:
-    def __init__(self, binary, stubs):
+    def __init__(self, binary, stubs, cave):
         m = self.m = uc.Uc(uc.UC_ARCH_ARM64, uc.UC_MODE_ARM)
         m.ctl_set_cpu_model(arm.UC_CPU_ARM64_MAX)
         m.mem_map(0x1000, len(binary) - 0x1000)
@@ -208,9 +265,7 @@ class Runner:
         m.mem_map(POOL, 0x200000)
         self.free = SP + 0x10000
         self.log = []
-        self.program = program()[0]
-        for pc, val in self.program.items():
-            self.put(pc, "I", val)
+        m.mem_write(CAVE, cave)
         self.stubs = {
             0x2BAF700,
             0x3F0BB0,
@@ -723,6 +778,30 @@ def varying_stress(images):
     )
 
 
+def wide_stress(images):
+    # One destination receives an entire six-lane burst, then the
+    # number of entries in a full enlarged ring. None may be lost.
+    count = calls = signals = 0
+    for pc, include, caller, n in product(CTORS, (0, 1), (0, 1, 4), (54, 64)):
+        batch = ScheduledBatch(*images)
+        batch.ctor(pc, include)
+        batch.identity(caller, (caller, (caller + 1) % 6, (caller + 2) % 6))
+        signals += batch.schedule(
+            range(4), (), source=[5] * n, inline_join=bool(include)
+        )
+        assert all(lane == 2 for _, lane in batch.calls)
+        calls += len(batch.calls)
+        batch.destroy()
+        count += 1
+        del batch
+        if count % 3 == 0:
+            gc.collect()
+    assert (count, calls, signals) == (36, 2124, 72)
+    print(
+        f"PASS {count} wide bursts and releases, {calls} tasks, {signals} worker completions"
+    )
+
+
 def pressure_stress(images):
     # Each source lane fits the original mailbox + eight queued pointers.
     # After projection, the competing jobs all target one participant.
@@ -822,12 +901,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exefs", type=Path)
     parser.add_argument(
+        "--bundle",
+        type=Path,
+        help="verify the extracted Actions bundle for this checkout and replay its game.ini",
+    )
+    parser.add_argument(
         "--stress", action="store_true", help="run graph and caller migration schedules"
     )
     if not __debug__:
         parser.error("assertions are required")
     args = parser.parse_args()
-    images = prepare(args.exefs)
+    images = prepare(args.exefs, args.bundle)
     for old in (True, False):
         Runner(*images).boot(old)
     orders = permutations(range(3))
@@ -857,6 +941,7 @@ def main():
         reuse_stress(images)
         pressure_stress(images)
         varying_stress(images)
+        wide_stress(images)
 
 
 if __name__ == "__main__":

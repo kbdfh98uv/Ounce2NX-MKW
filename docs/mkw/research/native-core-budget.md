@@ -242,13 +242,22 @@ patches and 169 cave words. Earlier worker plans are incompatible.
 
 Run from the checkout with devkitA64 and the Python dependencies in Actions.
 The last two commands take a private ExeFS and do not need RomFS or keys.
+Use an extracted MKW Actions bundle from the exact checkout for the final command.
 
 ~~~sh
 make check-public check-cave
 python3 -m unittest discover -s tests/profile -p 'test_*.py' -v
 python3 -I scripts/mkw_exefs_audit.py /path/to/exefs --profile games/mario-kart-world
-python3 -I tests/profile/verify_mkw_workers.py /path/to/exefs --stress
+python3 -I tests/profile/verify_mkw_workers.py /path/to/exefs --bundle /path/to/extracted-runtime --stress
 ~~~
+
+The optional `--bundle` checks the six manifest files, runtime segments,
+compiler ID, commit and game.ini before loading any private modules.
+Without it the replay uses the reviewed reference profile. The host
+[loader](../../../tests/profile/worker_loader.c) reads the INI, encodes
+branches and applies the patches with the production C routines. A second
+encoder checks all worker branches and cave words. Unicorn runs the C
+loader output at test addresses. It does not boot Horizon or the full NSO.
 
 The local check verified five IDs, 15 segment hashes, 19 original patch
 words and the Switch 2 NPDM. The C rewriter scanned and applied to 14,412,728
@@ -276,7 +285,8 @@ The optional stress run covers the following cases with the same SDK mocks.
 | 36 consecutive batches per constructor and shape, alternating dependencies and caller locations | 216 | 1,512 | 450 |
 | Four concentrated loads at each constructor, original and reduced, with teardown | 24 | 420 | 84 |
 | Variable graphs of 2 to 28 jobs with changing scheduling order and delayed participants | 216 | 2,880 | 450 |
-| Total | 1,704 | 13,548 | 3,554 |
+| 54 or 64 jobs with the same destination, three caller identities, all constructors and both shapes | 36 | 2,124 | 72 |
+| Total | 1,740 | 15,672 | 3,626 |
 
 The triples include synthetic combinations beyond what a single fixed
 affinity mask allows. The harness checks the observed SDK call sequence,
