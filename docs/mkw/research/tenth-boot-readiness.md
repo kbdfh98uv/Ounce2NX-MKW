@@ -1,6 +1,6 @@
 # Switch V1 readiness for MKW 1.8.0, run ten
 
-**Decision as of 2026-12-14.** The host checks support preparing the
+**Decision as of 2026-12-15.** The host checks support preparing the
 experimental title. The complete private installation, maximum simultaneous
 thread count, peak RAM and first guest image remain unverified. Run nine is
 the latest physical evidence. The host checks, launcher and supervisor have
@@ -110,6 +110,31 @@ uses existing resource queries, closes temporary handles and never changes
 the thread limit. Failures produce an unavailable diagnostic. The test
 injects failed queries, completed threads and a full 96-slot application
 group. Inputs to this test are synthetic.
+
+## Original image and active SD readback
+
+A synthetic test staged an unrelated RomFS labeled 917504. Its part hashes
+were correct for that image, even though the ExeFS came from a different
+fixture. The guarded transfer now reconstructs the expected raw byte stream
+from the selected loose RomFS before writing. A same-size source change
+also fails. The six-part test uses a smaller part limit and checks changes
+on both sides of a boundary and a renamed file. It exercises the split logic
+without claiming a new 23 GB transfer.
+
+The [read-only check](../../../games/mario-kart-world/README.md#check-the-staged-files-without-writing-to-the-card)
+compares the active ExeFS, NPDM, game.ini, packed parts, manifest, ready
+marker, selected shader files and staged NSP against the verified local
+inputs. It checks boot logging and game entry in settings.ini. Tests
+disallow card writes during this operation and cover an interrupted upload,
+a parked update, competing higher versions, duplicate numeric versions and
+stale compiler receipts. The historical source had 206,202 files and 124
+directories. A consistent local source and image can both be incomplete.
+
+A separate risk is `video_capture = on`. The runtime requests a 96 MiB
+recording buffer if enabled. That amount is comparable to the 140 MiB
+left at the eighth run's last sample. The ninth log shows recording off.
+The host warns about the setting without altering it. No conclusion about
+peak allocation follows from subtracting samples from different runs.
 
 ## Data protection and remaining checks
 

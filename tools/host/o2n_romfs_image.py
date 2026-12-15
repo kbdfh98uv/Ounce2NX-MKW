@@ -120,6 +120,7 @@ def inventory(root):
 
 
 class Writer:
+    """A None destination hashes the canonical byte stream without storing another copy."""
     def __init__(self, directory):
         self.directory, self.pos, self.parts = directory, 0, []
         self.file = None
@@ -129,10 +130,12 @@ class Writer:
         while view:
             if self.pos % PART == 0:
                 self.close()
-                self.file = (self.directory / str(len(self.parts))).open('xb')
+                if self.directory is not None:
+                    self.file = (self.directory / str(len(self.parts))).open('xb')
                 self.parts.append({'size': 0, 'sha256': hashlib.sha256()})
             n = min(len(view), PART - self.pos % PART)
-            self.file.write(view[:n])
+            if self.file is not None:
+                self.file.write(view[:n])
             self.parts[-1]['sha256'].update(view[:n])
             self.parts[-1]['size'] += n
             self.pos += n
@@ -149,13 +152,8 @@ class Writer:
             self.file = None
 
 
-def build(root, output, version, *, replacements=None):
-    """Build from original files plus optional, existing-path-only overrides."""
-    root, output = root.resolve(), output.resolve()
-    if not root.is_dir() or output.exists() or root in output.parents or output == root:
-        raise ValueError('source must exist and output must be new, outside source')
-    if not 0 <= version <= NONE:
-        raise ValueError('invalid numeric version')
+def emit(root, directory, version, replacements):
+    """Use the same layout, padding, payload order and part boundaries for build and audit."""
     dirs, files = inventory(root)
     replacements = replacements or {}
     for key, replacement in replacements.items():
@@ -163,9 +161,7 @@ def build(root, output, version, *, replacements=None):
             raise ValueError('invalid RomFS replacement')
         files[key] = replacement.stat().st_size
     header, meta, extents, total = layout(dirs, files)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path(tempfile.mkdtemp(prefix='.romfs-build-', dir=output.parent))
-    w = Writer(tmp)
+    w = Writer(directory)
     try:
         w.write(header)
         w.pad(0x200)
@@ -185,22 +181,38 @@ def build(root, output, version, *, replacements=None):
         w.pad(align(w.pos, 4))
         for table in meta:
             w.write(table)
-        w.close()
         if w.pos != total:
             raise ValueError('image size mismatch')
         parts = [{'size': p['size'], 'sha256': p['sha256'].hexdigest()} for p in w.parts]
-        (tmp / 'manifest.json').write_text(json.dumps({'version': version, 'size': total,
-            'files': len(files), 'directories': len(dirs), 'parts': parts}, indent=2) + '\n')
-        (tmp / 'ready').write_bytes(struct.pack('<8sIIQ', b'O2NRFS01', version, len(parts), total))
-        tmp.rename(output)
+        return {'version': version, 'size': total, 'files': len(files),
+                'directories': len(dirs), 'parts': parts}
     finally:
         w.close()
+
+
+def build(root, output, version, *, replacements=None):
+    """Build from original files plus optional, existing-path-only overrides."""
+    root, output = root.resolve(), output.resolve()
+    if not root.is_dir() or output.exists() or root in output.parents or output == root:
+        raise ValueError('source must exist and output must be new, outside source')
+    if not 0 <= version <= NONE:
+        raise ValueError('invalid numeric version')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix='.romfs-build-', dir=output.parent))
+    try:
+        manifest = emit(root, tmp, version, replacements)
+        (tmp / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+        (tmp / 'ready').write_bytes(struct.pack('<8sIIQ', b'O2NRFS01', version,
+                                                len(manifest['parts']), manifest['size']))
+        tmp.rename(output)
+    finally:
         if tmp.exists():
             shutil.rmtree(tmp)
-    print('%d files, %d directories, %d bytes, %d parts' % (len(files), len(dirs), total, len(parts)))
+    print('%d files, %d directories, %d bytes, %d parts' %
+          (manifest['files'], manifest['directories'], manifest['size'], len(manifest['parts'])))
 
 
-def verify(directory):
+def verify(directory, *, source=None):
     m = json.loads((directory / 'manifest.json').read_text())
     parts = m['parts']
     if not 1 <= len(parts) <= 64 or sum(p['size'] for p in parts) != m['size']:
@@ -216,7 +228,14 @@ def verify(directory):
                 h.update(data)
         if (directory / str(i)).stat().st_size != p['size'] or h.hexdigest() != p['sha256']:
             raise ValueError('part %d failed verification' % i)
+    if source is not None:
+        if not source.is_dir():
+            raise ValueError('missing original RomFS source')
+        expected = emit(source, None, m['version'], None)
+        if any(m.get(key) != value for key, value in expected.items()):
+            raise ValueError('packed RomFS differs from the selected source tree')
     print('Verified %d parts (%d bytes)' % (len(parts), m['size']))
+    return m
 
 
 if __name__ == '__main__':
@@ -228,8 +247,9 @@ if __name__ == '__main__':
     b.add_argument('--version', type=int, required=True)
     v = sub.add_parser('verify')
     v.add_argument('directory', type=Path)
+    v.add_argument('--source', type=Path, help='also compare with the original loose RomFS')
     a = ap.parse_args()
     if a.command == 'build':
         build(a.source, a.output, a.version)
     else:
-        verify(a.directory)
+        verify(a.directory, source=a.source)
