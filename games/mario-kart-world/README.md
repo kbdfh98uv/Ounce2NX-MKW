@@ -74,6 +74,42 @@ python3 -I scripts/sdftp.py --via /path/to/sd push-mkw-first-boot private/mkw-pa
 
 For a prebuilt Actions runtime, append `--bundle "$runtime_dir"` to `push-mkw-first-boot` to check the local NSP receipt before any SD changes. The transfer verifies the local ExeFS and RomFS image, checks the SD copy of the image, prepares the game with system clocks and boot logging, and copies the installer last. It accepts an existing identical packed image on retry. An existing card pack requires a local source for verification. Keep the title closed if staging is interrupted. See the [packed RomFS format and transfer](../../docs/mkw/research/ounce2nx/romfs-implementation.md).
 
+### Check the staged files without writing to the card
+
+For the original-image candidate, staging and readback compare the packed
+RomFS with the loose `romfs/` next to the selected ExeFS. Both passes stream
+the loose files and reconstruct the canonical header, padding, tables and part
+hashes without storing another image. Keep the source tree stable. An
+intentional compact image belongs to the separate activation procedure below.
+The generic image verifier still supports checking that image on its own.
+
+With the title closed, use the local NSP and its receipt, the extracted
+Actions bundle for this checkout and the same packed directory used for
+staging. For a check of conventional shader coverage include the private
+extraction inventory.
+
+~~~bash
+python3 -I scripts/sdftp.py --via /path/to/sd check-mkw-first-boot private/mkw-packed \
+    --bundle "$runtime_dir" --inventory /path/to/private-extract/shaders.tsv
+~~~
+
+Omitting `--inventory` checks the loader files and compares any selected
+shader files without certifying inventory coverage. With the inventory, the
+check requires VS, PS and CS, every supplied key and stage, and a matching
+compiler receipt. The receipt cannot establish the compiler used for a
+separate fix pack. Check any warnings. A partial extraction may still cover
+every key in the supplied list.
+
+Readback expects the exact system-clock INI produced by `push-mkw-first-boot`,
+the active numeric update, boot logging and the staged installer. It rejects
+stale shader parts, conflicting update folders and missing files. It leaves
+parked folders and prior settings untouched. Over USB the host can need space
+for a temporary copy of the largest part. A positive result describes the SD
+files at the time of checking. It cannot verify the installed title, save
+contents or successful execution.
+
+### Physical evidence
+
 Install the experimental NSP from `switch/ounce2nx/install/` and launch it once. Collect the resulting log and any crash report privately:
 
 ~~~bash

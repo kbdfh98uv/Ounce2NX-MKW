@@ -74,6 +74,30 @@ class Packed(unittest.TestCase):
         self.assertEqual(struct.unpack('<10Q', h)[1] % 4, 0)
         self.assertGreater(size, 5 << 30)
 
+    def test_verify_source_across_six_parts(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(rom, "PART", 1024):
+            root, image = Path(tmp) / "source", Path(tmp) / "image"
+            root.mkdir()
+            payload = root / "payload"
+            original = bytes(range(256)) * 19
+            payload.write_bytes(original)
+            rom.build(root, image, 917504)
+            with patch.object(rom.tempfile, "mkdtemp", side_effect=AssertionError("extra copy")):
+                self.assertEqual(len(rom.verify(image, source=root)["parts"]), 6)
+            for offset in (0, 511, 512, 3584, len(original) - 1):
+                with self.subTest(offset=offset):
+                    modified = bytearray(original)
+                    modified[offset] ^= 1
+                    payload.write_bytes(modified)
+                    with self.assertRaisesRegex(ValueError, "selected source tree"):
+                        rom.verify(image, source=root)
+            payload.write_bytes(original)
+            payload.rename(root / "renamed")
+            with self.assertRaisesRegex(ValueError, "selected source tree"):
+                rom.verify(image, source=root)
+            # A self-consistent alternate image can still be verified on its own.
+            rom.verify(image)
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=2)

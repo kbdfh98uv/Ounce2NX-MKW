@@ -112,6 +112,9 @@ Commands:
   push-mkw-first-boot <directory> [--bundle <extracted runtime directory>]
                                     stage MKW 1.8.0 ExeFS and packed RomFS, enable
                                     boot diagnostics and copy the experimental NSP last
+  check-mkw-first-boot <directory> --bundle <extracted runtime directory> [--inventory <shaders.tsv>]
+                                    read back the active MKW files and staged NSP
+                                    without changing the card or installing anything
   stage-romfs <profile> <card folder | usb | URI> [--full] [--tmp DIR]
                                     the same as --via <...> push-romfs
   rm <remote>                       delete one file under /switch/ounce2nx
@@ -298,14 +301,24 @@ def cmd_push_romfs(card, args):
     push_romfs(card, prof, full)
 
 
-def verify_romfs_image(directory, version):
+def verify_romfs_image(directory, version, *, source=None):
     sys.path.insert(0, os.path.join(REPO, "tools", "host"))
     import o2n_romfs_image as image
-    image.verify(directory)
-    m = json.loads((directory / "manifest.json").read_text())
+    m = image.verify(directory, source=source)
     if m["version"] != version:
         raise o2n_card.CardError("packed RomFS version mismatch")
+    if source is not None:
+        print("Matched the selected source tree (%d files, %d directories)." %
+              (m["files"], m["directories"]))
     return [str(i) for i in range(len(m["parts"]))] + ["manifest.json", "ready"]
+
+
+def check_active_image(card, directory, names, final):
+    if set(card.list(final)) != set(names) or not all(
+        card.same(str(directory / name), 0, (directory / name).stat().st_size,
+                  final + "/" + name, full=True) for name in names
+    ):
+        raise o2n_card.CardError("active packed RomFS differs from the verified local image")
 
 
 def publish_verified_romfs_image(card, directory, names, update, *, reuse_existing=False):
@@ -316,11 +329,7 @@ def publish_verified_romfs_image(card, directory, names, update, *, reuse_existi
     if card.exists(final):
         if not reuse_existing:
             raise o2n_card.CardError("active packed RomFS exists; not replacing it")
-        if set(card.list(final)) != set(names) or not all(
-            card.same(str(directory / name), 0, (directory / name).stat().st_size,
-                      final + "/" + name, full=True) for name in names
-        ):
-            raise o2n_card.CardError("active packed RomFS differs from the verified local image")
+        check_active_image(card, directory, names, final)
         print("Packed RomFS already verified: " + final)
         return
     expected = set(names)
@@ -1574,7 +1583,22 @@ def cmd_push_game(card, args):
 
 
 def cmd_push_mkw_first_boot(card, args):
-    if len(args) != 1 and not (len(args) == 3 and args[1] == "--bundle"):
+    mkw_first_boot_files(card, args, check_only=False)
+
+
+def cmd_check_mkw_first_boot(card, args):
+    mkw_first_boot_files(card, args, check_only=True)
+
+
+def mkw_first_boot_files(card, args, *, check_only):
+    args, bundle = take_value(args, "--bundle")
+    inventory = None
+    if check_only:
+        args, inventory = take_value(args, "--inventory")
+        if len(args) != 1 or not bundle or inventory == "":
+            die("usage: check-mkw-first-boot <packed RomFS directory> --bundle <runtime directory> "
+                "[--inventory <shaders.tsv>]")
+    elif len(args) != 1 or bundle == "":
         die("usage: push-mkw-first-boot <packed RomFS directory> [--bundle <runtime directory>]")
     from mkw_first_boot import PROFILE, check_bundle, preflight
     from o2n_mesh_activate import NAME as mesh_receipt
@@ -1588,14 +1612,16 @@ def cmd_push_mkw_first_boot(card, args):
     version = prof["version"]
     extra_modules = set(MODULES) - EXPECTED_MODULE_IDS.keys() - {"main.npdm"}
     try:
-        preflight(PROFILE, exefs, deep=True)
-        if len(args) == 3:
-            check_bundle(args[2], nsp)
+        report = preflight(PROFILE, exefs, inventory=inventory, graphics=bool(inventory), deep=True)
+        if bundle:
+            report["bundle"] = check_bundle(bundle, nsp)
+        if inventory and not report["pack_uam_current"]:
+            raise ValueError("missing or stale shader compiler receipt for this runtime")
         if extra_modules.intersection(path.name.lower() for path in exefs.iterdir()):
             raise ValueError("ExeFS contains modules outside the verified MKW 1.8.0 set")
         if read_romfs_hide(profile, prof):
             raise ValueError("packed RomFS cannot use romfs_hide")
-        names = verify_romfs_image(packed, version)
+        names = verify_romfs_image(packed, version, source=exefs.parent / "romfs")
         folder, info = ini_text(profile, handheld_clocks="system")
         check_swap_targets(profile)
     except (OSError, ValueError, KeyError, TypeError, struct.error) as e:
@@ -1604,8 +1630,10 @@ def cmd_push_mkw_first_boot(card, args):
     top = "%s/games/%s" % (ROOT, folder)
     check_mkw_card_title(card, prof)
     game_names = {name.lower() for name in card.list(top)}
+    if check_only and ("game.ini" not in game_names or folder not in card.list(ROOT + "/games")):
+        die("MKW check: cannot confirm the active folder and game.ini")
     check_mkw_pack_overrides(prof, game_names)
-    if not prof.get("shader_pack") and game_names.intersection({PACK_NAME, PACK_FIX_NAME}):
+    if not prof.get("shader_pack") and game_names.intersection(mkw_shader_names()):
         die("MKW first boot: an unverified shader pack would load from the card. "
             "Select its local copy in local.ini or preserve it outside the game folder")
     if mesh_receipt in game_names:
@@ -1616,20 +1644,88 @@ def cmd_push_mkw_first_boot(card, args):
             % (top, MOVIES_NAME))
 
     update = "%s/updates/%d" % (top, version)
-    if not card.exists(update) and card.exists(update + PARKED):
+    if not check_only and not card.exists(update) and card.exists(update + PARKED):
         update += PARKED
     card_modules = card.list(update + "/exefs")
     if extra_modules.intersection(name.lower() for name in card_modules):
         die("MKW first boot: the card's ExeFS contains modules outside the verified set")
+    settings = boot_settings(card.read(top + "/settings.ini"))
+    _, level, stop, capture = settings
+    if capture:
+        print("Warning: video_capture is on. Recording can reserve 96 MiB of application memory.")
+    installer = "%s/install/%s.nsp" % (ROOT, safe)
+    if check_only:
+        check_mkw_selection(card, top, version)
+        if card.size(top + "/game.ini") != len(info) or card.read(top + "/game.ini") != info:
+            die("MKW check: game.ini differs from the system-clock staging profile")
+        if stop != "run" or level in ("off", "error"):
+            die("MKW check: settings.ini disables game entry or boot logging")
+        compare_card_file(card, nsp, installer)
+        for name in (*EXPECTED_MODULE_IDS, "main.npdm"):
+            compare_card_file(card, exefs / name, update + "/exefs/" + name)
+        check_mkw_card_shaders(card, prof, top, game_names)
+        check_active_image(card, packed, names, update + "/romfs/.o2n-packed")
+        for warning in report["warnings"]:
+            print("Warning:", warning)
+        print("MKW: active files and staged NSP match runtime %s, update %d." %
+              (report["bundle"]["runtime_id"], version))
+        if report["graphics_inventory_covered"]:
+            print("Covered %d supplied shader keys. Inventory completeness is unknown." %
+                  report["inventory_keys"])
+        else:
+            print("Loader-only check. Shader coverage was not verified.")
+        print("Read-only check. Installed title, save data and hardware execution remain unverified.")
+        return
+
     publish_verified_romfs_image(card, packed, names, update, reuse_existing=True)
     park_updates(card, profile, prof)
     push_exefs(card, str(exefs), folder, version)
     if prof.get("shader_pack"):
         push_pack(card, prof)
     card.put_bytes(info, top + "/game.ini")
-    prepare_boot_settings(card, top + "/settings.ini")
-    card.put(nsp, "%s/install/%s.nsp" % (ROOT, safe), full=True)
+    prepare_boot_settings(card, top + "/settings.ini", settings)
+    card.put(nsp, installer, full=True)
     print("MKW 1.8.0 first-boot files staged; install the experimental NSP and collect last.log.")
+
+
+def compare_card_file(card, src, dest):
+    if not card.same(str(src), 0, os.path.getsize(src), dest, full=True):
+        die("MKW check: missing or different file on card: %s" % dest)
+
+
+def check_mkw_selection(card, top, version):
+    # The runtime chooses the highest numeric update separately for each
+    # tree. A leading-zero alias can also tie the selected version.
+    versions = card.list(top + "/updates")
+    if str(version) not in versions:
+        die("MKW check: selected update is missing or parked")
+    for name in versions:
+        if (name != str(version) and re.fullmatch(r"[0-9]+", name)
+                and version <= int(name) <= 0xffffffff):
+            alt = top + "/updates/" + name
+            if card.is_dir(alt + "/romfs") or card.size(alt + "/exefs/main") is not None:
+                die("MKW check: competing active update " + name)
+
+
+def mkw_shader_names():
+    names = {PACK_NAME, PACK_FIX_NAME, SBUF_NAME}
+    names.update(PACK_PART_FMT % i for i in range(1, PACK_PARTS))
+    return names
+
+
+def check_mkw_card_shaders(card, prof, top, game_names):
+    expected = {}
+    if prof.get("shader_pack"):
+        pack = Path(prof["shader_pack"]).expanduser()
+        for i, part in enumerate(pack_parts(str(pack))):
+            expected[PACK_PART_FMT % i if i else PACK_NAME] = part
+        for name in (SBUF_NAME, PACK_FIX_NAME):
+            if pack.with_name(name).is_file():
+                expected[name] = pack.with_name(name)
+    if game_names.intersection(mkw_shader_names()) != set(expected):
+        die("MKW check: missing or stale shader files on the card")
+    for name, src in expected.items():
+        compare_card_file(card, src, top + "/" + name)
 
 
 def check_mkw_pack_overrides(prof, game_names):
@@ -1995,23 +2091,34 @@ SETTINGS_KEYS = ("log_level", "svc_trace", "ipc_trace", "boot_stop", "retry_stop
                  "draw_dump_sticks")
 
 
-def prepare_boot_settings(card, remote):
-    """Enable game entry and boot logging without replacing unrelated settings."""
-    data = card.read(remote) or b""
+def boot_settings(data):
+    data = data or b""
+    # The C parser uses fgets with a 640-byte buffer. Never interpret an
+    # ambiguous partial line as evidence that logging and game entry work.
+    if b"\0" in data or any(len(line) >= 639 for line in data.split(b"\n")):
+        die("MKW: invalid NUL or overlong line in settings.ini")
     lines = data.decode("utf-8", "replace").split("\n")
     if not lines[-1]:
         lines.pop()
-    level, stop = "off", "run"
+    level, stop, capture = "off", "run", False
     for line in lines:
         # o2n_config_load skips whole-line comments; an inline suffix makes
         # the value invalid. The last valid assignment takes precedence.
-        key, _, value = line.split("\0", 1)[0].partition("=")
+        key, _, value = line.partition("=")
         key = key.lstrip(" \t").rstrip(" \t\r\n")
         value = value.lstrip(" \t").rstrip(" \t\r\n")
         if key == "log_level" and value in ("off", "error", "info", "debug", "trace"):
             level = value
         elif key == "boot_stop" and value in ("selftest", "map", "run"):
             stop = value
+        elif key == "video_capture" and value in ("on", "off"):
+            capture = value == "on"
+    return lines, level, stop, capture
+
+
+def prepare_boot_settings(card, remote, settings):
+    """Enable game entry and boot logging without replacing unrelated settings."""
+    lines, level, stop, _ = settings
     edits = []
     if level in ("off", "error"):
         edits.append(("log_level", None, "info"))
@@ -2217,6 +2324,7 @@ COMMANDS = {"ls": cmd_ls, "push-game": cmd_push_game, "push-nsp": cmd_push_nsp,
             "push-exefs": cmd_push_exefs, "push-romfs": cmd_push_romfs, "rm": cmd_rm,
             "push-romfs-image": cmd_push_romfs_image,
             "push-mkw-first-boot": cmd_push_mkw_first_boot,
+            "check-mkw-first-boot": cmd_check_mkw_first_boot,
             "rm-game": cmd_rm_game,
             "pull-logs": cmd_pull_logs, "pull-modules": cmd_pull_modules,
             "write-ini": cmd_write_ini,
