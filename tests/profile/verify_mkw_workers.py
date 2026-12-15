@@ -110,6 +110,8 @@ def verify_callers(image, text_bytes):
             site - 12, 0x2BADE80
         )
     for slot, target in (
+        (0x36668B8, 0x281C140),
+        (0x3666900, 0x71F730),
         (0x36D3250, 0x37BE968),
         (0x35A0288, 0x2088040),
         (0x36D3248, 0x375E9B0),
@@ -276,8 +278,19 @@ class Runner:
         result = 0
         if pc == 0xB9D0:
             self.put(self.get(x0), "H", 0x77)
-        if pc in (0x3F0BB0, 0x3F24C0, 0x3F18E0):
+        if (
+            pc == 0x3F0BB0
+            and hasattr(self, "table_size")
+            and not hasattr(self, "table")
+        ):
+            assert x1 == self.table_size and x2 == 8 and self.x(3) == 0
+            result = self.alloc(x1 + 32) + 16
+            self.table = result
+            self.m.mem_write(result - 16, b"\xa5" * (x1 + 32))
+        elif pc in (0x3F0BB0, 0x3F24C0, 0x3F18E0):
             result = self.alloc(x1)
+        if pc == 0x71F000 and hasattr(self, "table_size"):
+            self.check_ring(x0 + 0xD8, self.get(POOL, "I") + 1)
         if pc in (0x5DE460, 0x3E3550):
             result = self.alloc(x0)
         if pc == 0x2BADE80:
@@ -358,6 +371,11 @@ class Runner:
         if baseline:
             # Only the original game instructions for this constructor call.
             self.put(pc, "I", program()[1][pc])
+        self.baseline = baseline
+        self.worker_count = include + (5 if baseline else 2)
+        self.table_size = self.worker_count * 8
+        if not baseline:
+            self.table_size += (self.worker_count + 1) * 512
         self.put(0x37BE6A8, "Q", JOBS)
         self.put(0x375E9B4, "I", 6)
         self.put(TABLE, "QQB", 0, 0, include)
@@ -372,8 +390,68 @@ class Runner:
         assert [t[3] for t in self.log if t[0] == 0x2BAEBA0] == expected
         assert sum(t[0] == 0x71F000 for t in self.log) == len(expected)
 
+        assert self.get(POOL + 8) == self.table
+        self.check_ring(POOL + 16, 0)
+        self.check_bounds()
         self.include = include
         self.put(0x37BE968, "I", 0x77)
+
+    def check_ring(self, ctx, index):
+        base = self.table + self.worker_count * 8 + index * 512
+        assert self.get(ctx + 0x18) == (ctx + 0x2C if self.baseline else base)
+        assert self.get(ctx + 0x20, "I") == (8 if self.baseline else 64)
+        assert self.get(ctx + 0x24) == 0  # head and queued count
+
+    def check_bounds(self):
+        for address in (self.table - 16, self.table + self.table_size):
+            assert self.m.mem_read(address, 16) == b"\xa5" * 16
+
+    def fill_rings(self):
+        # Exercise the original locked producer through one wrap of
+        # every ring, including the very last byte of the allocation.
+        self.stubs.update((0x2BAE090, 0x2BAE0A0))
+        self.put(BATCH + 0x30, "IIQ", 1, 1, TABLE + 256)
+        contexts = [POOL + 16] + [
+            self.get(self.get(self.table + 8 * i) + 8) + 0xD8
+            for i in range(self.worker_count)
+        ]
+        for index, ctx in enumerate(contexts):
+            self.put(TABLE + 256, "Q", ctx)
+            self.put(ctx + 8, "Q", JOBS)  # occupied mailbox
+            self.put(ctx + 0x24, "I", 61)
+            lane = self.get(ctx + 0xF8, "I")
+            for offset in range(64):
+                ptr = JOBS + 8 * (1 + index * 64 + offset)
+                self.run(0x259C170, 0x90000, x0=BATCH, x1=lane, x2=ptr)
+                assert self.x(0) == 1 and self.get(ctx + 0x28, "I") == offset + 1
+        for index, ctx in enumerate(contexts):
+            base = self.get(ctx + 0x18)
+            for offset in range(64):
+                expected = JOBS + 8 * (1 + index * 64 + offset)
+                assert self.get(base + 8 * ((61 + offset) % 64)) == expected
+            self.put(ctx + 8, "Q", 0)
+            self.put(ctx + 0x24, "Q", 0)
+        self.check_bounds()
+
+    def destroy(self):
+        # Run the pool destructor and its table release. Intercept thread
+        # shutdown, per-object deletion, SDK cleanup and the heap free.
+        stop, delete, release = 0x71F730, 0x281C140, 0x1A3A30
+        self.stubs.update(
+            (stop, delete, release, 0x1A3BF0, 0x2BADE20, 0x45C2E0, 0x8070E0)
+        )
+        workers = [
+            self.get(self.get(self.table + 8 * i) + 8) for i in range(self.worker_count)
+        ]
+        self.log.clear()
+        self.run(0x281BD70, 0x90000, x0=POOL)
+        events = [
+            (pc, ptr) for pc, ptr, *_ in self.log if pc in (stop, delete, release)
+        ]
+        expected = [(pc, obj) for obj in workers for pc in (stop, delete)]
+        assert events == expected + [(release, self.table)]
+        assert self.get(POOL) == self.get(POOL + 8) == 0
+        self.check_bounds()
 
     def kick(self, pc, mask, core=0, samples=()):
         self.log.clear()
@@ -429,15 +507,20 @@ class Runner:
             p + 0x200 for p in live
         ]
 
-    def inline(self, edges=(), *, deliver=True):
+    def inline(self, edges=(), *, deliver=True, source=None):
         # A pool that omits worker zero can pin a task to zero only
         # when the caller owns it. Keep other tasks unrestricted there.
-        source = [0 if self.include or self.caller == 0 else 31, 1, 2, 3, 4, 5, 31]
+        if source is None:
+            source = [0 if self.include or self.caller == 0 else 31, 1, 2, 3, 4, 5, 31]
+        n = len(source)
+        # The engine appends one terminal edge per job as well as the
+        # explicit dependencies. Keep room for both and the ready ring.
+        capacity = max(32, 1 << (n + len(edges) + 6).bit_length())
         self.log.clear()
         graph = self.alloc(0x100)
-        nodes = self.alloc(0x100)
-        self.put(graph + 8, "IIQ", 7, 7, nodes)
-        for i in range(7):
+        nodes = self.alloc(n * 8)
+        self.put(graph + 8, "IIQ", n, n, nodes)
+        for i in range(n):
             node = self.alloc(0x40)
             self.put(nodes + 8 * i, "Q", node)
             self.put(node + 4, "H", 1)  # one execution per task
@@ -455,14 +538,14 @@ class Runner:
         self.put(BATCH + 0xB8, "II", 0x8000FFFF, 0x21)
         self.put(BATCH + 0xE8, "I", 0x21)
         for off in (0, 0x10, 0x20, 0x40, 0x58, 0x70, 0x88):
-            self.put(BATCH + off, "IIQ", 32, 0, self.alloc(32 * 56))
+            self.put(BATCH + off, "IIQ", capacity, 0, self.alloc(capacity * 56))
         self.put(BATCH + 0x30, "IIQ", 0, 6, TABLE + 256)
         self.run(0x8D520, 0x90000, x0=POOL, x1=BATCH, x2=graph)
         count = self.get(BATCH + 0xA0, "I")
-        assert count == 7 and self.get(BATCH + 0xA8, "I") == 7
+        assert count == n and self.get(BATCH + 0xA8, "I") == n
         jobs = self.get(BATCH + 8)
-        assert [self.get(jobs + 56 * i) for i in range(7)] == [
-            0x10000 + i for i in range(7)
+        assert [self.get(jobs + 56 * i) for i in range(n)] == [
+            0x10000 + i for i in range(n)
         ]
         # Slot zero belongs to the caller. These participants are read
         # from the actual list published by the original dispatcher.
@@ -470,9 +553,11 @@ class Runner:
             self.get(self.get(TABLE + 256 + 8 * i) + 0xF8, "I")
             for i in range(self.get(BATCH + 0x30, "I"))
         ]
-        pins = [self.get(jobs + 56 * i + 12, "I") for i in range(7)]
+        pins = [self.get(jobs + 56 * i + 12, "I") for i in range(n)]
         expected = [self.caller] + [
-            i for i in range(1 - self.include, 3) if i != self.caller
+            i
+            for i in range(1 - self.include, 6 if self.baseline else 3)
+            if i != self.caller
         ]
         assert ids == expected, (self.samples, ids, expected)
         for original, pin in zip(source, pins):
@@ -527,8 +612,8 @@ class ScheduledBatch(Runner):
         if pc in (self.IDLE_WAIT, self.CALLBACK):
             m.emu_stop()
 
-    def schedule(self, order, edges=DIAMOND, *, inline_join=False):
-        ids, pins = self.inline(edges, deliver=False)
+    def schedule(self, order, edges=DIAMOND, *, inline_join=False, source=None):
+        ids, pins = self.inline(edges, deliver=False, source=source)
         self.signals, self.joins, self.tasks, self.calls = [], [], [], []
         # Run the real worker loop. Only intercept the synthetic callback,
         # mutexes, empty-queue delays and SDK services.
@@ -540,7 +625,7 @@ class ScheduledBatch(Runner):
         vtable = self.alloc(32)
         self.put(vtable + 16, "Q", self.CALLBACK)
         jobs = self.get(BATCH + 8)
-        for i in range(7):
+        for i in range(len(pins)):
             task = self.alloc(64)
             self.tasks.append(task)
             self.put(task, "Q", vtable)
@@ -558,7 +643,7 @@ class ScheduledBatch(Runner):
                 entry = 0x8C724
             self.m.reg_write(arm.UC_ARM64_REG_PC, entry)
             contexts[slot] = self.m.context_save()
-        for _ in range(64):
+        for _ in range(max(64, 8 * len(pins))):
             if not contexts:
                 break
             for slot in order:
@@ -577,13 +662,85 @@ class ScheduledBatch(Runner):
         self.check_identity()
         assert [self.get(ctx + 0xF8, "I") for ctx in participants] == ids
         executed = [task for task, lane in self.calls]
-        assert sorted(executed) == list(range(7)), self.calls
+        assert sorted(executed) == list(range(len(pins))), self.calls
         assert all(executed.index(a) < executed.index(b) for a, b in edges)
         assert all(pins[task] in (lane, 0x21) for task, lane in self.calls)
         assert self.joins == [ctx - 0xD8 + 0x200 for ctx in participants[1:]]
         assert all(self.signals.count(event) == 1 for event in self.joins)
+        self.check_bounds()
         self.lane = None
         return len(self.joins)
+
+
+def varying_stress(images):
+    # Vary graph size and omit some participants for up to two turns.
+    # All participants get an opportunity on every third turn.
+    rng = random.Random(517917504)
+
+    class Order:
+        turn = 0
+
+        def __iter__(self):
+            self.turn += 1
+            slots = list(range(4))
+            rng.shuffle(slots)
+            if self.turn % 3:
+                slots = slots[: rng.randint(1, 4)]
+            return iter(slots)
+
+    calls = joins = 0
+    for i in range(216):
+        include, caller = i % 2, (i // 2) % 6
+        n = (2, 5, 9, 15, 21, 28)[(i // 12) % 6]
+        batch = ScheduledBatch(*images)
+        batch.ctor(CTORS[i // 72], include)
+        batch.identity(caller, (caller, rng.randrange(6), rng.randrange(6)))
+        first = 0 if include or caller == 0 else 1
+        mode = (i // 3) % 4
+        if mode == 0:
+            pins = [rng.randrange(3, 6)] * n
+        elif mode == 1:
+            pins = [31] * n
+        else:
+            pins = [rng.choice([*range(first, 6), 31]) for _ in range(n)]
+        if i % 4 == 0:
+            edges = []
+        elif i % 4 == 1:
+            edges = [(k - 1, k) for k in range(1, n)]
+        elif i % 4 == 2:
+            edges = [(0, k) for k in range(1, n)]
+        else:
+            edges = [(rng.randrange(k), k) for k in range(1, n) if rng.randrange(3)]
+        joins += batch.schedule(Order(), edges, inline_join=i % 3 == 0, source=pins)
+        calls += len(batch.calls)
+        batch.destroy()
+        del batch
+        if i % 4 == 3:
+            gc.collect()
+    assert (calls, joins) == (2880, 450)
+    print(
+        f"PASS 216 variable graphs and releases, {calls} tasks, {joins} worker completions"
+    )
+
+
+def pressure_stress(images):
+    # Each source lane fits the original mailbox + eight queued pointers.
+    # After projection, the competing jobs all target one participant.
+    cases = ((0, [1, 3, 4] * 5), (1, [1, 4] * 8), (0, [1, 3, 4] * 9), (1, [2, 5] * 6))
+    count = calls = signals = 0
+    for pc, (include, pins), baseline in product(CTORS, cases, (True, False)):
+        batch = ScheduledBatch(*images)
+        batch.ctor(pc, include, baseline)
+        signals += batch.schedule(range(6), (), source=pins)
+        calls += len(batch.calls)
+        batch.destroy()
+        count += 1
+        del batch
+        gc.collect()
+    assert (count, calls, signals) == (24, 420, 84)
+    print(
+        f"PASS {count} paired pressure runs and releases, {calls} tasks, {signals} worker completions"
+    )
 
 
 def migration_stress(images):
@@ -682,6 +839,7 @@ def main():
             batch.schedule(next(orders))
             r = Runner(*images)
             r.ctor(pc, include)
+            r.fill_rings()
             r.inline()
             for kick in KICKS:
                 for mask in range(64):
@@ -689,13 +847,16 @@ def main():
                 for core in range(6):
                     r.kick(kick, 63, core)
                     r.kick(kick, 63, core, (core, (core + 1) % 6, (core + 2) % 6))
+            r.destroy()
     print(
-        "PASS ninth abort replay, five valid slots, six scheduled dependency graphs, inline delivery, 1536 mask cases and 288 caller cases"
+        "PASS ninth abort replay, five valid slots, six scheduled dependency graphs, inline delivery, 1536 mask cases, 288 caller cases and six ring wrap checks"
     )
     if args.stress:
         stress(images)
         migration_stress(images)
         reuse_stress(images)
+        pressure_stress(images)
+        varying_stress(images)
 
 
 if __name__ == "__main__":

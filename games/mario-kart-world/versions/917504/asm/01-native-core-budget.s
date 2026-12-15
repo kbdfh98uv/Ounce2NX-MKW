@@ -10,6 +10,8 @@
 //! patch = main+0x8c74c 0xb980028a bl:{join_inline} Keep published caller on inline join
 //! patch = main+0x8e520 0xb980026a bl:{join} Keep published caller on normal join
 //! patch = main+0x8ec34 0x94ac8563 bl:{idle} Recheck the worker stop bit after an idle wait
+//! patch = main+0xb2e6d0 0x97e30938 bl:{queue_table} Reserve private pending rings with the reduced worker table
+//! patch = main+0xb2e928 0xa90f2349 bl:{queue_worker} Bind each pending ring before starting its worker
 .text
 construct:
     // Only the default all-cores request. The original constructor owns
@@ -189,3 +191,57 @@ idle:
     ret
 stopped:
     b main_8f83c
+
+// The original mailbox holds one job and its ring holds eight. Collapsing
+// up to six destinations can exceed that ring before a consumer runs.
+// Reserve 64 pointers per participant in the worker table allocation.
+// The original destructor stops all workers before freeing the table.
+queue_table:
+    // Only construct's private descriptor. b2e570 has a 0x140-byte
+    // frame, saves our frame pointer at +0xe0 and keeps x2 in x19.
+    add x9, sp, #0x150
+    cmp x19, x9
+    b.ne original_table
+    ldr x9, [sp, #0xe0]
+    add x9, x9, #16
+    cmp x19, x9
+    b.ne original_table
+    ldr w9, [x19, #0x24]
+    cmp w9, #7
+    b.ne original_table
+    sub w9, w22, #2
+    cmp w9, #1
+    b.hi original_table
+    // w22 = count, x21 = pool. Keep the pointer array at the base.
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    add x1, x1, x22, lsl #9
+    add x1, x1, #512
+    bl main_3f0bb0
+    ldp x29, x30, [sp], #16
+    cbz x0, table_done
+    add x9, x0, x22, lsl #3
+    mov w10, #64
+    str x9, [x21, #0x28]
+    str w10, [x21, #0x30]
+table_done:
+    ret
+original_table:
+    b main_3f0bb0
+
+queue_worker:
+    // Caller owns ring 0. The current insertion index selects a
+    // distinct worker ring regardless of whether core zero is present.
+    ldr w10, [x21, #0x30]
+    cmp w10, #64
+    b.ne store_ring
+    ldp w10, w11, [x21]
+    cmp w10, w11
+    b.hs store_ring
+    ldr x11, [x21, #0x28]
+    add w10, w10, #1
+    add x9, x11, x10, lsl #9
+    mov w8, #64
+store_ring:
+    stp x9, x8, [x26, #0xf0]
+    ret

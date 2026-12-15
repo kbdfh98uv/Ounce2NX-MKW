@@ -74,7 +74,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 32; i++) assert(sscanf(line+17+2*i, "%2hhx", &id[i]) == 1);
     }
     fclose(f);
-    assert(n==9 && worker_profile(id, patches, n, &code)==1);
+    assert(n==11 && worker_profile(id, patches, n, &code)==1);
     for (unsigned i = 0; i < n; ++i) {
         O2nPatch saved = patches[i];
         patches[i] = patches[n-1];

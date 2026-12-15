@@ -22,6 +22,7 @@ CTORS = (0xDCB560, 0xDCB704, 0xDCD504)
 KICKS = (0x8C8C0, 0x8DB68, 0x281BEA0)
 JOINS = (0x8C74C, 0x8E520)
 IDLE = 0x8EC34
+ALLOC_TABLE, INIT_RING, ALLOC = 0xB2E6D0, 0xB2E928, 0x3F0BB0
 
 
 def branch(site, dest, link=True):
@@ -67,6 +68,8 @@ class OriginalEdges(unittest.TestCase):
         expected[JOINS[0]] = 0xB980028A  # ldrsw x10, [x20]
         expected[JOINS[1]] = 0xB980026A  # ldrsw x10, [x19]
         expected[IDLE] = branch(IDLE, 0x2BB01C0)
+        expected[ALLOC_TABLE] = branch(ALLOC_TABLE, ALLOC)
+        expected[INIT_RING] = 0xA90F2349  # stp x9, x8, [x26, #0xf0]
         self.assertEqual(original, expected)
         self.assertEqual({pc for pc in words if pc < CAVE}, set(expected))
         for pc in expected:
@@ -93,7 +96,7 @@ class WorkerCode(unittest.TestCase):
     def setUp(self):
         self.cpu = uc.Uc(uc.UC_ARCH_ARM64, uc.UC_MODE_ARM)
         words, _ = program()
-        for page in {p & ~4095 for p in (*words, 0xB2E570, 0x2BB01B0, 0x8F83C)}:
+        for page in {p & ~4095 for p in (*words, ALLOC, 0xB2E570, 0x2BB01B0, 0x8F83C)}:
             self.cpu.mem_map(page, 4096)
         self.cpu.mem_map(POOL, SP - POOL)
         for p, word in words.items():
@@ -165,6 +168,66 @@ class WorkerCode(unittest.TestCase):
                     self.assertEqual(self.cpu.mem_read(ptr, 48), expected)
                     self.assertEqual(self.cpu.mem_read(TABLE, 48), original)
                     self.returned(pc)
+
+    def test_pending_ring_allocation_only_for_private_descriptor(self):
+        sp = SP - 0x200
+        reg = self.cpu.reg_write
+        read = self.cpu.reg_read
+        for count in (1, 2, 3, 5, 6):
+            for copied, mask in ((False, 7), (True, 6), (True, 7)):
+                descriptor = sp + 0x150 if copied else BATCH
+                self.put(sp + 0xE0, "Q", sp + 0x140)
+                self.put(descriptor + 0x24, "I", mask)
+                owned = copied and mask == 7 and count in (2, 3)
+                for result in (0, TABLE):
+                    self.put(POOL + 0x28, "QIII", POOL + 0x3C, 8, 0, 0)
+                    reg(arm.UC_ARM64_REG_SP, sp)
+                    reg(arm.UC_ARM64_REG_X19, descriptor)
+                    reg(arm.UC_ARM64_REG_X21, POOL)
+                    reg(arm.UC_ARM64_REG_X22, count)
+                    for i, value in enumerate((JOBS, count * 8, 8, 0)):
+                        reg(arm.UC_ARM64_REG_X0 + i, value)
+                    self.run_to(ALLOC_TABLE, ALLOC)
+                    size = count * 8 + ((count + 1) * 512 if owned else 0)
+                    self.assertEqual(
+                        [read(arm.UC_ARM64_REG_X0 + i) for i in range(4)],
+                        [JOBS, size, 8, 0],
+                    )
+                    reg(arm.UC_ARM64_REG_X0, result)
+                    if owned:
+                        self.run_to(read(arm.UC_ARM64_REG_LR), ALLOC_TABLE + 4)
+                    self.assertEqual(read(arm.UC_ARM64_REG_X0), result)
+                    self.assertEqual(read(arm.UC_ARM64_REG_LR), ALLOC_TABLE + 4)
+                    self.assertEqual(read(arm.UC_ARM64_REG_SP), sp)
+                    caller = (
+                        (TABLE + count * 8, 64)
+                        if owned and result
+                        else (POOL + 0x3C, 8)
+                    )
+                    self.assertEqual(self.get(POOL + 0x28, "QIII"), (*caller, 0, 0))
+
+    def test_worker_rings_are_disjoint_and_in_bounds(self):
+        for count in (2, 3):
+            base = TABLE + count * 8
+            for capacity in (8, 64):
+                self.put(POOL + 0x28, "QI", base, capacity)
+                for i in range(count + 1):
+                    self.put(POOL, "II", i, count)
+                    self.cpu.reg_write(arm.UC_ARM64_REG_X21, POOL)
+                    self.cpu.reg_write(arm.UC_ARM64_REG_X26, JOBS)
+                    self.cpu.reg_write(arm.UC_ARM64_REG_X9, JOBS + 0x104)
+                    self.cpu.reg_write(arm.UC_ARM64_REG_X8, 8)
+                    self.cpu.reg_write(arm.UC_ARM64_REG_X0, JOBS + 0x148)
+                    self.run_to(INIT_RING, INIT_RING + 4)
+                    self.assertEqual(
+                        self.cpu.reg_read(arm.UC_ARM64_REG_X0), JOBS + 0x148
+                    )
+                    expected = (
+                        (base + (i + 1) * 512, 64)
+                        if capacity == 64 and i < count
+                        else (JOBS + 0x104, 8)
+                    )
+                    self.assertEqual(self.get(JOBS + 0xF0, "QQ"), expected)
 
     def pool(self, lanes):
         self.put(POOL, "IIQ", len(lanes), len(lanes), TABLE)

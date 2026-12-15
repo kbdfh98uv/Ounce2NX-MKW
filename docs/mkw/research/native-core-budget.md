@@ -97,7 +97,7 @@ initializers, the TLS allocation and the separate `b2f460` pool are unchanged.
 [Assembly](../../../games/mario-kart-world/versions/917504/asm/01-native-core-budget.s)
 and [generated patch](../../../games/mario-kart-world/versions/917504/patches/01-native-core-budget.ini)
 belong to the same runtime. The loader checks the full MAIN ID, original NPDM
-core range, presence of all nine hooks, cave coverage and original patch words.
+core range, presence of all eleven hooks, cave coverage and original patch words.
 It refuses the retired global hook and incomplete worker profiles.
 
 - Only the three direct calls to `b2e570` at `dcb560`, `dcb704`, `dcd504`
@@ -182,9 +182,61 @@ and completion waits under their existing owners. The two join sites follow
 the original caller participation check. A scan of direct branches to
 `8e780` found the two caller sites and the unchanged worker entry.
 
-Use the matching runtime and game.ini together. This revision has 17
-patches and 131 cave words. The previous seven-hook worker plan is
-incompatible with this runtime.
+## Pending jobs when lanes share a worker
+
+The 917504 worker context contains a mailbox at `+08`, an array pointer
+at `+18`, and capacity, head and occupancy at `+20/24/28`. Both the locked
+delivery in `259c170` and its inline counterpart in `8e780` omit the write
+when the ring is full. The helper still reports delivery. Reducing the
+worker count can send three otherwise separate streams to one destination.
+The tenth candidate at `51f9a8c` therefore has a reproducible loss of work
+under pressure. This is separate from the ninth boot's null pointer.
+
+In the table below the caller uses lane zero. The cooperative scheduler
+lets it distribute the ready graph before the other participants drain
+their mailboxes. The baseline uses the original constructor and six
+participant lanes. The same bounded idle check applies to both sides.
+
+| Source pins and repetitions | Original callbacks | Reduced at `51f9a8c` | Current callbacks |
+| --- | ---: | ---: | ---: |
+| 1, 3, 4 repeated five times without worker 0 | 15 | 9 | 15 |
+| 1, 4 repeated eight times with worker 0 | 16 | 9 | 16 |
+| 1, 3, 4 repeated nine times without worker 0 | 27 | 9 | 27 |
+| 2, 5 repeated six times with worker 0 | 12 | 9 | 12 |
+
+The original per-lane capacity is nine pending deliveries including the
+mailbox. Six such destinations hold 54 in aggregate. The adapter reserves
+a 64-entry ring per participant for reduced default pools. The cost is
+1,536 bytes for two workers and a caller or 2,048 for three and a caller,
+before allocator rounding. The 64 entries cover the aggregate of one
+original burst. Continuous production beyond the new capacity is still
+a risk. This check cannot bound the backlog of every real graph.
+
+| MAIN RVA | Original word | Replacement | Purpose |
+| --- | --- | --- | --- |
+| `b2e6d0` | `97e30938` | `BL cave+30c` | Extend the original table allocation and assign the caller's ring |
+| `b2e928` | `a90f2349` | `BL cave+374` | Assign the next worker ring before its thread starts |
+
+The original MAIN prologue and decompilation establish the constructor
+frame, private descriptor address, allocation argument and ordinal.
+Only a matching private copy with mask seven and a count of two or three
+requests the extra storage. The array starts at its original base.
+A null allocator return passes through without installing a ring. The
+allocation still has to succeed. Worker initialization checks the caller
+capacity and index before replacing the embedded pointer and capacity.
+Both delivery paths and their original mutex, event and dependency logic
+remain intact. The adapter never reports a task complete.
+
+The pool destructor at `281bd70` invokes worker shutdown and deletion
+before the table release at `1a3990`. The latter frees the base via
+`1a3a30` and clears the table. The private test executes those two routines
+and intercepts worker shutdown, object deletion, heap release and SDK
+cleanup. It checks the call order and a single release of the original
+base. Separate tests fill every ring starting at position 61, verify
+the wrapped entries and check guard bytes on both sides of the allocation.
+
+Use the matching runtime and game.ini together. This revision has 19
+patches and 169 cave words. Earlier worker plans are incompatible.
 
 ## Reproduction and limits
 
@@ -198,7 +250,7 @@ python3 -I scripts/mkw_exefs_audit.py /path/to/exefs --profile games/mario-kart-
 python3 -I tests/profile/verify_mkw_workers.py /path/to/exefs --stress
 ~~~
 
-The local check verified five IDs, 15 segment hashes, 17 original patch
+The local check verified five IDs, 15 segment hashes, 19 original patch
 words and the Switch 2 NPDM. The C rewriter scanned and applied to 14,412,728
 aligned words across the five modules. The private Unicorn harness tested
 the ninth failure and corrected path, both constructor shapes at all three
@@ -206,7 +258,7 @@ calls before and after the change, six pinned jobs and an unrestricted job,
 real mailbox delivery, 1,536 mask cases and 288 caller cases. It invokes the worker
 callback explicitly for the split preparation path.
 
-A second pass runs the original `8e780` worker loop on two to four cooperative
+A second pass runs the original `8e780` worker loop on two to six cooperative
 Unicorn contexts. It covers six scheduling orders and a graph with four
 dependency edges. The test requires exactly one callback for each of seven
 tasks, all predecessors before their dependents, a matching lane for each
@@ -222,7 +274,9 @@ The optional stress run covers the following cases with the same SDK mocks.
 | Ten directed acyclic graphs, three constructor sites, both pool shapes, six orders | 360 | 2,520 | 720 |
 | Six stable TLS lanes and all 216 triples without TLS, both pool shapes and both join paths | 888 | 6,216 | 1,850 |
 | 36 consecutive batches per constructor and shape, alternating dependencies and caller locations | 216 | 1,512 | 450 |
-| Total | 1,464 | 10,248 | 3,020 |
+| Four concentrated loads at each constructor, original and reduced, with teardown | 24 | 420 | 84 |
+| Variable graphs of 2 to 28 jobs with changing scheduling order and delayed participants | 216 | 2,880 | 450 |
+| Total | 1,704 | 13,548 | 3,554 |
 
 The triples include synthetic combinations beyond what a single fixed
 affinity mask allows. The harness checks the observed SDK call sequence,

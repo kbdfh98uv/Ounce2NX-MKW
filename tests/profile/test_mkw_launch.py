@@ -52,7 +52,7 @@ class Launch(unittest.TestCase):
         run = subprocess.run([str(self.exe), str(self.games), self.title],
                              stdout=subprocess.PIPE, text=True)
         self.assertEqual(run.returncode, 1 if error else 0, run.stdout)
-        self.assertIn(error or "PASS active 5 modules 17 patches 131 cave words", run.stdout)
+        self.assertIn(error or "PASS active 5 modules 19 patches 169 cave words", run.stdout)
 
     def test_duplicate_title_refused_and_unrelated_profiles_preserved(self):
         self.check()
