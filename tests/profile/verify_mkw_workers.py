@@ -63,7 +63,21 @@ long rewrite(void *data, size_t bytes, uint64_t addr, void *stubs, size_t extent
 def verify_callers(image, text_bytes):
     """Scan every direct B and BL, including calls outside indexed functions."""
     targets = {
-        pc: set() for pc in (0xB2E570, 0xB30920, 0x8C850, 0x8D520, 0x281C060, 0x281BE50)
+        pc: set()
+        for pc in (
+            0xB2E570,
+            0xB30920,
+            0x8C850,
+            0x8D520,
+            0x281C060,
+            0x281BE50,
+            0x8E780,
+            0x8C74C,
+            0x8E520,
+            0x8C8C0,
+            0x8DB68,
+            0x281BEA0,
+        )
     }
     for pc, (word,) in enumerate(
         struct.iter_unpack("<I", memoryview(image)[:text_bytes])
@@ -79,7 +93,24 @@ def verify_callers(image, text_bytes):
     assert targets[0x281C060] == {ASYNC}
     assert targets[0x281BE50] == {0x281C0A0}
     assert len(targets[0x8D520]) == 15
+    # Two caller loops and the ordinary worker. Both TLS and fallback
+    # branches converge on each of the five new load sites.
+    assert targets[0x8E780] == {0x8C7A0, 0x8E620, 0x8E75C}
+    for site, fallback in (
+        (0x8C74C, 0x8C84C),
+        (0x8E520, 0x8E6EC),
+        (0x8C8C0, 0x8CB00),
+        (0x8DB68, 0x8DE70),
+        (0x281BEA0, 0x281C048),
+    ):
+        assert targets[site] == {fallback}
+        lookup = fallback - (4 if site in (0x8C74C, 0x8E520) else 8)
+        assert struct.unpack_from("<I", image, lookup)[0] == branch(lookup, 0x2BADFF0)
+        assert struct.unpack_from("<I", image, site - 12)[0] == branch(
+            site - 12, 0x2BADE80
+        )
     for slot, target in (
+        (0x36D3250, 0x37BE968),
         (0x35A0288, 0x2088040),
         (0x36D3248, 0x375E9B0),
         (0x36D3C18, 0x375E9B4),
@@ -196,6 +227,7 @@ class Runner:
             0x3F24C0,
             0x2BAE4B0,
             0x2BADE80,
+            0x2BADFF0,
             0x2BB01A0,
             0x2BB0760,
             0x2BB01C0,
@@ -205,6 +237,20 @@ class Runner:
         }
         m.hook_add(uc.UC_HOOK_CODE, self.hook)
         self.callback_seen = False
+        self.caller = 0
+        self.samples = ()
+        self.observed = []
+
+    def identity(self, caller, samples=()):
+        # A nonzero TLS value identifies a logical lane. A zero value
+        # delegates to three independent observations of the current CPU.
+        assert not samples or (len(samples) == 3 and caller == samples[0])
+        self.caller, self.samples, self.observed = caller, samples, []
+
+    def check_identity(self):
+        slots = [a for pc, a, *_ in self.log if pc == 0x2BADE80 and a == 0x77]
+        assert len(slots) == 3
+        assert tuple(self.observed) == self.samples
 
     def put(self, p, fmt, *args):
         self.m.mem_write(p, struct.pack("<" + fmt, *args))
@@ -236,6 +282,11 @@ class Runner:
             result = self.alloc(x0)
         if pc == 0x2BADE80:
             result = 1
+            if x0 == 0x77:
+                result = 0 if self.samples else self.caller + 1
+        if pc == 0x2BADFF0:
+            result = self.samples[len(self.observed)]
+            self.observed.append(result)
         if pc == 0x2BB0760:
             result = 1
         self.set(0, result)
@@ -321,15 +372,20 @@ class Runner:
         assert [t[3] for t in self.log if t[0] == 0x2BAEBA0] == expected
         assert sum(t[0] == 0x71F000 for t in self.log) == len(expected)
 
-    def kick(self, pc, mask, core=0):
+        self.include = include
+        self.put(0x37BE968, "I", 0x77)
+
+    def kick(self, pc, mask, core=0, samples=()):
         self.log.clear()
+        self.identity(core, samples)
         self.m.mem_write(BATCH, bytes(0xF0))
         self.put(POOL + 0x110, "I", mask)
         self.put(BATCH + 0x30, "IIQ", 0, 6, TABLE + 256)
         self.put(BATCH, "IIQ", 6, 0, JOBS + 1024)
         self.put(BATCH + 0xA0, "I", 6)
         for j in range(6):
-            self.put(JOBS + 1024 + j * 56 + 12, "I", j)
+            pin = 0x21 if j == 0 and not self.include and core else j
+            self.put(JOBS + 1024 + j * 56 + 12, "I", pin)
         end = pc + 4 if pc != ASYNC else pc + 24
         self.run(pc, end, x0=POOL, x1=BATCH)
         count = self.get(POOL, "I")
@@ -353,14 +409,19 @@ class Runner:
         assert self.get(POOL + 0x118, "I") == sum(1 << workers.index(p) for p in live)
         for j in range(6):
             pin = self.get(JOBS + 1024 + j * 56 + 12, "I")
-            if mask & (1 << j):
+            if mask & (1 << j) and pin != 0x21:
                 assert pin in participants
         assert [a - 0x28 for t, a, *_ in self.log if t == 0x2BB0760] == (
             live if pc != ASYNC else []
         ), (hex(pc), mask, live, [(hex(t), hex(a)) for t, a, *_ in self.log])
         for p in live:
             self.run(0x8E730, 0x90000, x0=p, x1=1)
-        self.run(0x8E4E0, 0x90000, x0=POOL)
+        if pc == 0x8C700:
+            self.run(0x8C724, 0x8C7E0, x20=POOL)
+        else:
+            self.run(0x8E4E0, 0x90000, x0=POOL)
+        self.check_identity()
+        assert self.get(POOL + 0x108, "I") == core
         assert [a for t, a, *_ in self.log if t == 0x2BB0190] == [
             p + 0x200 for p in live
         ]
@@ -368,9 +429,10 @@ class Runner:
             p + 0x200 for p in live
         ]
 
-    def inline(self, edges=()):
-        # Six fixed pins and an unrestricted job. Allocate fresh graph,
-        # edge list, ready rings and participant slots on synthetic memory.
+    def inline(self, edges=(), *, deliver=True):
+        # A pool that omits worker zero can pin a task to zero only
+        # when the caller owns it. Keep other tasks unrestricted there.
+        source = [0 if self.include or self.caller == 0 else 31, 1, 2, 3, 4, 5, 31]
         self.log.clear()
         graph = self.alloc(0x100)
         nodes = self.alloc(0x100)
@@ -379,7 +441,7 @@ class Runner:
             node = self.alloc(0x40)
             self.put(nodes + 8 * i, "Q", node)
             self.put(node + 4, "H", 1)  # one execution per task
-            self.put(node + 7, "B", i if i < 6 else 31)
+            self.put(node + 7, "B", source[i])
             self.put(node + 8, "Q", 0x10000 + i)
         if edges:
             links = self.alloc(8 * len(edges))
@@ -402,18 +464,30 @@ class Runner:
         assert [self.get(jobs + 56 * i) for i in range(7)] == [
             0x10000 + i for i in range(7)
         ]
-        # Lane zero belongs to the caller. These participants are read
+        # Slot zero belongs to the caller. These participants are read
         # from the actual list published by the original dispatcher.
         ids = [
             self.get(self.get(TABLE + 256 + 8 * i) + 0xF8, "I")
             for i in range(self.get(BATCH + 0x30, "I"))
         ]
         pins = [self.get(jobs + 56 * i + 12, "I") for i in range(7)]
-        assert ids == [0, 1, 2] and set(pins) == {0, 1, 2, 0x21}, (ids, pins)
-        if edges:
-            return pins
+        expected = [self.caller] + [
+            i for i in range(1 - self.include, 3) if i != self.caller
+        ]
+        assert ids == expected, (self.samples, ids, expected)
+        for original, pin in zip(source, pins):
+            if original == 31:
+                assert pin == 0x21
+            elif original in ids:
+                assert pin == original
+            else:
+                assert pin in ids
+        if not deliver:
+            return ids, pins
         # Exercise the actual pin lookup and empty-mailbox delivery.
-        for i, pin in enumerate(pins[:-1]):
+        for i, pin in enumerate(pins):
+            if pin == 0x21:
+                continue
             ctx = self.get(TABLE + 256 + 8 * ids.index(pin))
             self.put(ctx + 8, "Q", 1)
             self.run(0x259C170, 0x90000, x0=BATCH, x1=pin, x2=jobs + 56 * i)
@@ -423,7 +497,7 @@ class Runner:
 
 
 class ScheduledBatch(Runner):
-    """Execute the engine worker loops with three cooperative CPU contexts.
+    """Execute the engine worker loops with cooperative CPU contexts.
 
     The task bodies are synthetic callbacks. Yield between callbacks or after
     an idle timeout. A completion wait can advance only after its real signal.
@@ -453,12 +527,12 @@ class ScheduledBatch(Runner):
         if pc in (self.IDLE_WAIT, self.CALLBACK):
             m.emu_stop()
 
-    def schedule(self, order, edges=DIAMOND):
-        pins = self.inline(edges)
+    def schedule(self, order, edges=DIAMOND, *, inline_join=False):
+        ids, pins = self.inline(edges, deliver=False)
         self.signals, self.joins, self.tasks, self.calls = [], [], [], []
         # Run the real worker loop. Only intercept the synthetic callback,
         # mutexes, empty-queue delays and SDK services.
-        self.stubs.remove(0x8E780)
+        self.stubs.discard(0x8E780)
         self.stubs.update(
             (0x2BAE090, 0x2BAE0A0, self.IDLE_WAIT, 0x2BAF1E0, 0x2BAF200, self.CALLBACK)
         )
@@ -471,37 +545,88 @@ class ScheduledBatch(Runner):
             self.tasks.append(task)
             self.put(task, "Q", vtable)
             self.put(jobs + i * 56, "Q", task)
-        participants = [self.get(TABLE + 256 + 8 * i) for i in range(3)]
+        participants = [self.get(TABLE + 256 + 8 * i) for i in range(len(ids))]
         contexts = {}
-        done = 0x90000
-        for lane, ctx in enumerate(participants):
-            self.m.reg_write(arm.UC_ARM64_REG_SP, SP + 0x2000 * lane)
-            self.set(30, done)
-            self.set(0, ctx - 0xD8 if lane else POOL)
+        for slot, ctx in enumerate(participants):
+            self.m.reg_write(arm.UC_ARM64_REG_SP, SP + 0x2000 * slot)
+            self.set(30, 0x90000)
+            self.set(0, ctx - 0xD8 if slot else POOL)
             self.set(1, 1)
-            self.m.reg_write(arm.UC_ARM64_REG_PC, 0x8E730 if lane else 0x8E4E0)
-            contexts[lane] = self.m.context_save()
+            entry = 0x8E730 if slot else 0x8E4E0
+            if not slot and inline_join:
+                self.set(20, POOL)
+                entry = 0x8C724
+            self.m.reg_write(arm.UC_ARM64_REG_PC, entry)
+            contexts[slot] = self.m.context_save()
         for _ in range(64):
             if not contexts:
                 break
-            for lane in order:
-                if lane not in contexts:
+            for slot in order:
+                if slot not in contexts:
                     continue
-                self.lane = lane
-                self.m.context_restore(contexts[lane])
+                self.lane = ids[slot]
+                done = 0x8C7E0 if inline_join and not slot else 0x90000
+                self.m.context_restore(contexts[slot])
                 pc = self.m.reg_read(arm.UC_ARM64_REG_PC)
                 self.m.emu_start(pc, done, count=12000)
                 if self.m.reg_read(arm.UC_ARM64_REG_PC) == done:
-                    del contexts[lane]
+                    del contexts[slot]
                 else:
-                    contexts[lane] = self.m.context_save()
+                    contexts[slot] = self.m.context_save()
         assert not contexts, (order, list(contexts), self.calls)
+        self.check_identity()
+        assert [self.get(ctx + 0xF8, "I") for ctx in participants] == ids
         executed = [task for task, lane in self.calls]
         assert sorted(executed) == list(range(7)), self.calls
         assert all(executed.index(a) < executed.index(b) for a, b in edges)
         assert all(pins[task] in (lane, 0x21) for task, lane in self.calls)
         assert self.joins == [ctx - 0xD8 + 0x200 for ctx in participants[1:]]
         assert all(self.signals.count(event) == 1 for event in self.joins)
+        self.lane = None
+        return len(self.joins)
+
+
+def migration_stress(images):
+    # Cover stable TLS, and all (publish, exclude, join) observations
+    # without TLS. The six lanes are logical, including folded affinities.
+    samples = [()] * 6 + list(product(range(6), repeat=3))
+    count = joins = 0
+    for include, inline_join in product((0, 1), repeat=2):
+        for i, triple in enumerate(samples):
+            caller = triple[0] if triple else i
+            batch = ScheduledBatch(*images)
+            batch.ctor(CTORS[i % len(CTORS)], include)
+            batch.identity(caller, triple)
+            order = range(4) if i % 2 else reversed(range(4))
+            joins += batch.schedule(tuple(order), inline_join=inline_join)
+            count += 1
+            del batch
+            if count % 5 == 0:
+                gc.collect()
+    assert (count, joins) == (888, 1850)
+    print(
+        f"PASS {count} caller schedules, {count * 7} tasks, {joins} worker completions"
+    )
+
+
+def reuse_stress(images):
+    # Keep each pool and its worker contexts alive through successive
+    # batches. Alternate caller ownership, ready graphs and join paths.
+    count = joins = 0
+    for pc, include in product(CTORS, (0, 1)):
+        batch = ScheduledBatch(*images)
+        batch.ctor(pc, include)
+        for i in range(36):
+            caller = i % 6
+            samples = (caller, (caller + 1) % 6, (caller + 2) % 6) if i % 4 else ()
+            batch.identity(caller, samples)
+            edges = ScheduledBatch.DIAMOND if i % 2 else ()
+            joins += batch.schedule((3, 0, 2, 1), edges, inline_join=bool(i & 2))
+            count += 1
+        del batch
+        gc.collect()
+    assert (count, joins) == (216, 450)
+    print(f"PASS {count} reused batches, {count * 7} tasks, {joins} worker completions")
 
 
 def stress(images):
@@ -520,7 +645,9 @@ def stress(images):
         graphs.append(tuple(edge for edge in complete if rng.randrange(4) <= i % 3))
     assert all(graphs) and len(set(graphs)) == 10
     count = 0
-    for edges, pc, include, order in product(graphs, CTORS, (0, 1), permutations(range(3))):
+    for edges, pc, include, order in product(
+        graphs, CTORS, (0, 1), permutations(range(3))
+    ):
         batch = ScheduledBatch(*images)
         batch.ctor(pc, include)
         batch.schedule(order, edges)
@@ -529,13 +656,17 @@ def stress(images):
         if count % 5 == 0:
             gc.collect()  # Unicorn hook cycles retain entire guest images.
     assert count == 360
-    print(f"PASS {count} cooperative schedules, {count*7} tasks, {count*2} worker completions")
+    print(
+        f"PASS {count} cooperative schedules, {count * 7} tasks, {count * 2} worker completions"
+    )
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("exefs", type=Path)
-    parser.add_argument("--stress", action="store_true", help="run all 360 cooperative schedules")
+    parser.add_argument(
+        "--stress", action="store_true", help="run graph and caller migration schedules"
+    )
     if not __debug__:
         parser.error("assertions are required")
     args = parser.parse_args()
@@ -555,11 +686,16 @@ def main():
             for kick in KICKS:
                 for mask in range(64):
                     r.kick(kick, mask)
+                for core in range(6):
+                    r.kick(kick, 63, core)
+                    r.kick(kick, 63, core, (core, (core + 1) % 6, (core + 2) % 6))
     print(
-        "PASS ninth abort replay, five valid slots, six scheduled dependency graphs, inline delivery and 1536 mask/activation cases"
+        "PASS ninth abort replay, five valid slots, six scheduled dependency graphs, inline delivery, 1536 mask cases and 288 caller cases"
     )
     if args.stress:
         stress(images)
+        migration_stress(images)
+        reuse_stress(images)
 
 
 if __name__ == "__main__":

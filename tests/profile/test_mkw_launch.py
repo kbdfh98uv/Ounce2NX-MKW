@@ -52,7 +52,7 @@ class Launch(unittest.TestCase):
         run = subprocess.run([str(self.exe), str(self.games), self.title],
                              stdout=subprocess.PIPE, text=True)
         self.assertEqual(run.returncode, 1 if error else 0, run.stdout)
-        self.assertIn(error or "PASS active 5 modules 15 patches 96 cave words", run.stdout)
+        self.assertIn(error or "PASS active 5 modules 17 patches 131 cave words", run.stdout)
 
     def test_duplicate_title_refused_and_unrelated_profiles_preserved(self):
         self.check()
@@ -74,6 +74,7 @@ class Launch(unittest.TestCase):
             (b"patch = main+0xcdc344", b"# omitted", "patch words"),
             (b"0xd503201f", b"0xd503203f", "patch words"),
             (b"0xdcb560", b"0xee1dbc", "worker hooks"),
+            (b"0x8db68", b"0x8db5c", "worker hooks"),
             (b"lazy_required", b"real", "memory"),
             (b"9728", b"512", "memory"),
             (b"share_kib = 256", b"share_kib = 0", "GPU pool"),

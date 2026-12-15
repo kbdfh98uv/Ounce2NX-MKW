@@ -1,7 +1,8 @@
 """Run the public ARMv8-A patches against synthetic private worker objects.
 
 No game images, SDK code, firmware or console are used. The original calls
-are intercepted at their real destinations, including the TLS lookup.
+are intercepted at their real destinations. Dispatch and join resume at
+the instruction after the displaced load.
 """
 
 import struct
@@ -18,9 +19,9 @@ PROFILE = Path(__file__).resolve().parents[2] / "games/mario-kart-world/versions
 CAVE = 0x5900000
 POOL, BATCH, JOBS, TABLE, SP = 0x6000000, 0x6001000, 0x6002000, 0x6003000, 0x6010000
 CTORS = (0xDCB560, 0xDCB704, 0xDCD504)
-KICKS = (0x8C8B4, 0x8DB5C, 0x281BE94)
+KICKS = (0x8C8C0, 0x8DB68, 0x281BEA0)
+JOINS = (0x8C74C, 0x8E520)
 IDLE = 0x8EC34
-TLS = 0x2BADE80
 
 
 def branch(site, dest, link=True):
@@ -62,12 +63,14 @@ class OriginalEdges(unittest.TestCase):
         words, original = program()
         expected = {pc: branch(pc, 0xB2E570) for pc in CTORS}
         for pc in KICKS:
-            expected[pc] = branch(pc, TLS)
+            expected[pc] = 0xB9411276  # ldr w22, [x19, #0x110]
+        expected[JOINS[0]] = 0xB980028A  # ldrsw x10, [x20]
+        expected[JOINS[1]] = 0xB980026A  # ldrsw x10, [x19]
         expected[IDLE] = branch(IDLE, 0x2BB01C0)
         self.assertEqual(original, expected)
         self.assertEqual({pc for pc in words if pc < CAVE}, set(expected))
-        for pc, original_word in expected.items():
-            self.assertEqual(words[pc] >> 26, original_word >> 26)
+        for pc in expected:
+            self.assertEqual(words[pc] >> 26, 0x25)  # BL
 
     def test_table_cardinality(self):
         # Manager allocates for *all* bits and fills a dense prefix.
@@ -90,7 +93,7 @@ class WorkerCode(unittest.TestCase):
     def setUp(self):
         self.cpu = uc.Uc(uc.UC_ARCH_ARM64, uc.UC_MODE_ARM)
         words, _ = program()
-        for page in {p & ~4095 for p in (*words, 0xB2E570, TLS, 0x2BB01B0, 0x8F83C)}:
+        for page in {p & ~4095 for p in (*words, 0xB2E570, 0x2BB01B0, 0x8F83C)}:
             self.cpu.mem_map(page, 4096)
         self.cpu.mem_map(POOL, SP - POOL)
         for p, word in words.items():
@@ -117,19 +120,27 @@ class WorkerCode(unittest.TestCase):
         if pc in KICKS:
             self.cpu.reg_write(arm.UC_ARM64_REG_X0, 13)
             self.cpu.reg_write(arm.UC_ARM64_REG_X19, POOL)
+            self.cpu.reg_write(arm.UC_ARM64_REG_X20, self.sample)
             self.cpu.reg_write(arm.UC_ARM64_REG_X21, self.caller)
+        if pc in JOINS:
+            self.cpu.reg_write(arm.UC_ARM64_REG_X0, self.sample)
+            self.cpu.reg_write(self.saved[int(pc == JOINS[0])], POOL)
         self.cpu.reg_write(arm.UC_ARM64_REG_SP, SP)
         self.cpu.reg_write(arm.UC_ARM64_REG_LR, 0xCAFE)
         self.run_to(pc, dest)
         self.assertEqual(self.cpu.reg_read(arm.UC_ARM64_REG_SP) % 16, 0)
 
-    def returned(self, pc):
+    def returned(self, pc, exclusion=None, selection=None):
         self.assertEqual(self.cpu.reg_read(arm.UC_ARM64_REG_SP), SP)
         self.assertEqual(self.cpu.reg_read(arm.UC_ARM64_REG_LR), pc + 4)
         for i, reg in enumerate(self.saved):
             expected = 0xDEAD0000 + i
             if pc in KICKS:
-                expected = {0: POOL, 2: self.caller}.get(i, expected)
+                expected = {0: POOL, 1: exclusion, 2: self.caller, 3: selection}.get(
+                    i, expected
+                )
+            if pc in JOINS and i == int(pc == JOINS[0]):
+                expected = POOL
             self.assertEqual(self.cpu.reg_read(reg), expected)
 
     def test_constructor_preserves_descriptor_and_calls_once(self):
@@ -175,20 +186,30 @@ class WorkerCode(unittest.TestCase):
             self.pool(lanes)
             reduced = lanes in ([0, 1, 2], [1, 2])
             for pc in KICKS:
-                for self.caller, joins in ((0, 1), (3, 1), (5, 0)):
+                for self.caller, self.sample, joins in (
+                    (0, 1, 1),
+                    (1, 2, 1),
+                    (3, 3, 1),
+                    (4, 2, 1),
+                    (5, 1, 0),
+                    (5, 6, 1),
+                ):
                     for mask in range(64):
                         self.cpu.mem_write(JOBS, bytes(original))
                         self.put(POOL + 0x110, "IIIB", mask, 77, 88, joins)
-                        self.enter(pc, TLS)
-                        self.returned(pc)
+                        self.enter(pc, pc + 4)
                         self.assertEqual(self.cpu.reg_read(arm.UC_ARM64_REG_X0), 13)
                         mapped = list(range(6))
                         if reduced:
                             mapped[3:] = [lanes[0], 1, 2]
                         active = {mapped[n] for n in range(6) if mask & (1 << n)}
+                        selection = sum(1 << n for n in active)
                         self.assertEqual(
-                            self.get(POOL + 0x110, "III"),
-                            (sum(1 << n for n in active), 77, 88),
+                            self.get(POOL + 0x110, "III"), (selection, 77, 88)
+                        )
+                        stable = reduced and mask and joins and self.sample <= 5
+                        self.returned(
+                            pc, self.caller if stable else self.sample, selection
                         )
                         workers = active.intersection(lanes)
                         participants = workers | ({self.caller} if joins else set())
@@ -205,6 +226,46 @@ class WorkerCode(unittest.TestCase):
                         self.assertEqual(
                             self.cpu.mem_read(JOBS, len(expected)), expected
                         )
+
+    def test_join_keeps_only_a_published_caller_in_a_reduced_pool(self):
+        self.sample = 2
+        for pc in JOINS:
+            for lanes in ([1, 2], [0, 1, 2], [0, 2], [0, 1, 2, 3, 4, 5], []):
+                self.pool(lanes)
+                for caller, mask, count, first, batch in (
+                    (0, 6, 3, POOL + 16, BATCH),
+                    (4, 7, 4, POOL + 16, BATCH),
+                    (6, 7, 4, POOL + 16, BATCH),
+                    (0, 0, 1, POOL + 16, BATCH),
+                    (0, 0x3F, 3, POOL + 16, BATCH),
+                    (0, 6, 0, POOL + 16, BATCH),
+                    (0, 6, 3, JOBS, BATCH),
+                    (0, 6, 3, POOL + 16, 0),
+                ):
+                    self.put(POOL + 0x108, "I", caller)
+                    self.put(POOL + 0x110, "I", mask)
+                    self.put(POOL + 0x120, "Q", batch)
+                    self.put(BATCH + 0x30, "IIQ", count, 6, JOBS)
+                    self.put(JOBS, "Q", first)
+                    before = self.cpu.mem_read(POOL, SP - POOL)
+                    self.enter(pc, pc + 4)
+                    self.returned(pc)
+                    valid = (
+                        lanes in ([1, 2], [0, 1, 2])
+                        and 0 < mask < 8
+                        and caller <= 5
+                        and count
+                        and first == POOL + 16
+                        and batch
+                    )
+                    self.assertEqual(
+                        self.cpu.reg_read(arm.UC_ARM64_REG_X0),
+                        caller if valid else self.sample,
+                    )
+                    self.assertEqual(
+                        self.cpu.reg_read(arm.UC_ARM64_REG_X10), len(lanes)
+                    )
+                    self.assertEqual(self.cpu.mem_read(POOL, SP - POOL), before)
 
     def test_wait_checks_stop_without_manufacturing_completion(self):
         self.cpu.mem_map(POOL - 4096, 4096)

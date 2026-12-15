@@ -74,8 +74,13 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 32; i++) assert(sscanf(line+17+2*i, "%2hhx", &id[i]) == 1);
     }
     fclose(f);
-    assert(n==7 && worker_profile(id, patches, n, &code)==1);
-    assert(worker_profile(id, patches, n-1, &code)<0);
+    assert(n==9 && worker_profile(id, patches, n, &code)==1);
+    for (unsigned i = 0; i < n; ++i) {
+        O2nPatch saved = patches[i];
+        patches[i] = patches[n-1];
+        assert(worker_profile(id, patches, n-1, &code)<0);
+        patches[i] = saved;
+    }
     patches[n] = patches[0];
     patches[n].offset = 0xee1dbc;
     assert(worker_profile(id, patches, n+1, &code)<0);

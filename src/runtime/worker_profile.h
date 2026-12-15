@@ -17,7 +17,7 @@ static int worker_profile(const uint8_t main_id[32], const O2nPatch *patch, uint
     static const struct {
         uint8_t id[32];
         uint32_t retired, begin, end;
-        struct { uint32_t site, target; } hooks[7];
+        struct { uint32_t site, target; } hooks[9];
     } profiles[] = {
 #include "../../games/mario-kart-world/versions/917504/workers.inc"
     };

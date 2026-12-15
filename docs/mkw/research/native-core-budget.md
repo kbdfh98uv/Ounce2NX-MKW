@@ -97,7 +97,7 @@ initializers, the TLS allocation and the separate `b2f460` pool are unchanged.
 [Assembly](../../../games/mario-kart-world/versions/917504/asm/01-native-core-budget.s)
 and [generated patch](../../../games/mario-kart-world/versions/917504/patches/01-native-core-budget.ini)
 belong to the same runtime. The loader checks the full MAIN ID, original NPDM
-core range, presence of all seven hooks, cave coverage and original patch words.
+core range, presence of all nine hooks, cave coverage and original patch words.
 It refuses the retired global hook and incomplete worker profiles.
 
 - Only the three direct calls to `b2e570` at `dcb560`, `dcb704`, `dcd504`
@@ -109,8 +109,8 @@ It refuses the retired global hook and incomplete worker profiles.
   That saves three real creation requests **per matching instance**.
   The number of simultaneously live instances and kernel peak remain unknown.
 - Both regular dispatchers and the inline graph builder `8d520` (15 direct
-  incoming branches) are covered at the second TLS lookup. The original
-  lookup still runs. The adapter checks the complete worker table and
+  incoming branches) are covered after the two original TLS lookups and
+  any current-core fallbacks. The adapter checks the complete worker table and
   folds selection bits 4/5 to 1/2 and 3 to 0 or 1. Before any worker wakes,
   it updates high pins in the materialized jobs, keeping a participating
   caller's pin, choosing a selected lane when necessary and leaving the
@@ -141,6 +141,51 @@ and upstream [gate](https://github.com/traumzip/Ounce2NX/blob/2f5624c509402592e2
 were behavioral references. The gate keeps this project's nonblocking
 game-thread rules.
 
+## Caller migration during one batch
+
+The original 917504 dispatchers sample the lane twice. The first sample
+identifies the caller in the participant table. The second decides which
+worker to exclude. Both caller loops take a third sample before setting
+a worker stop bit and running the caller's tasks. A nonzero TLS value is
+stable. A thread without that value can move CPUs between observations.
+Run nine recorded a multi-core affinity, but it does not establish that
+a dispatcher migrated. This is a separate risk from the ninth abort.
+
+A local differential replay at `246c583` used a seven-task graph, the
+`dcb560` constructor, both pool shapes and ordered pairs of distinct
+logical lanes. It held the third observation equal to the second. The 24
+stable controls passed. Of 60 forced changes, 43 failed a task or completion
+check, including 35 that exhausted the scheduling bound. With a first
+observation of zero and later observations of one, a pool without worker
+zero could publish only lanes zero and two despite having a job pinned to
+one. Fixing the exclusion alone still allowed the join to stop worker one
+and overwrite the caller's identity. The original six-lane dispatcher also
+samples independently. This test does not estimate incidence on hardware.
+
+The version-specific fix keeps all three SDK queries. It uses the caller
+lane published for that batch when choosing the replacement worker.
+
+| MAIN RVA | Original word | Replacement | Purpose |
+| --- | --- | --- | --- |
+| `8c8c0`, `8db68`, `281bea0` | `b9411276` | `BL cave+154` | Keep exclusion consistent with the caller, then load the projected selection |
+| `8c74c` | `b980028a` | `BL cave+160` | Preserve the inline caller before scanning stop targets |
+| `8e520` | `b980026a` | `BL cave+168` | Preserve the ordinary caller before scanning stop targets |
+
+Offsets and branch targets come from the original private MAIN, its
+decompilation and the [generated plan](../../../games/mario-kart-world/versions/917504/patches/01-native-core-budget.ini).
+The branch encoder computes the final instruction from the installed cave
+address. Both join adapters replay the signed count load. They keep the
+sample for other pool shapes, invalid identities, an empty or unprojected
+selection, and any batch without the caller context in its first slot.
+The code leaves the TLS slot, CPU mask policy, callback loop, event signals
+and completion waits under their existing owners. The two join sites follow
+the original caller participation check. A scan of direct branches to
+`8e780` found the two caller sites and the unchanged worker entry.
+
+Use the matching runtime and game.ini together. This revision has 17
+patches and 131 cave words. The previous seven-hook worker plan is
+incompatible with this runtime.
+
 ## Reproduction and limits
 
 Run from the checkout with devkitA64 and the Python dependencies in Actions.
@@ -153,15 +198,15 @@ python3 -I scripts/mkw_exefs_audit.py /path/to/exefs --profile games/mario-kart-
 python3 -I tests/profile/verify_mkw_workers.py /path/to/exefs --stress
 ~~~
 
-The local check verified five IDs, 15 segment hashes, 15 original patch
+The local check verified five IDs, 15 segment hashes, 17 original patch
 words and the Switch 2 NPDM. The C rewriter scanned and applied to 14,412,728
 aligned words across the five modules. The private Unicorn harness tested
 the ninth failure and corrected path, both constructor shapes at all three
 calls before and after the change, six pinned jobs and an unrestricted job,
-real mailbox delivery and 1,536 dispatch cases. It invokes the worker
+real mailbox delivery, 1,536 mask cases and 288 caller cases. It invokes the worker
 callback explicitly for the split preparation path.
 
-A second pass runs the original `8e780` worker loop on three cooperative
+A second pass runs the original `8e780` worker loop on two to four cooperative
 Unicorn contexts. It covers six scheduling orders and a graph with four
 dependency edges. The test requires exactly one callback for each of seven
 tasks, all predecessors before their dependents, a matching lane for each
@@ -170,11 +215,20 @@ without that signal stays blocked. SDK calls, OS scheduling, allocation
 and task bodies are mocked. These checks cannot exclude hardware timing
 races, prove the full title fits 96 live threads or certify a guest frame.
 
-The optional stress run repeats the cooperative check across 10 acyclic
-graphs, three constructor sites, two include-zero choices and all six
-participant orders. It completed all 360 schedules with exactly 2,520 task
-callbacks and 720 worker completions. The seeded graphs include a chain,
-fan-in, fan-out and all forward edges. The same mocked services apply.
+The optional stress run covers the following cases with the same SDK mocks.
+
+| Coverage | Schedules | Task callbacks | Worker completions |
+| --- | ---: | ---: | ---: |
+| Ten directed acyclic graphs, three constructor sites, both pool shapes, six orders | 360 | 2,520 | 720 |
+| Six stable TLS lanes and all 216 triples without TLS, both pool shapes and both join paths | 888 | 6,216 | 1,850 |
+| 36 consecutive batches per constructor and shape, alternating dependencies and caller locations | 216 | 1,512 | 450 |
+| Total | 1,464 | 10,248 | 3,020 |
+
+The triples include synthetic combinations beyond what a single fixed
+affinity mask allows. The harness checks the observed SDK call sequence,
+participant identities before and after the join, callback order and
+matching completion events. It uses synthetic task bodies and cooperative
+scheduling. It cannot measure simultaneous physical threads or GPU output.
 
 The [MKW build](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49149570499)
 and [Switch build](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49149580874)
