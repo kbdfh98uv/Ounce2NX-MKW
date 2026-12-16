@@ -13,7 +13,11 @@ La última evidencia física sigue siendo el noveno arranque. El candidato actua
 | Versión | 1.8.0, actualización 917504 |
 | Perfil de arranque | 19 parches, 11 de ellos para trabajadores, y 195 instrucciones añadidas |
 | Huella SHA-256 de `game.ini` | `0149bae8254144cbad5db2dab4a016d7fc5d5eef496d4e62b7fc9ac61363a527` |
-| Artefacto | [MKW first boot runtime en main](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/workflows/mkw-first-boot.yml?query=branch%3Amain) |
+| Commit de referencia del runtime | [`56ecbe4`](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/56ecbe4f0bc6d1bfea6ede1356b0bb39d01dff5b) |
+| Runtime de Actions de esa revisión | `90f461707188741d` |
+| SHA-256 de `o2n-game.nso` | `317c74bf0b69bd5c9a12a8f7365f1fd83d80dd59839eb04bf810132b1fba2126` |
+| SHA-256 del [ZIP de 56ecbe4](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49709085218/artifacts/16958467767) | `1a16aa35f75eb16dbbf4c097d8d6760eefd9042e36a46b4e7cc5e7308359b24e` |
+| Artefactos posteriores | [MKW first boot runtime en main](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/workflows/mkw-first-boot.yml?query=branch%3Amain) |
 
 Usar juntos el runtime y el perfil del ZIP generado para la misma revisión. Cada paquete incluye `COMMIT`, `TOOLCHAIN`, `UAM_ID` y `SHA256SUMS`. El verificador compara el commit completo y las huellas antes de probar las instrucciones. El ZIP experimental carece del juego, las claves y el instalador NSP.
 
@@ -68,7 +72,7 @@ También se redujo el trabajo de asignar los destinos de cada tarea. Para una me
 | --- | --- |
 | ExeFS privado de la actualización 917504 | Cinco módulos, 15 segmentos y 19 instrucciones originales coincidentes |
 | Reescritura para Cortex-A57 | 14.412.728 instrucciones analizadas entre los cinco módulos |
-| Perfil público | 125 pruebas aprobadas, incluidas las pruebas de ARM64 con Unicorn |
+| Perfil público | 126 pruebas aprobadas con el control de revisión incorporado después de 56ecbe4. Sin Unicorn pasaron 118 y se omitieron ocho |
 | Pruebas específicas de MKW | 115 aprobadas con un compilador de host que activa ASan y UBSan en las pruebas C que lo usan. Se solapan con el conjunto anterior |
 | Matriz de activación | 1.536 casos de máscaras, 288 del hilo que reparte y seis pruebas de vuelta de las colas |
 | Shaders de MAIN | 40 módulos y 45 combinaciones de entrada verificadas en el host |
@@ -91,13 +95,21 @@ Los 39 escenarios nuevos ejecutan el constructor de lotes de MAIN. La prueba de 
 
 La primera versión del ensayo de grafos grandes reservaba pocas entradas para las dependencias terminales. Se corrigió la reserva y se repitió la matriz antes de atribuir las pérdidas a las colas. La comparación de cuatro cargas con el constructor original permitió aislar el fallo.
 
-## Antecedentes del paquete de 169 instrucciones y la tarjeta simulada
+## Verificación de la compilación 56ecbe4 y la tarjeta simulada
 
-- Verifiqué la huella externa de Actions, las seis entradas del manifiesto y los tres segmentos del NSO del runtime. En una prueba local con las tablas de funciones del binario descargado, el cargador de host colocó los parches en memoria y comprobó el destino de los 18 saltos reubicados. Los once saltos de trabajadores y las 169 instrucciones del bloque coincidieron con una codificación independiente.
-- Ejecuté en Unicorn el control de perfil del NSO de referencia con las cabeceras privadas y datos de inicialización reconstruidos para esa compilación. Aceptó dos configuraciones válidas y rechazó 26 alteraciones. La verificación independiente del lanzador en C aceptó dos perfiles y rechazó doce casos, incluidos el perfil del noveno arranque y los de `246c583` y `51f9a8c`.
+Pasaron los controles de [identidad](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49709085375) y [compilación ARM64](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49709085218). Los commits posteriores pueden cambiar el ZIP y el campo `COMMIT` aunque contengan el mismo runtime. La huella externa de la tabla corresponde al ZIP de referencia.
+
+Comparé el NSO de Actions descomprimido con una compilación local limpia. El código ejecutable y los datos modificables coincidieron. En los datos de solo lectura difieren la nota de compilación y un byte en `selftest_fsh.dksh` a la altura de `0x12dba5`. Este shader pertenece al diagnóstico de rendimiento, que estaba desactivado en el registro del noveno arranque. El [análisis anterior](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/427067f/docs/mkw/research/arranque-10-verificacion.md) explica la variación del compilador. Conservo el ZIP generado por Actions sin modificar.
+
+- Verifiqué la huella externa de Actions, las seis entradas del manifiesto y los tres segmentos del NSO del runtime. En una prueba local con las tablas de funciones del binario descargado, el cargador de host colocó los parches en memoria y comprobó el destino de los 18 saltos reubicados. Los once saltos de trabajadores y las 195 instrucciones del bloque coincidieron con una codificación independiente.
+- Ejecuté en Unicorn el control de perfil del NSO de referencia con las cabeceras privadas y datos de inicialización reconstruidos para esa compilación. Aceptó dos configuraciones válidas y rechazó 26 alteraciones. La verificación independiente del lanzador en C aceptó dos perfiles y rechazó trece casos, incluidos el perfil del noveno arranque y los de `246c583`, `51f9a8c` y `427067f`.
 - El ensayo de video ejecutó instrucciones del NSO de Actions con servicios simulados. El cargador detectó 77 de 97 entradas de decodificación, validó las alternativas presentes y rechazó 33 conjuntos incompletos. El ensayo de gráficos instaló 101 enlaces y verificó las rutas de comandos diferidos y constantes de cómputo sobre memoria de prueba.
 - Regeneré los metadatos NPDM y NACP. Coincidieron el identificador de aplicación, el propietario de la partida y el grupo de presencia del título experimental. La prueba se detuvo antes de empaquetar o firmar. Conservar el identificador implica reutilizar la partida existente.
 - En una carpeta temporal usé los seis archivos originales del ExeFS, dos archivos sintéticos de RomFS y un marcador de prueba para el instalador. El control de lectura conservó las huellas y fechas de modificación de los doce archivos de la tarjeta simulada. Rechazó por separado cambios del mismo tamaño en `game.ini`, MAIN, la parte de RomFS, su manifiesto y el marcador del instalador. No se escribió en una tarjeta física.
+
+### Registro de la revisión compilada
+
+El script de compilación local omitía `workers.inc` y `first-boot.inc` al buscar el último commit que cambió el runtime. En un checkout completo atribuyó el nuevo NSO a `3b7a503`. La corrección incluye ambos archivos y registra `56ecbe4` con ese mismo NSO. Una prueba independiente comprueba el estado de cada archivo antes y después de añadirlo al índice y después del commit. Un cambio exclusivo de `game.ini` mantiene la revisión de las fuentes compiladas. La comprobación de paquetes sigue usando el commit completo del ZIP.
 
 ## Cómo repetir las comprobaciones
 

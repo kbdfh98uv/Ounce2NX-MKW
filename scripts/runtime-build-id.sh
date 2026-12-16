@@ -12,9 +12,12 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 NSO=$1
 LIST="$ROOT/private/runtime-builds.txt"
 # The folders the runtime is built from (app/Makefile SOURCES, the headers,
-# the build files and the vendored libraries).
+# the build files and the vendored libraries). Versioned includes are
+# compiled into nvn_sdk.c and boot.c even when no C file has changed.
 SRC=(src/runtime src/game src/common include app config third_party/libvpx third_party/deko3d
-     ':(glob)games/*/versions/*/nvn_sdk.inc')
+     ':(glob)games/*/versions/*/nvn_sdk.inc'
+     ':(glob)games/*/versions/*/workers.inc'
+     ':(glob)games/*/versions/*/first-boot.inc')
 
 # Bytes 0x40 to 0x47 of the NSO header: the start of the module ID.
 id=$(od -An -tx1 -j64 -N8 "$NSO" | tr -d ' \n')
