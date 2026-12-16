@@ -167,9 +167,9 @@ lane published for that batch when choosing the replacement worker.
 
 | MAIN RVA | Original word | Replacement | Purpose |
 | --- | --- | --- | --- |
-| `8c8c0`, `8db68`, `281bea0` | `b9411276` | `BL cave+154` | Keep exclusion consistent with the caller, then load the projected selection |
-| `8c74c` | `b980028a` | `BL cave+160` | Preserve the inline caller before scanning stop targets |
-| `8e520` | `b980026a` | `BL cave+168` | Preserve the ordinary caller before scanning stop targets |
+| `8c8c0`, `8db68`, `281bea0` | `b9411276` | `BL cave+188` | Keep exclusion consistent with the caller, then load the projected selection |
+| `8c74c` | `b980028a` | `BL cave+194` | Preserve the inline caller before scanning stop targets |
+| `8e520` | `b980026a` | `BL cave+19c` | Preserve the ordinary caller before scanning stop targets |
 
 Offsets and branch targets come from the original private MAIN, its
 decompilation and the [generated plan](../../../games/mario-kart-world/versions/917504/patches/01-native-core-budget.ini).
@@ -205,17 +205,80 @@ participant lanes. The same bounded idle check applies to both sides.
 | 2, 5 repeated six times with worker 0 | 12 | 9 | 12 |
 
 The original per-lane capacity is nine pending deliveries including the
-mailbox. Six such destinations hold 54 in aggregate. The adapter reserves
-a 64-entry ring per participant for reduced default pools. The cost is
-1,536 bytes for two workers and a caller or 2,048 for three and a caller,
-before allocator rounding. The 64 entries cover the aggregate of one
-original burst. Continuous production beyond the new capacity is still
-a risk. This check cannot bound the backlog of every real graph.
+mailbox. Six such destinations hold 54 in aggregate. Revision `427067f`
+provided 64 queued entries per destination and passed the 54 and 64 job
+cases. A larger single-destination burst still lost work.
+
+## Queue capacity from the owner's batch
+
+The new regression uses the 1.8.0 constructor at `dcb790`, a synthetic
+graph with one execution per node and a suspended consumer. Lane zero
+distributes the entire burst to a worker on lane two via projected lane
+five. On the [previous Actions package](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49620224238)
+each of the three constructors completed 65 of 65 jobs. At both 66 and
+127 jobs only 65 callbacks ran, and the completion checks timed out in
+the bounded scheduler. The mailbox and 64 ring entries had filled. The
+first 65 callbacks were in order. This demonstrates a failure mechanism
+under scripted load. It does not establish the size of a console burst.
+
+The matching private MAIN, call index and pseudocode show that each
+pool owner has already published a batch pointer in the object in X19.
+The batch constructor reads an unsigned 16-bit job capacity at `dcb850`
+and stores the capacity at batch offset zero at `dcb8a8` on successful
+allocation. The replay checks all direct calls, executes the real
+constructor on the test descriptor and executes the corresponding
+store to the owner. It then enters the patched pool call with that owner.
+All RVAs below are for the pinned update 917504 only.
+
+| Pool call | Original word | Replacement | Batch call | Owner store | Owner field |
+| --- | --- | --- | --- | --- | --- |
+| `dcb560` | `97f58c04` | `BL cave+100` | `dcb510` | `dcb51c` | `+08` |
+| `dcb704` | `97f58b9b` | `BL cave+108` | `dcb69c` | `dcb6a4` | `+c8` |
+| `dcd504` | `97f5841b` | `BL cave+110` | `dcd1f0` | `dcd1f8` | `+4c8` |
+
+Only default requests already selected for reduction read this field.
+The 80-byte stack frame contains a 48-byte descriptor copy and a separate
+width. An absent batch, zero capacity or a value outside the u16 range
+keeps the previous 64-slot minimum. The engine retains its original
+allocation failure path. This guard cannot make an invalid batch usable.
+
+For a batch capacity N and W real workers the table holds W pointers
+followed by W + 1 independent rings of max(64, N) pointers each. This
+costs eight bytes per entry. A worker binds its ring only if the caller
+base follows the exact live table, W is two or three, the insertion
+index is in range and the width is valid. The mailbox is separate.
+This keeps allocation off the dispatch path and preserves the original
+mutex, enqueue, wake and release operations. No new polling loop runs.
+
+| Example capacity | Workers | Ring storage | Increase over `427067f` |
+| ---: | ---: | ---: | ---: |
+| 4,800 | 3 | 150 KiB | 148 KiB |
+| 1,536 | 3 | 48 KiB | 46 KiB |
+| 1,536 | 2 | 36 KiB | 34.5 KiB |
+
+These sizes follow the initial values in `dcae30` / `dcaf50` (150 × 32),
+the configurable setup before `b97540` and the secondary descriptor at
+`dcd1b0`. The general setup has a configuration callback. Actual capacities
+and concurrent pool counts can vary. One instance of each example adds
+228.5 KiB over the previous plan, before allocator rounding. At the u16
+limit, four rings would require 2,097,120 bytes. A custom heap could run
+out before the process reaches its RAM limit. The bound covers up to one
+pending delivery per paired job to the same destination. Larger foreign
+batches or extra simultaneous enqueues outside that bound remain unproven.
+
+The dispatch loop advances the pointer with the pin load and only writes
+a redirected pin. The [public ARM64 test](../../../tests/profile/test_mkw_workers.py)
+counts from the inline hook through its return for a fixed 512-job mix.
+The count dropped from 5,200 to 4,689 instructions. With 512 low or
+unrestricted pins it dropped from 3,664 to 3,153 and with only high pins
+from 7,760 to 7,249. These are instruction counts in Unicorn. Cortex-A57
+cycles, memory stalls, wall time and frame rate remain unmeasured.
 
 | MAIN RVA | Original word | Replacement | Purpose |
 | --- | --- | --- | --- |
-| `b2e6d0` | `97e30938` | `BL cave+30c` | Extend the original table allocation and assign the caller's ring |
-| `b2e928` | `a90f2349` | `BL cave+374` | Assign the next worker ring before its thread starts |
+| `8ec34` | `94ac8563` | `BL cave+318` | Recheck the stop flag after an empty mailbox wait |
+| `b2e6d0` | `97e30938` | `BL cave+340` | Extend the original table allocation and assign the caller's ring |
+| `b2e928` | `a90f2349` | `BL cave+3b0` | Assign the next worker ring before starting its worker |
 
 The original MAIN prologue and decompilation establish the constructor
 frame, private descriptor address, allocation argument and ordinal.
@@ -236,7 +299,7 @@ base. Separate tests fill every ring starting at position 61, verify
 the wrapped entries and check guard bytes on both sides of the allocation.
 
 Use the matching runtime and game.ini together. This revision has 19
-patches and 169 cave words. Earlier worker plans are incompatible.
+patches and 195 cave words. Earlier worker plans are incompatible.
 
 ## Reproduction and limits
 
@@ -286,7 +349,9 @@ The optional stress run covers the following cases with the same SDK mocks.
 | Four concentrated loads at each constructor, original and reduced, with teardown | 24 | 420 | 84 |
 | Variable graphs of 2 to 28 jobs with changing scheduling order and delayed participants | 216 | 2,880 | 450 |
 | 54 or 64 jobs with the same destination, three caller identities, all constructors and both shapes | 36 | 2,124 | 72 |
-| Total | 1,740 | 15,672 | 3,626 |
+| Full batches of 65, 66, 127, 1,536 and 4,800 jobs, wrapped final ring and teardown | 21 | 9,420 | 42 |
+| Native batch, 66 unrestricted jobs with dependencies, two, three and eight executions per job, original and reduced | 18 | 5,148 | 63 |
+| Total | 1,779 | 30,240 | 3,731 |
 
 The triples include synthetic combinations beyond what a single fixed
 affinity mask allows. The harness checks the observed SDK call sequence,

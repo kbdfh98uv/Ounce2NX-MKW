@@ -69,7 +69,7 @@ int place(const char *ini, uint8_t *image, uint32_t text_size, uint32_t sdk_offs
     bool applied[O2N_PATCH_MAX] = {0};
     char err[256];
     if (!o2n_game_info_load(&gi, ini) || gi.patch_bad || gi.code_bad_line ||
-        gi.patch_count != 19 || gi.code.count != 169 ||
+        gi.patch_count != 19 || gi.code.count != 195 ||
         o2n_code_clash(&gi.code, gi.patch, gi.patch_count) >= 0) {
         return -1;
     }

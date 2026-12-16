@@ -20,6 +20,7 @@ PROFILE = Path(__file__).resolve().parents[2] / "games/mario-kart-world/versions
 CAVE = 0x5900000
 POOL, BATCH, JOBS, TABLE, SP = 0x6000000, 0x6001000, 0x6002000, 0x6003000, 0x6010000
 CTORS = (0xDCB560, 0xDCB704, 0xDCD504)
+OWNER_BATCH = {0xDCB560: 8, 0xDCB704: 0xC8, 0xDCD504: 0x4C8}
 KICKS = (0x8C8C0, 0x8DB68, 0x281BEA0)
 JOINS = (0x8C74C, 0x8E520)
 IDLE = 0x8EC34
@@ -121,6 +122,8 @@ class WorkerCode(unittest.TestCase):
             self.cpu.reg_write(reg, 0xDEAD0000 + i)
         for i, value in enumerate((POOL, BATCH, TABLE)):
             self.cpu.reg_write(arm.UC_ARM64_REG_X0 + i, value)
+        if pc in CTORS:
+            self.cpu.reg_write(arm.UC_ARM64_REG_X19, JOBS)
         if pc in KICKS:
             self.cpu.reg_write(arm.UC_ARM64_REG_X0, 13)
             self.cpu.reg_write(arm.UC_ARM64_REG_X19, POOL)
@@ -139,6 +142,8 @@ class WorkerCode(unittest.TestCase):
         self.assertEqual(self.cpu.reg_read(arm.UC_ARM64_REG_LR), pc + 4)
         for i, reg in enumerate(self.saved):
             expected = 0xDEAD0000 + i
+            if pc in CTORS and i == 0:
+                expected = JOBS
             if pc in KICKS:
                 expected = {0: POOL, 1: exclusion, 2: self.caller, 3: selection}.get(
                     i, expected
@@ -170,6 +175,21 @@ class WorkerCode(unittest.TestCase):
                     self.assertEqual(self.cpu.mem_read(TABLE, 48), original)
                     self.returned(pc)
 
+    def test_capacity_comes_from_the_matching_batch_only(self):
+        for pc, offset in OWNER_BATCH.items():
+            self.cpu.mem_write(JOBS, bytes(0x500))
+            self.put(TABLE + 0x10, "B", 1)
+            self.put(TABLE + 0x24, "I", 0xFFFFFFFF)
+            for capacity in (None, 0, 1, 63, 64, 65, 127, 1536, 4800, 65535, 65536):
+                self.put(JOBS + offset, "Q", BATCH if capacity is not None else 0)
+                self.put(BATCH, "I", capacity or 0)
+                self.enter(pc, 0xB2E570)
+                desc = self.cpu.reg_read(arm.UC_ARM64_REG_X2)
+                width = capacity if capacity and 64 <= capacity < 65536 else 64
+                self.assertEqual(self.get(desc + 48, "I"), (width,))
+                self.run_to(self.cpu.reg_read(arm.UC_ARM64_REG_LR), pc + 4)
+                self.returned(pc)
+
     def test_pending_ring_allocation_only_for_private_descriptor(self):
         sp = SP - 0x200
         reg = self.cpu.reg_write
@@ -180,7 +200,13 @@ class WorkerCode(unittest.TestCase):
                 self.put(sp + 0xE0, "Q", sp + 0x140)
                 self.put(descriptor + 0x24, "I", mask)
                 owned = copied and mask == 7 and count in (2, 3)
-                for result in (0, TABLE):
+                for width, result in (
+                    (64, 0),
+                    (64, TABLE),
+                    (1536, TABLE),
+                    (65535, TABLE),
+                ):
+                    self.put(descriptor + 48, "I", width)
                     self.put(POOL + 0x28, "QIII", POOL + 0x3C, 8, 0, 0)
                     reg(arm.UC_ARM64_REG_SP, sp)
                     reg(arm.UC_ARM64_REG_X19, descriptor)
@@ -189,7 +215,7 @@ class WorkerCode(unittest.TestCase):
                     for i, value in enumerate((JOBS, count * 8, 8, 0)):
                         reg(arm.UC_ARM64_REG_X0 + i, value)
                     self.run_to(ALLOC_TABLE, ALLOC)
-                    size = count * 8 + ((count + 1) * 512 if owned else 0)
+                    size = count * 8 + ((count + 1) * 8 * width if owned else 0)
                     self.assertEqual(
                         [read(arm.UC_ARM64_REG_X0 + i) for i in range(4)],
                         [JOBS, size, 8, 0],
@@ -201,19 +227,20 @@ class WorkerCode(unittest.TestCase):
                     self.assertEqual(read(arm.UC_ARM64_REG_LR), ALLOC_TABLE + 4)
                     self.assertEqual(read(arm.UC_ARM64_REG_SP), sp)
                     caller = (
-                        (TABLE + count * 8, 64)
+                        (TABLE + count * 8, width)
                         if owned and result
                         else (POOL + 0x3C, 8)
                     )
                     self.assertEqual(self.get(POOL + 0x28, "QIII"), (*caller, 0, 0))
 
     def test_worker_rings_are_disjoint_and_in_bounds(self):
-        for count in (2, 3):
+        for count in (1, 2, 3, 6):
             base = TABLE + count * 8
-            for capacity in (8, 64):
+            cases = [(j, TABLE) for j in range(count + 1)] + [(0, 0), (0, TABLE + 8)]
+            for capacity in (8, 63, 64, 65, 1536, 4800, 65535, 65536):
                 self.put(POOL + 0x28, "QI", base, capacity)
-                for i in range(count + 1):
-                    self.put(POOL, "II", i, count)
+                for i, table in cases:
+                    self.put(POOL, "IIQ", i, count, table)
                     self.cpu.reg_write(arm.UC_ARM64_REG_X21, POOL)
                     self.cpu.reg_write(arm.UC_ARM64_REG_X26, JOBS)
                     self.cpu.reg_write(arm.UC_ARM64_REG_X9, JOBS + 0x104)
@@ -223,9 +250,15 @@ class WorkerCode(unittest.TestCase):
                     self.assertEqual(
                         self.cpu.reg_read(arm.UC_ARM64_REG_X0), JOBS + 0x148
                     )
+                    owned = (
+                        count in (2, 3)
+                        and table == TABLE
+                        and 64 <= capacity <= 65535
+                        and i < count
+                    )
                     expected = (
-                        (base + (i + 1) * 512, 64)
-                        if capacity == 64 and i < count
+                        (base + (i + 1) * capacity * 8, capacity)
+                        if owned
                         else (JOBS + 0x104, 8)
                     )
                     self.assertEqual(self.get(JOBS + 0xF0, "QQ"), expected)
@@ -237,6 +270,34 @@ class WorkerCode(unittest.TestCase):
             self.put(TABLE + 8 * i, "Q", row)
             self.put(row + 8, "Q", row + 16)
             self.put(row + 16 + 0xB0, "I", 1 << lane)
+
+    def test_large_projection_instruction_budget(self):
+        # Count instructions from the hook through its return, independently
+        # of host speed. The previous scan needed 5200 for this mixture.
+        self.pool([0, 1, 2])
+        self.caller, self.sample = 0, 1
+        pins = [0x21, 1, 2, 4, 5, 0x21, 3, 0] * 64
+        jobs = TABLE + 0x1000
+        self.put(POOL + 0x110, "IIIB", 63, 0, 0, 1)
+        self.put(POOL + 0x120, "Q", BATCH)
+        self.put(BATCH, "IIQ", len(pins), 0, jobs)
+        self.put(BATCH + 0xA0, "I", len(pins))
+        for i, pin in enumerate(pins):
+            self.put(jobs + 56 * i + 12, "I", pin)
+        executed = 0
+
+        def count(cpu, pc, size, data):
+            nonlocal executed
+            executed += 1
+
+        self.cpu.hook_add(uc.UC_HOOK_CODE, count)
+        self.enter(KICKS[1], KICKS[1] + 4)
+        self.returned(KICKS[1], 0, 7)
+        self.assertLess(executed, 5000)
+        self.assertEqual(
+            [self.get(jobs + 56 * i + 12, "I")[0] for i in range(len(pins))],
+            [0x21, 1, 2, 1, 2, 0x21, 0, 0] * 64,
+        )
 
     def test_projection_all_masks_and_dispatches(self):
         pins = [0, 1, 2, 3, 4, 5, 0x21, 31, 0xFFFFFFFF, 3, 5]

@@ -28,6 +28,7 @@ from test_mkw_workers import (
     CAVE,
     CTORS,
     JOBS,
+    OWNER_BATCH,
     POOL,
     PROFILE,
     SP,
@@ -42,6 +43,12 @@ KICKS = (0x8C700, 0x8C844, 0x28B903C, 0x28B9100)
 ASYNC = 0x8C844
 STUBS = 0x5300000
 MAX_PATCH = 0x500000
+# First store of the constructed batch in each owner, before the pool call.
+BATCH_STORES = {
+    0xDCB560: (0xDCB51C, 21),
+    0xDCB704: (0xDCB6A4, 22),
+    0xDCD504: (0xDCD1F8, 20),
+}
 
 
 def loader():
@@ -125,6 +132,7 @@ def verify_callers(image, text_bytes):
         pc: set()
         for pc in (
             0xB2E570,
+            0xDCB790,
             0xB30920,
             0x8C850,
             0x8D520,
@@ -147,6 +155,11 @@ def verify_callers(image, text_bytes):
             if target in targets:
                 targets[target].add(pc * 4)
     assert targets[0xB2E570] == set(CTORS)
+    assert targets[0xDCB790] == {0xDCB510, 0xDCB69C, 0xDCD1F0}
+    for pc, (store, reg) in BATCH_STORES.items():
+        # STR Xreg,[X19,#offset] with an unsigned scaled immediate.
+        word = 0xF9000000 | (OWNER_BATCH[pc] // 8 << 10) | (19 << 5) | reg
+        assert struct.unpack_from("<I", image, store)[0] == word
     assert targets[0xB30920] == {0x697EA4}
     assert targets[0x8C850] == set(KICKS) - {ASYNC}
     assert targets[0x281C060] == {ASYNC}
@@ -248,7 +261,7 @@ def prepare(exefs, bundle=None):
         report["modules"]["sdk"]["text_bytes"],
     )
     print(
-        "PASS C loader applied 19 patches and verified 11 worker branches and 169 cave words"
+        "PASS C loader applied 19 patches and verified 11 worker branches and 195 cave words"
     )
     return bytes(main), stubs.raw[:used], cave
 
@@ -366,12 +379,12 @@ class Runner:
     def set(self, i, v):
         self.m.reg_write(getattr(arm, f"UC_ARM64_REG_X{i}"), v)
 
-    def run(self, pc, end, **regs):
+    def run(self, pc, end, *, limit=30000, **regs):
         self.m.reg_write(arm.UC_ARM64_REG_SP, SP - 0x1000)
         self.set(30, end)
         for reg, v in regs.items():
             self.set(int(reg[1:]), v)
-        self.m.emu_start(pc, end, count=30000)
+        self.m.emu_start(pc, end, count=limit)
         assert self.m.reg_read(arm.UC_ARM64_REG_PC) == end
 
     def boot(self, old):
@@ -422,24 +435,46 @@ class Runner:
             assert not old and self.x(21) == 5
         assert [a for pc, a, *_ in self.log if pc == 0x5C78D0] == rows[: cores - 1]
 
-    def ctor(self, pc, include, baseline=False):
+    def ctor(self, pc, include, baseline=False, *, capacity=None):
         if baseline:
             # Only the original game instructions for this constructor call.
             self.put(pc, "I", program()[1][pc])
         self.baseline = baseline
+        owner = TABLE + 0x400
+        self.put(0x375E9B4, "I", 6)
+        self.capacity = capacity
+        if capacity is not None:
+            # Execute the actual batch allocator, including its four ready
+            # queues. The graph has room for a terminal edge per job.
+            self.put(TABLE, "5H", capacity, 16, 0, 64, 2 * capacity)
+            self.run(
+                0xDCB790,
+                0x90000,
+                x0=BATCH,
+                x1=JOBS,
+                x2=TABLE,
+                limit=30000 + 40 * capacity,
+            )
+            assert self.get(BATCH, "I") == capacity and self.get(BATCH + 8)
+        else:
+            self.put(BATCH, "I", 64)
+        store, reg = BATCH_STORES[pc]
+        self.set(reg, BATCH)
+        self.run(store, store + 4, x19=owner)
+        assert self.get(owner + OWNER_BATCH[pc]) == BATCH
+        self.width = max(64, capacity or 0)
         self.worker_count = include + (5 if baseline else 2)
         self.table_size = self.worker_count * 8
         if not baseline:
-            self.table_size += (self.worker_count + 1) * 512
+            self.table_size += (self.worker_count + 1) * self.width * 8
         self.put(0x37BE6A8, "Q", JOBS)
-        self.put(0x375E9B4, "I", 6)
         self.put(TABLE, "QQB", 0, 0, include)
         self.put(
             TABLE + 32, "III", 16, 0xFFFFFFFF, 0x100000 if pc == 0xDCD504 else 0x80000
         )
         self.put(JOBS, "Q", JOBS + 8)
         self.put(JOBS + 8 + 0x30, "Q", 0x3F18E0)
-        self.run(pc, pc + 4, x0=POOL, x1=JOBS, x2=TABLE)
+        self.run(pc, pc + 4, x0=POOL, x1=JOBS, x2=TABLE, x19=owner)
         expected = [1] * include + [2, 4] + ([8, 16, 32] if baseline else [])
         assert self.get(POOL, "I") == self.get(POOL + 4, "I") == len(expected)
         assert [t[3] for t in self.log if t[0] == 0x2BAEBA0] == expected
@@ -452,9 +487,9 @@ class Runner:
         self.put(0x37BE968, "I", 0x77)
 
     def check_ring(self, ctx, index):
-        base = self.table + self.worker_count * 8 + index * 512
+        base = self.table + (self.worker_count + index * self.width) * 8
         assert self.get(ctx + 0x18) == (ctx + 0x2C if self.baseline else base)
-        assert self.get(ctx + 0x20, "I") == (8 if self.baseline else 64)
+        assert self.get(ctx + 0x20, "I") == (8 if self.baseline else self.width)
         assert self.get(ctx + 0x24) == 0  # head and queued count
 
     def check_bounds(self):
@@ -562,7 +597,7 @@ class Runner:
             p + 0x200 for p in live
         ]
 
-    def inline(self, edges=(), *, deliver=True, source=None):
+    def inline(self, edges=(), *, deliver=True, source=None, executions=1):
         # A pool that omits worker zero can pin a task to zero only
         # when the caller owns it. Keep other tasks unrestricted there.
         if source is None:
@@ -578,7 +613,7 @@ class Runner:
         for i in range(n):
             node = self.alloc(0x40)
             self.put(nodes + 8 * i, "Q", node)
-            self.put(node + 4, "H", 1)  # one execution per task
+            self.put(node + 4, "H", executions)
             self.put(node + 7, "B", source[i])
             self.put(node + 8, "Q", 0x10000 + i)
         if edges:
@@ -588,14 +623,24 @@ class Runner:
                 edge = self.alloc(16)
                 self.put(links + 8 * i, "Q", edge)
                 self.put(edge, "HH", parent, child)
-        self.m.mem_write(BATCH, bytes(0xF0))
-        # Initial values from the batch constructor, including its terminal node.
-        self.put(BATCH + 0xB8, "II", 0x8000FFFF, 0x21)
-        self.put(BATCH + 0xE8, "I", 0x21)
-        for off in (0, 0x10, 0x20, 0x40, 0x58, 0x70, 0x88):
-            self.put(BATCH + off, "IIQ", capacity, 0, self.alloc(capacity * 56))
-        self.put(BATCH + 0x30, "IIQ", 0, 6, TABLE + 256)
-        self.run(0x8D520, 0x90000, x0=POOL, x1=BATCH, x2=graph)
+        if self.capacity is None:
+            self.m.mem_write(BATCH, bytes(0xF0))
+            # Synthetic batch used for repeated, differently sized graphs.
+            self.put(BATCH + 0xB8, "II", 0x8000FFFF, 0x21)
+            self.put(BATCH + 0xE8, "I", 0x21)
+            for off in (0, 0x10, 0x20, 0x40, 0x58, 0x70, 0x88):
+                self.put(BATCH + off, "IIQ", capacity, 0, self.alloc(capacity * 56))
+            self.put(BATCH + 0x30, "IIQ", 0, 6, TABLE + 256)
+        else:
+            assert n <= self.capacity and n + len(edges) <= self.get(BATCH + 0x10, "I")
+        self.run(
+            0x8D520,
+            0x90000,
+            x0=POOL,
+            x1=BATCH,
+            x2=graph,
+            limit=30000 + 300 * (n + len(edges)),
+        )
         count = self.get(BATCH + 0xA0, "I")
         assert count == n and self.get(BATCH + 0xA8, "I") == n
         jobs = self.get(BATCH + 8)
@@ -604,8 +649,9 @@ class Runner:
         ]
         # Slot zero belongs to the caller. These participants are read
         # from the actual list published by the original dispatcher.
+        self.members = self.get(BATCH + 0x38)
         ids = [
-            self.get(self.get(TABLE + 256 + 8 * i) + 0xF8, "I")
+            self.get(self.get(self.members + 8 * i) + 0xF8, "I")
             for i in range(self.get(BATCH + 0x30, "I"))
         ]
         pins = [self.get(jobs + 56 * i + 12, "I") for i in range(n)]
@@ -628,7 +674,7 @@ class Runner:
         for i, pin in enumerate(pins):
             if pin == 0x21:
                 continue
-            ctx = self.get(TABLE + 256 + 8 * ids.index(pin))
+            ctx = self.get(self.members + 8 * ids.index(pin))
             self.put(ctx + 8, "Q", 1)
             self.run(0x259C170, 0x90000, x0=BATCH, x1=pin, x2=jobs + 56 * i)
             assert self.x(0) == 1 and self.get(ctx + 8) == jobs + 56 * i
@@ -662,14 +708,18 @@ class ScheduledBatch(Runner):
                 return
             self.joins.append(self.x(0))
         elif pc == self.CALLBACK:
-            self.calls.append((self.tasks.index(self.x(0)), self.lane))
+            self.calls.append((self.tasks[self.x(0)], self.lane))
         super().hook(m, pc, size, data)
         if pc in (self.IDLE_WAIT, self.CALLBACK):
             m.emu_stop()
 
-    def schedule(self, order, edges=DIAMOND, *, inline_join=False, source=None):
-        ids, pins = self.inline(edges, deliver=False, source=source)
-        self.signals, self.joins, self.tasks, self.calls = [], [], [], []
+    def schedule(
+        self, order, edges=DIAMOND, *, inline_join=False, source=None, executions=1
+    ):
+        ids, pins = self.inline(
+            edges, deliver=False, source=source, executions=executions
+        )
+        self.signals, self.joins, self.tasks, self.calls = [], [], {}, []
         # Run the real worker loop. Only intercept the synthetic callback,
         # mutexes, empty-queue delays and SDK services.
         self.stubs.discard(0x8E780)
@@ -682,10 +732,10 @@ class ScheduledBatch(Runner):
         jobs = self.get(BATCH + 8)
         for i in range(len(pins)):
             task = self.alloc(64)
-            self.tasks.append(task)
+            self.tasks[task] = i
             self.put(task, "Q", vtable)
             self.put(jobs + i * 56, "Q", task)
-        participants = [self.get(TABLE + 256 + 8 * i) for i in range(len(ids))]
+        participants = [self.get(self.members + 8 * i) for i in range(len(ids))]
         contexts = {}
         for slot, ctx in enumerate(participants):
             self.m.reg_write(arm.UC_ARM64_REG_SP, SP + 0x2000 * slot)
@@ -698,7 +748,8 @@ class ScheduledBatch(Runner):
                 entry = 0x8C724
             self.m.reg_write(arm.UC_ARM64_REG_PC, entry)
             contexts[slot] = self.m.context_save()
-        for _ in range(max(64, 8 * len(pins))):
+        self.initial_backlog = None
+        for _ in range(max(64, 8 * len(pins) * executions)):
             if not contexts:
                 break
             for slot in order:
@@ -708,7 +759,14 @@ class ScheduledBatch(Runner):
                 done = 0x8C7E0 if inline_join and not slot else 0x90000
                 self.m.context_restore(contexts[slot])
                 pc = self.m.reg_read(arm.UC_ARM64_REG_PC)
-                self.m.emu_start(pc, done, count=12000)
+                # In the full-batch test a producer can fill the destination
+                # before it gets a turn. Still yield on idle waits and callbacks.
+                limit = 12000 + 400 * (self.capacity or 0)
+                self.m.emu_start(pc, done, count=limit)
+                if self.capacity and self.initial_backlog is None:
+                    self.initial_backlog = [
+                        self.get(ctx + 0x28, "I") for ctx in participants
+                    ]
                 if self.m.reg_read(arm.UC_ARM64_REG_PC) == done:
                     del contexts[slot]
                 else:
@@ -717,11 +775,15 @@ class ScheduledBatch(Runner):
         self.check_identity()
         assert [self.get(ctx + 0xF8, "I") for ctx in participants] == ids
         executed = [task for task, lane in self.calls]
-        assert sorted(executed) == list(range(len(pins))), self.calls
-        assert all(executed.index(a) < executed.index(b) for a, b in edges)
+        assert sorted(executed) == sorted(list(range(len(pins))) * executions), (
+            self.calls
+        )
+        last = {task: pos for pos, task in enumerate(executed)}
+        assert all(last[a] < executed.index(b) for a, b in edges)
         assert all(pins[task] in (lane, 0x21) for task, lane in self.calls)
         assert self.joins == [ctx - 0xD8 + 0x200 for ctx in participants[1:]]
         assert all(self.signals.count(event) == 1 for event in self.joins)
+        assert all(self.get(ctx + 0x28, "I") == 0 for ctx in participants)
         self.check_bounds()
         self.lane = None
         return len(self.joins)
@@ -799,6 +861,58 @@ def wide_stress(images):
     assert (count, calls, signals) == (36, 2124, 72)
     print(
         f"PASS {count} wide bursts and releases, {calls} tasks, {signals} worker completions"
+    )
+
+
+def capacity_stress(images):
+    # Give one participant the entire ready graph before its first turn.
+    # Include non-power-of-two widths and the three observed setup sizes.
+    cases = list(product(CTORS, (0, 1), (65, 66, 127)))
+    cases.extend(((0xDCB560, 1, 4800), (0xDCB704, 1, 1536), (0xDCD504, 0, 1536)))
+    calls = signals = 0
+    for pc, include, n in cases:
+        batch = ScheduledBatch(*images)
+        batch.ctor(pc, include, capacity=n)
+        batch.identity(0, (0, 1, 2))
+        # Start an empty ring near the end of its allocation. Test wrap
+        # through the last slot of the last worker, including odd widths.
+        row = batch.get(batch.table + (batch.worker_count - 1) * 8)
+        target = batch.get(row + 8) + 0xD8
+        assert batch.get(target + 0x28, "I") == 0
+        batch.put(target + 0x24, "I", n - 3)
+        signals += batch.schedule(
+            range(4), (), source=[5] * n, inline_join=bool(include)
+        )
+        # Lane two has one job in its mailbox, then all remaining jobs in FIFO order.
+        assert batch.initial_backlog == [0, 0, n - 1]
+        assert batch.calls == [(i, 2) for i in range(n)]
+        assert batch.get(target + 0x24, "I") == n - 4
+        calls += len(batch.calls)
+        batch.destroy()
+        del batch
+        gc.collect()
+    assert (len(cases), calls, signals) == (21, 9420, 42)
+    print(
+        f"PASS 21 full native batches and releases, {calls} tasks, {signals} worker completions"
+    )
+
+
+def repeat_stress(images):
+    # The unrestricted jobs use the engine's repeat queue. All parent
+    # callbacks must run before a dependent job becomes ready.
+    count = calls = signals = 0
+    for pc, baseline, repeat in product(CTORS, (True, False), (2, 3, 8)):
+        batch = ScheduledBatch(*images)
+        batch.ctor(pc, int(pc != 0xDCD504), baseline, capacity=66)
+        signals += batch.schedule(range(6), source=[31] * 66, executions=repeat)
+        calls += len(batch.calls)
+        count += 1
+        batch.destroy()
+        del batch
+        gc.collect()
+    assert (count, calls, signals) == (18, 5148, 63)
+    print(
+        f"PASS 18 repeated native batches and releases, {calls} tasks, {signals} worker completions"
     )
 
 
@@ -944,6 +1058,8 @@ def main():
         pressure_stress(images)
         varying_stress(images)
         wide_stress(images)
+        capacity_stress(images)
+        repeat_stress(images)
 
 
 if __name__ == "__main__":

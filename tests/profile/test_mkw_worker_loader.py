@@ -36,7 +36,7 @@ class WorkerLoader(unittest.TestCase):
 
     def test_relocations_match_independent_encoding(self):
         cave = self.place()
-        self.assertEqual(len(cave), 0x3A4)
+        self.assertEqual(len(cave), 0x40C)
         self.assertEqual(len(self.words), 19)
         self.assertEqual(
             struct.unpack_from("<I", self.image, 0xCDC594)[0],

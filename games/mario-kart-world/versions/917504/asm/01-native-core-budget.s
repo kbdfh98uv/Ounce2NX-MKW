@@ -1,9 +1,9 @@
 // MKW 1.8.0 only. Leave the core count, TLS, both derived masks, the
 // six-lane data structures and the separate +b30920 manager intact.
 //! base = 0x100
-//! patch = main+0xdcb560 0x97f58c04 bl:{construct} Budget the general job pool
-//! patch = main+0xdcb704 0x97f58b9b bl:{construct} Budget the configurable job pool
-//! patch = main+0xdcd504 0x97f5841b bl:{construct} Budget the secondary job pool
+//! patch = main+0xdcb560 0x97f58c04 bl:{general} Budget the general job pool
+//! patch = main+0xdcb704 0x97f58b9b bl:{configurable} Budget the configurable job pool
+//! patch = main+0xdcd504 0x97f5841b bl:{secondary} Budget the secondary job pool
 //! patch = main+0x8c8c0 0xb9411276 bl:{dispatch} Project ready job graph before wake
 //! patch = main+0x8db68 0xb9411276 bl:{dispatch} Project inline job graph before wake
 //! patch = main+0x281bea0 0xb9411276 bl:{dispatch} Project split job graph before activation
@@ -13,6 +13,16 @@
 //! patch = main+0xb2e6d0 0x97e30938 bl:{queue_table} Reserve private pending rings with the reduced worker table
 //! patch = main+0xb2e928 0xa90f2349 bl:{queue_worker} Bind each pending ring before starting its worker
 .text
+// x19 is the owner at each call. The stores at dcb51c, dcb6a4 and
+// dcd1f8 published its paired batch after dcb790 allocated the jobs.
+general:
+    mov w11, #8
+    b construct
+configurable:
+    mov w11, #0xc8
+    b construct
+secondary:
+    mov w11, #0x4c8
 construct:
     // Only the default all-cores request. The original constructor owns
     // the include-zero byte, popcount, array, stacks, events and starts.
@@ -22,8 +32,20 @@ construct:
     ldrb w9, [x2, #0x10]
     cmp w9, #1
     b.hi unchanged
-    stp x29, x30, [sp, #-64]!
+    stp x29, x30, [sp, #-80]!
     mov x29, sp
+    // Size each ring once, outside the dispatch and delivery loops.
+    // Batch capacity is a zero-extended u16. Reserve at least the
+    // previous 64 slots, including when no job array was installed.
+    mov w10, #64
+    ldr x9, [x19, x11]
+    cbz x9, have_capacity
+    ldr w9, [x9]
+    cmp w9, #0x10000
+    ccmp w9, w10, #0, lo
+    csel w10, w9, w10, hs
+have_capacity:
+    str w10, [sp, #64]
     ldp x9, x10, [x2]
     stp x9, x10, [sp, #16]
     ldp x9, x10, [x2, #16]
@@ -34,7 +56,7 @@ construct:
     mov w9, #7
     str w9, [x2, #0x24]
     bl main_b2e570
-    ldp x29, x30, [sp], #64
+    ldp x29, x30, [sp], #80
     ret
 unchanged:
     b main_b2e570
@@ -131,8 +153,9 @@ verify_worker:
     cbz w13, submit
     ldr x14, [x1, #8]
     cbz x14, submit
+    add x14, x14, #0xc
 next_job:
-    ldr w15, [x14, #0xc]
+    ldr w15, [x14], #0x38
     sub w16, w15, #3
     cmp w16, #2
     b.hi advance
@@ -143,9 +166,8 @@ next_job:
     lsr w17, w6, w16
     tst w17, #1
     csel w16, w16, w8, ne
-    str w16, [x14, #0xc]
+    stur w16, [x14, #-0x38]
 advance:
-    add x14, x14, #0x38
     subs w13, w13, #1
     b.ne next_job
 unmatched:
@@ -194,7 +216,8 @@ stopped:
 
 // The original mailbox holds one job and its ring holds eight. Collapsing
 // up to six destinations can exceed that ring before a consumer runs.
-// Reserve 64 pointers per participant in the worker table allocation.
+// Every participant can receive an entire batch. Allocate its ring in
+// the worker table, even when the paired graph is larger than 64 jobs.
 // The original destructor stops all workers before freeing the table.
 queue_table:
     // Only construct's private descriptor. b2e570 has a 0x140-byte
@@ -215,13 +238,15 @@ queue_table:
     // w22 = count, x21 = pool. Keep the pointer array at the base.
     stp x29, x30, [sp, #-16]!
     mov x29, sp
-    add x1, x1, x22, lsl #9
-    add x1, x1, #512
+    ldr w9, [x19, #48]          // private copy ends at sp+64 in construct
+    add w10, w22, #1
+    umull x9, w9, w10
+    add x1, x1, x9, lsl #3
     bl main_3f0bb0
     ldp x29, x30, [sp], #16
     cbz x0, table_done
     add x9, x0, x22, lsl #3
-    mov w10, #64
+    ldr w10, [x19, #48]
     str x9, [x21, #0x28]
     str w10, [x21, #0x30]
 table_done:
@@ -233,15 +258,26 @@ queue_worker:
     // Caller owns ring 0. The current insertion index selects a
     // distinct worker ring regardless of whether core zero is present.
     ldr w10, [x21, #0x30]
+    lsr w11, w10, #16
+    cbnz w11, store_ring
     cmp w10, #64
-    b.ne store_ring
-    ldp w10, w11, [x21]
-    cmp w10, w11
+    b.lo store_ring
+    ldp w11, w12, [x21]
+    cmp w11, w12
     b.hs store_ring
-    ldr x11, [x21, #0x28]
-    add w10, w10, #1
-    add x9, x11, x10, lsl #9
-    mov w8, #64
+    sub w13, w12, #2
+    cmp w13, #1
+    b.hi store_ring
+    ldr x13, [x21, #8]
+    cbz x13, store_ring
+    add x13, x13, x12, lsl #3
+    ldr x12, [x21, #0x28]
+    cmp x12, x13
+    b.ne store_ring
+    add w11, w11, #1
+    umull x11, w10, w11
+    add x9, x12, x11, lsl #3
+    mov w8, w10
 store_ring:
     stp x9, x8, [x26, #0xf0]
     ret

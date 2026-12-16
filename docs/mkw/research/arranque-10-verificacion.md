@@ -4,25 +4,20 @@
 
 **No.** Las pruebas comprueban rutas concretas de inicialización y sincronización. Ninguna ejecuta el juego completo sobre Horizon y la GPU de una Switch V1.
 
-La revisión de referencia [3b7a503](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/3b7a5031f02d56be7f61865f01b6007c180c73cc) corrige dos fallos adicionales reproducidos con las instrucciones del juego. La última evidencia física sigue siendo el noveno arranque. Quedan abiertos el máximo de hilos vivos, el consumo de memoria bajo carga y la aparición de una imagen del juego en pantalla.
+La última evidencia física sigue siendo el noveno arranque. El candidato actual corrige una pérdida de tareas que reproduje en los tres grupos con el paquete `427067f`. El perfil conserva la topología lógica y dimensiona las colas según la capacidad del lote. La ejecución de las instrucciones originales en el host permite comprobar este mecanismo por separado.
 
-El paquete experimental de GitHub Actions contiene el runtime ARM64 y su perfil de referencia. El conjunto tiene **19 parches y 169 instrucciones en el bloque de código añadido**. Mantener juntos el runtime y el perfil. Las versiones anteriores tienen disposiciones distintas y el cargador comprueba esa correspondencia. El ZIP carece del juego, las claves y el instalador NSP.
-
-## Identidad de la compilación analizada
+## Cómo identificar el candidato actual
 
 | Dato | Valor |
 | --- | --- |
-| Revisión | `3b7a5031f02d56be7f61865f01b6007c180c73cc` |
 | Versión | 1.8.0, actualización 917504 |
-| Runtime de Actions | `4736814ea159c0e7` |
-| Compilador de shaders del proyecto | `cb4b40da7dfd5490` |
-| SHA-256 del [ZIP de referencia](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49456222629/artifacts/16839959891) | `4a6458241fce0992a13b3655bbde7640d1da27cc5907ddc60f8a5c0cc99f6505` |
-| SHA-256 de `o2n-game.nso` | `6d2b8590dba86bc02163c628f2e6a0fb745c72562fc6f226c0e04a6cf58fd2c2` |
-| SHA-256 de `game.ini` | `5aef1f43d341fc5c799cb0d68a38912ce5569fc9dab0e9b1091303027f3a78d5` |
+| Perfil de arranque | 19 parches, 11 de ellos para trabajadores, y 195 instrucciones añadidas |
+| Huella SHA-256 de `game.ini` | `0149bae8254144cbad5db2dab4a016d7fc5d5eef496d4e62b7fc9ac61363a527` |
+| Artefacto | [MKW first boot runtime en main](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/workflows/mkw-first-boot.yml?query=branch%3Amain) |
 
-Estos identificadores corresponden a la revisión analizada. Los cambios de pruebas y documentación posteriores generan un nuevo commit. Cada ZIP incluye su propio `COMMIT`, `TOOLCHAIN`, `UAM_ID` y `SHA256SUMS`. El verificador exige que el checkout coincida con el commit completo del paquete. Los artefactos de Actions tienen vencimiento.
+Usar juntos el runtime y el perfil del ZIP generado para la misma revisión. Cada paquete incluye `COMMIT`, `TOOLCHAIN`, `UAM_ID` y `SHA256SUMS`. El verificador compara el commit completo y las huellas antes de probar las instrucciones. El ZIP experimental carece del juego, las claves y el instalador NSP.
 
-Compilé el runtime desde cero y verifiqué la arquitectura AArch64, el enlace sin símbolos pendientes y el mapa de bibliotecas. Usé devkitA64 r29.2-1, libnx 4.12.0-1, deko3d 0.5.0-1 y switch-tools 1.13.1-1. Comparé el NSO descomprimido de Actions con la compilación local tras igualar el orden de objetos de libvpx. Coincidieron el código ejecutable y los datos mutables. En los datos de solo lectura cambiaron la nota de compilación y un byte de `selftest_fsh.dksh`, usado por la prueba de rendimiento con diagnósticos activados. En la investigación previa al candidato, variar el llenado inicial de la memoria del compilador estándar reprodujo ambas variantes. El registro del noveno arranque tenía los diagnósticos desactivados. La entrega conserva el ZIP de Actions sin modificar.
+Los paquetes `3b7a503` y `427067f` incluían el mismo runtime `4736814ea159c0e7` y el perfil de 169 instrucciones. Quedan como referencia histórica. La [verificación anterior](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/427067f/docs/mkw/research/arranque-10-verificacion.md) conserva las huellas y los resultados de esa versión.
 
 ## Qué cambió y cómo se comprobó
 
@@ -49,7 +44,23 @@ La cola original tiene ocho posiciones detrás de un buzón. Al fusionar destino
 | 16 | 16 | 9 | 16 |
 | 27 | 27 | 9 | 27 |
 
-Los grupos reducidos reservan 64 posiciones por participante dentro de la asignación original de la tabla. El coste adicional es de 1.536 o 2.048 bytes por grupo antes del redondeo del asignador. La capacidad cubre las 54 entregas pendientes que podían alojar simultáneamente seis destinos originales. Una acumulación sostenida por encima de la capacidad nueva sigue siendo posible. Se verificaron la vuelta del índice, las zonas de control alrededor de la asignación y el orden de parada y liberación. El código del destructor se ejecutó con servicios del sistema y liberaciones interceptados.
+La revisión `427067f` reservaba 64 posiciones por participante, además de su buzón. Volví a probar el ZIP de Actions con el constructor de lotes del juego y demoré al consumidor hasta que el hilo que distribuye terminó de colocar las tareas. Los tres constructores reprodujeron el mismo límite. En el caso de 66 tareas faltó una ejecución y la espera de finalización no pudo concluir.
+
+### Colas según la capacidad declarada por el motor
+
+| Tareas listas para un solo destino | Ejecutadas con `427067f` | Ejecutadas con el perfil actual |
+| ---: | ---: | ---: |
+| 65 | 65 | 65 |
+| 66 | 65 | 66 |
+| 127 | 65 | 127 |
+| 1.536 | Sin medición | 1.536 |
+| 4.800 | Sin medición | 4.800 |
+
+El perfil lee la capacidad del lote asociado una sola vez en la creación. Cada participante recibe una cola de esa capacidad, con un mínimo de 64 entradas. En la mayor prueba, una tarea ocupó el buzón y 4.799 quedaron en cola. La comprobación exige orden de entrega, número exacto de ejecuciones, respeto de las dependencias, señales reales del trabajador y liberación de la tabla. Hice que el índice empezara cerca del final de la cola para comprobar también la vuelta al principio.
+
+Las [tres configuraciones estudiadas](native-core-budget.md#queue-capacity-from-the-owners-batch) requieren 150, 48 y 36 KiB para las colas, respectivamente. Con una de cada tipo serían 234 KiB en total, 228,5 KiB más que antes del cambio, sin contar el redondeo del asignador. La configuración y la simultaneidad reales pueden variar. Un lote ajeno de mayor tamaño o más entregas simultáneas que las previstas siguen fuera de la cobertura.
+
+También se redujo el trabajo de asignar los destinos de cada tarea. Para una mezcla fija de 512 tareas, el emulador contó 4.689 instrucciones ARM64 desde el salto al adaptador hasta el retorno. El perfil anterior ejecutaba 5.200. La prueba mide instrucciones. La duración real, los accesos a memoria y los FPS en la Switch V1 quedan por medir.
 
 ## Resultados automatizados
 
@@ -57,14 +68,14 @@ Los grupos reducidos reservan 64 posiciones por participante dentro de la asigna
 | --- | --- |
 | ExeFS privado de la actualización 917504 | Cinco módulos, 15 segmentos y 19 instrucciones originales coincidentes |
 | Reescritura para Cortex-A57 | 14.412.728 instrucciones analizadas entre los cinco módulos |
-| Perfil público | 123 pruebas aprobadas, incluidas las pruebas de ARM64 con Unicorn |
-| Pruebas específicas de MKW | 113 aprobadas con un compilador de host que activa ASan y UBSan en las pruebas C que lo usan. Se solapan con el conjunto anterior |
+| Perfil público | 125 pruebas aprobadas, incluidas las pruebas de ARM64 con Unicorn |
+| Pruebas específicas de MKW | 115 aprobadas con un compilador de host que activa ASan y UBSan en las pruebas C que lo usan. Se solapan con el conjunto anterior |
 | Matriz de activación | 1.536 casos de máscaras, 288 del hilo que reparte y seis pruebas de vuelta de las colas |
 | Shaders de MAIN | 40 módulos y 45 combinaciones de entrada verificadas en el host |
 | Contribución del menú para 1.0.0 | Ninguna de las 11 instrucciones originales coincidió en la misma dirección de 1.8.0 |
 | Video | Dos fotogramas VP9 sintéticos, conversión a RGBA/BGRA, errores de creación y eventos de sincronización |
 
-| Matriz de estrés | Ejecuciones | Tareas | Finalizaciones de trabajadores |
+| Matriz de estrés | Escenarios | Ejecuciones de tareas | Finalizaciones de trabajadores |
 | --- | ---: | ---: | ---: |
 | Grafos de dependencias y orden de ejecución | 360 | 2.520 | 720 |
 | Identidad lógica y tres consultas por reparto | 888 | 6.216 | 1.850 |
@@ -72,13 +83,15 @@ Los grupos reducidos reservan 64 posiciones por participante dentro de la asigna
 | Presión comparada con la distribución original | 24 | 420 | 84 |
 | Tamaño variable y participantes demorados | 216 | 2.880 | 450 |
 | Ráfagas de 54 o 64 tareas en un único destino | 36 | 2.124 | 72 |
-| **Total** | **1.740** | **15.672** | **3.626** |
+| Lotes completos de 65 a 4.800 tareas, vuelta de cola y liberación | 21 | 9.420 | 42 |
+| Lotes de 66 tareas sin destino fijo y con dependencias, con dos, tres u ocho ejecuciones por tarea | 18 | 5.148 | 63 |
+| **Total** | **1.779** | **30.240** | **3.731** |
 
-La matriz incluye las 36 ráfagas adicionales y las tres pruebas públicas nuevas del cargador. Las cifras de pruebas incluyen los cambios de verificación posteriores a la revisión de referencia. Las pruebas usan programación cooperativa y cuerpos de tarea sintéticos. Algunas combinaciones de núcleos son deliberadamente más amplias que las permitidas por una sola máscara de afinidad.
+Los 39 escenarios nuevos ejecutan el constructor de lotes de MAIN. La prueba de repeticiones compara el grupo original con el reducido. En ambas rutas deben ejecutarse todas las llamadas de un padre antes de que empiece su dependiente. Las pruebas usan programación cooperativa y cuerpos de tarea sintéticos. Algunas combinaciones de núcleos son deliberadamente más amplias que las permitidas por una sola máscara de afinidad.
 
 La primera versión del ensayo de grafos grandes reservaba pocas entradas para las dependencias terminales. Se corrigió la reserva y se repitió la matriz antes de atribuir las pérdidas a las colas. La comparación de cuatro cargas con el constructor original permitió aislar el fallo.
 
-## Comprobación del paquete y la tarjeta simulada
+## Antecedentes del paquete de 169 instrucciones y la tarjeta simulada
 
 - Verifiqué la huella externa de Actions, las seis entradas del manifiesto y los tres segmentos del NSO del runtime. En una prueba local con las tablas de funciones del binario descargado, el cargador de host colocó los parches en memoria y comprobó el destino de los 18 saltos reubicados. Los once saltos de trabajadores y las 169 instrucciones del bloque coincidieron con una codificación independiente.
 - Ejecuté en Unicorn el control de perfil del NSO de referencia con las cabeceras privadas y datos de inicialización reconstruidos para esa compilación. Aceptó dos configuraciones válidas y rechazó 26 alteraciones. La verificación independiente del lanzador en C aceptó dos perfiles y rechazó doce casos, incluidos el perfil del noveno arranque y los de `246c583` y `51f9a8c`.
@@ -100,7 +113,7 @@ python3 -I tests/profile/verify_mkw_decoder.py "$EXEFS"
 python3 -I tests/profile/verify_mkw_deferred.py "$EXEFS"
 ~~~
 
-La opción `--bundle` se incorporó después de la compilación de referencia. Para probar el verificador actual se usa el ZIP de su mismo commit. Sin esa opción se genera el perfil revisado del checkout. En ambos casos, el lector INI y el código de parches de producción preparan la imagen de MAIN en memoria. El verificador utiliza direcciones de prueba para el bloque añadido y los servicios. El ensayo automatizado comprueba el plan y las rutas de trabajo, sin inicializar el sistema operativo de la consola. Los controles puntuales sobre direcciones internas del NSO de referencia son específicos de ese binario.
+Para probar el verificador actual con la opción `--bundle` se usa el ZIP de su mismo commit. Sin esa opción se genera el perfil revisado del checkout. En ambos casos, el lector INI y el código de parches de producción preparan la imagen de MAIN en memoria. El verificador utiliza direcciones de prueba para el bloque añadido y los servicios. El ensayo automatizado comprueba el plan y las rutas de trabajo, sin inicializar el sistema operativo de la consola. Los controles puntuales sobre direcciones internas del NSO de referencia son específicos de ese binario.
 
 El [procedimiento de preparación](../../../games/mario-kart-world/README.md#check-the-staged-files-without-writing-to-the-card) describe el control de una instalación preparada. El modo sin inventario gráfico solo comprueba la carga.
 
@@ -114,7 +127,8 @@ El [procedimiento de preparación](../../../games/mario-kart-world/README.md#che
 
 ## Referencias
 
-- [Análisis técnico del motor y pruebas reproducibles](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/3b7a503/docs/mkw/research/native-core-budget.md)
-- [Estado de preparación y límites del control de arranque](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/3b7a503/docs/mkw/research/tenth-boot-readiness.md)
-- [Identidad en GitHub Actions](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49456222618)
-- [Compilación ARM64 en GitHub Actions](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49456222629)
+- [Análisis técnico del motor y pruebas reproducibles](native-core-budget.md)
+- [Estado de preparación y límites del control de arranque](tenth-boot-readiness.md)
+- [Código de la adaptación](../../../games/mario-kart-world/versions/917504/asm/01-native-core-budget.s)
+- [Verificador con el ExeFS original](../../../tests/profile/verify_mkw_workers.py)
+- [Paquete anterior usado para reproducir la saturación](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49620224238)

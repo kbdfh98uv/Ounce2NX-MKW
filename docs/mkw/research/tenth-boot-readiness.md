@@ -1,14 +1,14 @@
 # Switch V1 readiness for MKW 1.8.0, run ten
 
-**Decision as of 2026-12-15.** The host checks support preparing the
+**Decision as of 2026-12-16.** The host checks support preparing the
 experimental title. The complete private installation, maximum simultaneous
 thread count, peak RAM and first guest image remain unverified. Run nine is
 the latest physical evidence. The [worker plan](native-core-budget.md#caller-migration-during-one-batch)
 now keeps caller identity consistent through dispatch and join. [Pending rings](native-core-budget.md#pending-jobs-when-lanes-share-a-worker)
-cover the original burst capacity when lanes share a worker. The new
+now use the capacity of the paired batch. The previous profile at `427067f` lost a delivery at 66 jobs in replay. The new
 runtime and game.ini must be deployed together.
 
-See the [Spanish verification report](arranque-10-verificacion.md) for the reference artifact, checksums, reproducible checks and remaining risks.
+See the [Spanish verification report](arranque-10-verificacion.md) for the current profile fingerprint, historical comparisons, reproducible checks and remaining risks.
 
 ## Evidence
 
@@ -16,7 +16,7 @@ See the [Spanish verification report](arranque-10-verificacion.md) for the refer
 | --- | --- | --- |
 | Loader and CPU | Five original 917504 modules, 15 segment digests, 19 patch sites and the original Switch 2 NPDM passed. The rewriter visited 14,412,728 aligned words. | The Cortex-A57, actual OS scheduling, timing and unvisited code paths still need physical evidence. |
 | [Ninth abort](native-core-budget.md) | The original initializer with the obsolete hook left three of five rows empty. The third pointer at displacement `0x110` reproduced the recorded null at `MAIN+0x5d01c4`. The candidate fills all five rows. All four observed GPU pools exceeded the 64 KiB sharing limit. | The corrected path has only run under host instruction replay. Subsequent pool sharing under real pressure remains unmeasured. |
-| Workers | Six logical lanes remain available. Each matching pool construction saves three thread creation requests. All 1,536 mask cases, 288 caller cases and 1,740 stress schedules passed, including dependencies, exactly-once callbacks and completion signals. | Boost left the limit at 96. The three call sites do not imply nine free slots at peak. Video can require a decoder worker and a notifier even with one libvpx thread. |
+| Workers | Six logical lanes remain available. Each matching pool construction saves three thread creation requests. All 1,536 mask cases, 288 caller cases and 1,779 stress schedules passed, including dependencies, callback multiplicity and completion signals. The modeled ring storage for three example pools totals 234 KiB before allocator rounding. | Boost left the limit at 96. The three call sites do not imply nine free slots at peak. Video can require a decoder worker and a notifier even with one libvpx thread. |
 | Memory | Run eight reclaimed 46 MiB and still had only 140 MiB free at its last sample. Run nine stopped earlier with 447 MiB used. Its three 3840×2160 window textures occupied 95 MiB despite the 1280×720 setting. | The kernel reported 3,285 MiB total. The 9,728 MiB lazy reservation is virtual. Committed heap, system resources, stacks, video surfaces, GPU pools and queue scratch compete for physical memory. Avoid double-counting aliases. |
 | Horizon and SDK | Run nine continued after `IApplicationFunctions` command 321 returned `0x1ba0a`. It read the six-part packed image. The [current video path](sdk21-native-video.md) matched 77 SDK entries and decoded two synthetic VP9 frames on linked ARM64 code with mocked services. | The command remains unsupported. Camera and GameChat paths are for offline operation. Full media playback, input, save operations and other later IPC are unverified. |
 | [NVN2](../nvn2-surface-audit.md) | Rechecking the 731-name catalog found 340 runtime and 205 state registrations, 4 aliases, 2 native CPU forwards and 1 special resolver. Original deferred-handle and compute tests passed. | 137 Switch 2 stubs, 33 ignored calls, 8 unsupported commands and 1 missing route remain. Seven stubs have indexed MAIN references, including shading-rate, color reduction and geometry mode. Registration and references cannot establish execution. Deferred buffer ranges, deferred pushes and game Task/Mesh replay remain open. |
@@ -31,7 +31,7 @@ See the [Spanish verification report](arranque-10-verificacion.md) for the refer
    the reviewed profile and rejected all nine mutations. The marker test gives
    no evidence about the original RomFS contents.
 2. The [reviewed fingerprint](../../../games/mario-kart-world/versions/917504/first-boot.json)
-   covers the generated reference game.ini, including 169 cave words. Private
+   covers the generated reference game.ini, including 195 cave words. Private
    clock selection is normalized for this comparison. A review of any intended
    profile changes must precede a fingerprint update. Do not derive the
    expected value from the file under test.
@@ -60,7 +60,7 @@ positions still existed. The [launcher check](../../../src/runtime/boot_profile.
 now checks this installed title's actual update numbers, guest program ID,
 memory mode, heap and GPU window sizes, module inventory and parsed patch
 plan before allocating the module arena. The worker gate checks all eleven
-hooks, the 169 positions and the guest CPU range. The host also parses the
+hooks, the 195 positions and the guest CPU range. The host also parses the
 NPDM ThreadInfo capability. Every selected NSO must request all three
 hashes. The existing NSO loader checks each digest against decompressed
 bytes before execution. These checks detect inconsistent files and cannot
