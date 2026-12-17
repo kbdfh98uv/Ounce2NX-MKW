@@ -732,14 +732,14 @@ static void NX_NORETURN leave(void)
    started the game 5 s after the self-tests, this thread logs the step it
    is in, its registers and call chain (paused only to copy them) and writes
    the log. It changes nothing else. */
-static const char *volatile g_boot_step = "the self-tests";
-static volatile bool g_boot_started;
+static const char *g_boot_step = "the self-tests";
+static bool g_boot_started;
 static Thread g_boot_wd;
 static bool g_boot_wd_on;
 
 static void boot_step(const char *what)
 {
-    g_boot_step = what;
+    __atomic_store_n(&g_boot_step, what, __ATOMIC_RELEASE);
     O2N_INFO("boot checkpoint: %s", what);
     o2n_logfile_pump();
 }
@@ -747,10 +747,13 @@ static void boot_step(const char *what)
 static void boot_wd_main(void *arg)
 {
     (void)arg;
-    for (int i = 0; i < 50 && !g_boot_started; i++) {
+    for (int i = 0; i < 50; i++) {
+        if (__atomic_load_n(&g_boot_started, __ATOMIC_ACQUIRE)) {
+            return;
+        }
         svcSleepThread(100000000LL);
     }
-    if (g_boot_started) {
+    if (__atomic_load_n(&g_boot_started, __ATOMIC_ACQUIRE)) {
         return;
     }
     Handle h = envGetMainThreadHandle();
@@ -764,7 +767,7 @@ static void boot_wd_main(void *arg)
             o2n_gate_describe(ctx.lr, lr, sizeof(lr));
             O2N_ERR("boot: the launcher's main thread is still at \"%s\" 5 s after the "
                     "self-tests: pc %s, lr %s, call chain:",
-                    g_boot_step, pc, lr);
+                    __atomic_load_n(&g_boot_step, __ATOMIC_ACQUIRE), pc, lr);
             o2n_gate_log_backtrace(O2N_LOG_ERROR, ctx.fp);
         }
         svcSetThreadActivity(h, ThreadActivity_Runnable);
@@ -772,7 +775,7 @@ static void boot_wd_main(void *arg)
     if (R_FAILED(rc)) {
         O2N_ERR("boot: the launcher's main thread is still at \"%s\" 5 s after the "
                 "self-tests (its registers could not be read: 0x%x)",
-                g_boot_step, rc);
+                __atomic_load_n(&g_boot_step, __ATOMIC_ACQUIRE), rc);
     }
     o2n_logfile_pump();
 }
@@ -786,7 +789,7 @@ static void boot_wd_start(void)
 
 static void boot_wd_stop(void)
 {
-    g_boot_started = true;
+    __atomic_store_n(&g_boot_started, true, __ATOMIC_RELEASE);
     if (g_boot_wd_on) {
         threadWaitForExit(&g_boot_wd);
         threadClose(&g_boot_wd);
@@ -2443,7 +2446,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
 fail: {
     char summary[300];
     snprintf(summary, sizeof(summary), "Boot failed: %s", err);
-    O2N_ERR("boot checkpoint failed: %s", g_boot_step);
+    O2N_ERR("boot checkpoint failed: %s", __atomic_load_n(&g_boot_step, __ATOMIC_ACQUIRE));
     o2n_logfile_pump();
     cleanup();
     o2n_summary_write(summary);

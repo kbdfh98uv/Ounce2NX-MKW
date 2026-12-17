@@ -5,7 +5,7 @@
  *
  * Any thread may log, including game threads inside the SVC gate: the writer
  * reserves a slot with one atomic add and never blocks or allocates. A single
- * consumer (the launcher's main thread) drains the ring to a file. If writers
+ * consumer at a time drains the ring to a file. If writers
  * lap the consumer, the oldest lines are dropped and counted.
  */
 

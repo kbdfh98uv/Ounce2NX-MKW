@@ -1,4 +1,5 @@
-/* Log ring consumer: launcher main thread only (uses newlib and fsdev). */
+/* Single log ring consumer shared by the launcher and its boot watchdog.
+   Both have newlib and fsdev state. The watchdog is joined before teardown. */
 
 #include <stdio.h>
 #include <string.h>
@@ -70,7 +71,12 @@ bool o2n_logfile_open(const char *path)
     return g_file != NULL;
 }
 
-void o2n_logfile_pump(void)
+/* As in Ounce2NX 472bae8, a watchdog must never wait for the launcher
+   while reporting that it is stuck. In particular, do not drain the
+   single-consumer ring twice or close a file in use on a launcher fault. */
+static unsigned g_pumping;
+
+static void pump(void)
 {
     uint64_t dropped = o2n_log_dropped();
     if (dropped != g_dropped_seen) {
@@ -87,13 +93,25 @@ void o2n_logfile_pump(void)
     }
 }
 
+void o2n_logfile_pump(void)
+{
+    if (!__atomic_exchange_n(&g_pumping, 1, __ATOMIC_ACQUIRE)) {
+        pump();
+        __atomic_store_n(&g_pumping, 0, __ATOMIC_RELEASE);
+    }
+}
+
 void o2n_logfile_close(void)
 {
+    if (__atomic_exchange_n(&g_pumping, 1, __ATOMIC_ACQUIRE)) {
+        return;
+    }
     if (g_file) {
-        o2n_logfile_pump();
+        pump();
         fclose(g_file);
         g_file = NULL;
     }
+    __atomic_store_n(&g_pumping, 0, __ATOMIC_RELEASE);
 }
 
 void o2n_logfile_set_mirror(void (*print)(const char *line, size_t len))

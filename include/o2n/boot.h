@@ -44,7 +44,8 @@ int o2n_selftest(char *err, size_t errsz);
 const char *o2n_log_dir(void);
 void o2n_log_set_dir(const char *game);
 
-/* Log file (launcher main thread only). */
+/* The launcher owns the file and mirror. Its watchdog may also pump
+   after the mirror is removed. A concurrent pump returns immediately. */
 bool o2n_logfile_open(const char *path);
 void o2n_logfile_pump(void); /* drain the ring to the file and fsync */
 void o2n_logfile_close(void);
