@@ -6,6 +6,8 @@
 
 La última evidencia física sigue siendo el noveno arranque. El candidato actual corrige una pérdida de tareas que reproduje en los tres grupos con el paquete `427067f`. El perfil conserva la topología lógica y dimensiona las colas según la capacidad del lote. La ejecución de las instrucciones originales en el host permite comprobar este mecanismo por separado.
 
+El [análisis del original 0.1.5](upstream-015.md) documenta la actualización gráfica posterior, el lector de shaders y la protección del registro durante el arranque. Se conserva el perfil de trabajadores.
+
 ## Cómo identificar el candidato actual
 
 | Dato | Valor |
@@ -13,10 +15,9 @@ La última evidencia física sigue siendo el noveno arranque. El candidato actua
 | Versión | 1.8.0, actualización 917504 |
 | Perfil de arranque | 19 parches, 11 de ellos para trabajadores, y 195 instrucciones añadidas |
 | Huella SHA-256 de `game.ini` | `0149bae8254144cbad5db2dab4a016d7fc5d5eef496d4e62b7fc9ac61363a527` |
-| Commit de referencia del runtime | [`56ecbe4`](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/56ecbe4f0bc6d1bfea6ede1356b0bb39d01dff5b) |
-| Runtime de Actions de esa revisión | `90f461707188741d` |
-| SHA-256 de `o2n-game.nso` | `317c74bf0b69bd5c9a12a8f7365f1fd83d80dd59839eb04bf810132b1fba2126` |
-| SHA-256 del [ZIP de 56ecbe4](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49709085218/artifacts/16958467767) | `1a16aa35f75eb16dbbf4c097d8d6760eefd9042e36a46b4e7cc5e7308359b24e` |
+| Último cambio del código del runtime | [`873f83e`](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/873f83ed2dce78a96d8a0f4a4e960c04a08f10e1) |
+| Identificador de la compilación ARM64 local limpia | `10d5c7f733c1a832` |
+| SHA-256 local de `o2n-game.nso` | `8e7965abef6d695d9ad32a0fb98681dfafe2d943f250d7d528b2f860b3b45521` |
 | Artefactos posteriores | [MKW first boot runtime en main](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/workflows/mkw-first-boot.yml?query=branch%3Amain) |
 
 Usar juntos el runtime y el perfil del ZIP generado para la misma revisión. Cada paquete incluye `COMMIT`, `TOOLCHAIN`, `UAM_ID` y `SHA256SUMS`. El verificador compara el commit completo y las huellas antes de probar las instrucciones. El ZIP experimental carece del juego, las claves y el instalador NSP.
@@ -72,8 +73,8 @@ También se redujo el trabajo de asignar los destinos de cada tarea. Para una me
 | --- | --- |
 | ExeFS privado de la actualización 917504 | Cinco módulos, 15 segmentos y 19 instrucciones originales coincidentes |
 | Reescritura para Cortex-A57 | 14.412.728 instrucciones analizadas entre los cinco módulos |
-| Perfil público | 126 pruebas aprobadas con el control de revisión incorporado después de 56ecbe4. Sin Unicorn pasaron 118 y se omitieron ocho |
-| Pruebas específicas de MKW | 115 aprobadas con un compilador de host que activa ASan y UBSan en las pruebas C que lo usan. Se solapan con el conjunto anterior |
+| Perfil público | 127 pruebas aprobadas, incluida la de vaciado concurrente del registro |
+| Pruebas específicas de MKW en la revisión anterior | 115 aprobadas con un compilador de host que activa ASan y UBSan en las pruebas C que lo usan. Se solapan con el conjunto anterior |
 | Matriz de activación | 1.536 casos de máscaras, 288 del hilo que reparte y seis pruebas de vuelta de las colas |
 | Shaders de MAIN | 40 módulos y 45 combinaciones de entrada verificadas en el host |
 | Contribución del menú para 1.0.0 | Ninguna de las 11 instrucciones originales coincidió en la misma dirección de 1.8.0 |

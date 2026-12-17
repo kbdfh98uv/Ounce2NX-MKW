@@ -2,6 +2,8 @@
 
 ## Physical boot status
 
+[Upstream 0.1.5 review and test evidence (Spanish)](research/upstream-015.md) covers the partial merge, MKW's all-stage program mask, the linked ARM64 binder, pack reads and watchdog logging. The six logical lanes, three application CPUs and boot profile remain unchanged.
+
 [Informe del décimo arranque en español](research/arranque-10-verificacion.md) · Pruebas, resultados del paquete y límites de la verificación.
 
 See the [tenth boot readiness review](research/tenth-boot-readiness.md) for the verified runtime, negative tests, transfer checks and remaining limits. The most recent console log is still from run nine.
