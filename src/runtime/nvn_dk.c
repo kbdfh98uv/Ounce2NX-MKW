@@ -670,6 +670,18 @@ static FILE *log_fopen(const char *name, const char *mode)
     return fopen(path, mode);
 }
 
+/* Pack indices and entries already have a destination buffer. Avoid
+   refilling newlib's small buffer for each KiB on the service thread and
+   the independent prefetch handle (Ounce2NX 5afa1fe). */
+static FILE *open_unbuffered(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    if (f) {
+        setvbuf(f, NULL, _IONBF, 0);
+    }
+    return f;
+}
+
 const char *o2n_nvn_game_dir(void)
 {
     return g_game_dir;
@@ -679,7 +691,7 @@ const char *o2n_nvn_game_dir(void)
    and optional). */
 static bool pack_open_part(const char *path, bool required, PackPart *pp)
 {
-    FILE *f = fopen(path, "rb");
+    FILE *f = open_unbuffered(path);
     if (!f) {
         if (required) {
             O2N_ERR("NVN: no shader pack at %s; nothing will be drawn", path);
@@ -731,7 +743,7 @@ static void sbuf_fix_open(void)
     if (snprintf(path, sizeof(path), "%s/%s", g_game_dir, O2N_SBUF_NAME) >= (int)sizeof(path)) {
         return;
     }
-    FILE *f = fopen(path, "rb");
+    FILE *f = open_unbuffered(path);
     if (!f) {
         O2N_INFO("NVN: no %s: the pack's storage buffer slots are used as they are",
                  O2N_SBUF_NAME);
@@ -1201,7 +1213,7 @@ static void pf_main(void *arg)
         if (ix) {
             uint32_t n = (uint32_t)(part - g_packs);
             if (!g_pf.f[n] && part->path) {
-                g_pf.f[n] = fopen(part->path, "rb");
+                g_pf.f[n] = open_unbuffered(part->path);
             }
             buf = g_pf.f[n] ? malloc(size) : NULL;
             if (buf && (fseek(g_pf.f[n], (long)ix->off, SEEK_SET) != 0 ||

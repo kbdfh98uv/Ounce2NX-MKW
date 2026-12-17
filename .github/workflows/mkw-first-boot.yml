@@ -143,12 +143,13 @@ jobs:
           python3 -I scripts/collect-licenses.py --check-runtime-map app/build/game/o2n-game.map
           test -s build/o2n-game.nso
           test -s build/o2n-game.npdm
-      - name: Exercise linked AArch64 VP9 decoder with synthetic packets
+      - name: Exercise linked AArch64 shader binding, pack reads and VP9 decoding
         run: |
           export PATH="${DEVKITPRO:-/opt/devkitpro}/devkitA64/bin:$PATH"
           python3 -m venv /tmp/o2n-vp9
           /tmp/o2n-vp9/bin/python -m pip install --only-binary=:all: unicorn==2.1.4
           /tmp/o2n-vp9/bin/python -I tests/cpu/verify_vp9.py build/o2n-game.elf
+          /tmp/o2n-vp9/bin/python -I tests/cpu/verify_nvn.py build/o2n-game.elf
       - name: Bundle reproducible runtime inputs
         run: |
           mkdir -p /tmp/mkw-runtime
