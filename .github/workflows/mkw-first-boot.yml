@@ -42,6 +42,7 @@ on:
       - 'tests/shaders/mesh_nvn_mock.c'
       - 'tests/shaders/mesh_restore_hooks_mock.c'
       - 'tests/shaders/test_agl.py'
+      - 'tests/shaders/test_shader_containers.py'
       - '.github/workflows/mkw-first-boot.yml'
   pull_request:
     paths:
@@ -77,6 +78,7 @@ on:
       - 'tests/shaders/mesh_nvn_mock.c'
       - 'tests/shaders/mesh_restore_hooks_mock.c'
       - 'tests/shaders/test_agl.py'
+      - 'tests/shaders/test_shader_containers.py'
       - '.github/workflows/mkw-first-boot.yml'
 
 permissions:
@@ -107,6 +109,7 @@ jobs:
           python3 tests/romfs/test_transfer.py
           python3 -I tests/romfs/test_mkw_compact.py
           python3 tests/shaders/test_agl.py
+          python3 tests/shaders/test_shader_containers.py
           python3 tests/shaders/test_mesh_extract.py
   runtime:
     runs-on: ubuntu-22.04
