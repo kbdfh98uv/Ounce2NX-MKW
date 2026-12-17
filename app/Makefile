@@ -47,7 +47,11 @@ endif
 
 ARCH        := -march=armv8-a -mtune=cortex-a57 -mtp=soft -fPIE
 
-CFLAGS      := -g -Wall -Wextra -Wno-unused-parameter -O2 \
+# The linker's build ID also covers DWARF. Map host-specific roots in
+# debug info while retaining the original source locations for make.
+DEBUG_MAP   := -fdebug-prefix-map=$(abspath $(TOPDIR)/..)=. \
+               -fdebug-prefix-map=$(DEVKITPRO)=/opt/devkitpro
+CFLAGS      := -g $(DEBUG_MAP) -Wall -Wextra -Wno-unused-parameter -O2 \
                -ffunction-sections -fdata-sections -std=gnu11 \
                -D_GNU_SOURCE -D_FILE_OFFSET_BITS=64 \
                $(ARCH) $(DEFINES)
@@ -56,7 +60,7 @@ ifneq ($(wildcard $(abspath $(TOPDIR)/../external/bin/o2n-uam)),)
 CFLAGS      += -DO2N_UAM_PATCHED=1
 endif
 CXXFLAGS    := $(CFLAGS) -fno-rtti -fno-exceptions
-ASFLAGS     := -g $(ARCH)
+ASFLAGS     := -g $(DEBUG_MAP) $(ARCH)
 LDFLAGS     = -specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) \
               -Wl,-Map,$(notdir $*.map) $(FRONT_LDFLAGS)
 
@@ -72,11 +76,13 @@ export VPATH        := $(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
                        $(foreach dir,$(SHADERS),$(CURDIR)/$(dir))
 export DEPSDIR      := $(CURDIR)/$(BUILD)
 
-CFILES      := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
-CPPFILES    := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
-SFILES      := $(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
-BINFILES    := $(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
-GLSLFILES   := $(foreach dir,$(SHADERS),$(notdir $(wildcard $(dir)/*.glsl)))
+# Keep the directory groups but fix link order across host locales.
+# For example, glob() can put nvn_bench.c before or after nvn.c.
+CFILES      := $(foreach dir,$(SOURCES),$(notdir $(sort $(wildcard $(dir)/*.c))))
+CPPFILES    := $(foreach dir,$(SOURCES),$(notdir $(sort $(wildcard $(dir)/*.cpp))))
+SFILES      := $(foreach dir,$(SOURCES),$(notdir $(sort $(wildcard $(dir)/*.s))))
+BINFILES    := $(foreach dir,$(DATA),$(notdir $(sort $(wildcard $(dir)/*.*))))
+GLSLFILES   := $(foreach dir,$(SHADERS),$(notdir $(sort $(wildcard $(dir)/*.glsl))))
 BINFILES    += $(GLSLFILES:.glsl=.dksh)
 # The upscaler passes' tone-mapped variants (o2n/upscale.h): each
 # up*_fsh.glsl again with O2N_TM defined, as up*tm_fsh (rule below).
@@ -166,7 +172,9 @@ ifeq ($(FRONT),game)
 # clashes with that file's). vpx_mem.c's malloc / free become movie_vpx.c's
 # o2n_vpx_malloc / o2n_vpx_free, which take big blocks from the GPU arena.
 VPX_DIR    := $(TOPDIR)/../third_party/libvpx
-VPX_SRC    := $(filter-out $(VPX_DIR)/vpx_util/vpx_thread.c,$(shell find $(VPX_DIR) -name '*.c'))
+# Directory traversal order changes across otherwise identical checkouts.
+# Archive order affects which addresses end up in the linked runtime.
+VPX_SRC    := $(sort $(filter-out $(VPX_DIR)/vpx_util/vpx_thread.c,$(shell find $(VPX_DIR) -name '*.c')))
 VPX_OBJ    := $(patsubst $(VPX_DIR)/%.c,vpx/%.o,$(VPX_SRC))
 VPX_CFLAGS := -O2 $(ARCH) -ffunction-sections -fdata-sections -D__SWITCH__ -DNDEBUG -w \
               -I$(VPX_DIR) -I$(VPX_DIR)/config $(foreach dir,$(LIBDIRS),-I$(dir)/include)
@@ -174,10 +182,10 @@ vpx/vpx_mem/vpx_mem.o: VPX_CFLAGS += -Dmalloc=o2n_vpx_malloc -Dfree=o2n_vpx_free
 vpx/%.o: $(VPX_DIR)/%.c
 	@mkdir -p $(dir $@)
 	@$(CC) $(VPX_CFLAGS) -MMD -MP -c $< -o $@
-libo2nvpx.a: $(VPX_OBJ)
+libo2nvpx.a: $(VPX_OBJ) $(TOPDIR)/Makefile
 	@echo $(notdir $@)
 	@rm -f $@
-	@$(AR) rcs $@ $^
+	@$(AR) rcs $@ $(VPX_OBJ)
 $(OUTPUT).elf: libo2nvpx.a
 LIBPATHS   += -L$(CURDIR)
 movie_vpx.o vdec_vpx.o: CFLAGS += -I$(VPX_DIR) -I$(VPX_DIR)/config
@@ -188,7 +196,7 @@ movie_vpx.o vdec_vpx.o: CFLAGS += -I$(VPX_DIR) -I$(VPX_DIR)/config
 # deko3d's release build. Linked ahead of -ldeko3d, it replaces the
 # library's dk_cmdbuf.o (it defines all of that member's symbols).
 DK_DIR      := $(TOPDIR)/../third_party/deko3d
-DK_CXXFLAGS := -g -Wall -ffunction-sections -fdata-sections -O2 $(ARCH) \
+DK_CXXFLAGS := -g $(DEBUG_MAP) -Wall -ffunction-sections -fdata-sections -O2 $(ARCH) \
                -fpredictive-commoning -fgcse-after-reload -ftree-loop-distribution \
                -ftree-loop-distribute-patterns -ftree-vectorize -floop-interchange \
                -fsplit-paths -fvect-cost-model=cheap -ftree-partial-pre \

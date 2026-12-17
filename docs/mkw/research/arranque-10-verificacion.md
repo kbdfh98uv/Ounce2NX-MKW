@@ -15,9 +15,9 @@ El [análisis del original 0.1.5](upstream-015.md) documenta la actualización g
 | Versión | 1.8.0, actualización 917504 |
 | Perfil de arranque | 19 parches, 11 de ellos para trabajadores, y 195 instrucciones añadidas |
 | Huella SHA-256 de `game.ini` | `0149bae8254144cbad5db2dab4a016d7fc5d5eef496d4e62b7fc9ac61363a527` |
-| Último cambio del código del runtime | [`873f83e`](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/873f83ed2dce78a96d8a0f4a4e960c04a08f10e1) |
-| Identificador de la compilación ARM64 local limpia | `10d5c7f733c1a832` |
-| SHA-256 local de `o2n-game.nso` | `8e7965abef6d695d9ad32a0fb98681dfafe2d943f250d7d528b2f860b3b45521` |
+| Último cambio de la lógica de arranque | [`873f83e`](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/873f83ed2dce78a96d8a0f4a4e960c04a08f10e1) |
+| Identificador de la compilación ARM64 local limpia | `a5a03d2ffa5a881b` |
+| SHA-256 local de `o2n-game.nso` | `aa0644faf9f66de8afb3c1c9a20fba6fb3337b52321ef0bf650cc7151b41db11` |
 | Artefactos posteriores | [MKW first boot runtime en main](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/workflows/mkw-first-boot.yml?query=branch%3Amain) |
 
 Usar juntos el runtime y el perfil del ZIP generado para la misma revisión. Cada paquete incluye `COMMIT`, `TOOLCHAIN`, `UAM_ID` y `SHA256SUMS`. El verificador compara el commit completo y las huellas antes de probar las instrucciones. El ZIP experimental carece del juego, las claves y el instalador NSP.
@@ -98,7 +98,7 @@ La primera versión del ensayo de grafos grandes reservaba pocas entradas para l
 
 ## Verificación de la compilación 56ecbe4 y la tarjeta simulada
 
-Pasaron los controles de [identidad](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49709085375) y [compilación ARM64](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49709085218). Los commits posteriores pueden cambiar el ZIP y el campo `COMMIT` aunque contengan el mismo runtime. La huella externa de la tabla corresponde al ZIP de referencia.
+Pasaron los controles de [identidad](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49709085375) y [compilación ARM64](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/49709085218). Los commits posteriores pueden cambiar el ZIP y el campo `COMMIT` aunque contengan el mismo runtime. Las huellas de la tabla inicial corresponden al perfil actual y a la compilación local que se indica allí.
 
 Comparé el NSO de Actions descomprimido con una compilación local limpia. El código ejecutable y los datos modificables coincidieron. En los datos de solo lectura difieren la nota de compilación y un byte en `selftest_fsh.dksh` a la altura de `0x12dba5`. Este shader pertenece al diagnóstico de rendimiento, que estaba desactivado en el registro del noveno arranque. El [análisis anterior](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/427067f/docs/mkw/research/arranque-10-verificacion.md) explica la variación del compilador. Conservo el ZIP generado por Actions sin modificar.
 

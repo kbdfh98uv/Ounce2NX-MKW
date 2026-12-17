@@ -64,6 +64,12 @@ El vigilante de arranque puede escribir el registro a los cinco segundos mientra
 - **RomFS.** El original escribe un índice `O2NRPAK1` con partes numeradas. El fork consume una imagen RomFS estándar dividida en partes y valida su instalación. No se cambió el formato de la imagen ya preparada para MKW.
 - **Parches por juego.** Las 27 líneas `patch =` de `games/bananza/patches` corresponden a 16 pares únicos de posición e instrucción original, incluidas las opciones. Al comparar en memoria los valores de 32 bits little endian del MAIN verificado de MKW, coincidieron 0 de 16. No se aplicaron esos parches, los reemplazos de shaders del otro título ni cambios de reloj.
 
+## Reproducibilidad del runtime ARM64
+
+Después de la [compilación de 4b456aa en Actions](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/50178921769), la comparación con un entorno local mostró que el orden de los objetos NVN dependía de la configuración regional. El orden de los miembros de la biblioteca de VP9 dependía del recorrido del sistema de archivos. Ambos cambiaban direcciones del ejecutable. Además, el enlazador incluye las rutas de depuración en el cálculo del identificador.
+
+El Makefile ahora ordena cada grupo de fuentes y la lista de libvpx, reconstruye la biblioteca cuando cambian las reglas y normaliza los prefijos de depuración. Para comprobarlo se usaron dos árboles limpios en rutas diferentes con la misma cadena de herramientas, uno con `LC_ALL=C` y el otro con `LC_ALL=en_US.utf8` y el recorrido de libvpx invertido. Tanto `o2n-game.nso` como `o2n-game.npdm` coincidieron byte por byte. La [tabla del candidato](arranque-10-verificacion.md) identifica el NSO local. La comparación se limita a esos dos entornos. Para identificar la descarga de Actions hay que usar el manifiesto y el commit de su propio ZIP.
+
 ## Cómo repetir las comprobaciones
 
 En un entorno con las dependencias del proyecto y `O2N_DEKO_INCLUDE` apuntando al directorio de `deko3d.h`, las siguientes pruebas públicas necesitan únicamente el código del fork. La compilación del traductor requiere .NET 10. Las pruebas del ELF usan Unicorn 2.1.4 y las herramientas de devkitA64 en PATH.
