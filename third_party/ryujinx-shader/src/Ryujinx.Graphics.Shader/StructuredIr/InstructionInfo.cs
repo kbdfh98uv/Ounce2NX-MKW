@@ -125,7 +125,7 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             Add(Instruction.SwizzleAdd,               AggregateType.FP32,   AggregateType.FP32,    AggregateType.FP32,    AggregateType.S32);
             Add(Instruction.TextureSample,            AggregateType.FP32);
             Add(Instruction.TextureQuerySamples,      AggregateType.S32,    AggregateType.S32);
-            // Ounce2NX: pooled bindless size queries have texture and sampler indices before integer LOD.
+            // Ounce2NX: a pooled bindless size query has texture and sampler indices before its integer LOD.
             Add(Instruction.TextureQuerySize,         AggregateType.S32,    AggregateType.S32,     AggregateType.S32,     AggregateType.S32);
             Add(Instruction.Truncate,                 AggregateType.Scalar, AggregateType.Scalar);
             Add(Instruction.UnpackDouble2x32,         AggregateType.U32,    AggregateType.FP64);
