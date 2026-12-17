@@ -7189,9 +7189,19 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
     /* Graphics and compute programs have separate bind points: binding one
        leaves the other bound. */
     uint32_t mask = nvn_stage_mask_to_dk(r->stages);
+    NvnProgHost *p = nvn_prog_host(r->prog);
+    bool mesh = p && p->used && p->mesh_any;
+    bool loaded = p && p->used && !mesh && prog_load(p);
+    /* The SDK tests the program's stages as well as the requested mask.
+       A graphics bind with all bits set must leave the compute program
+       and any pending compute restoration intact. An explicit unbind or
+       a failed load must not dispatch a stale shader. */
     if (mask & DkStageFlag_Compute) {
-        rs->cprog = r->prog;
-        rs->dirty |= NVN_DIRTY_COMPUTE;
+        bool has_cs = loaded && (p->dk_mask & DkStageFlag_Compute);
+        if (has_cs || !(mask & DkStageFlag_GraphicsMask) || (!loaded && !mesh)) {
+            rs->cprog = has_cs ? r->prog : 0;
+            rs->dirty |= NVN_DIRTY_COMPUTE;
+        }
     }
     if (mask & DkStageFlag_GraphicsMask) {
         for (uint32_t st = 0; st < DkStage_MaxGraphics; st++) {
@@ -7203,7 +7213,6 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
         rs->dirty |= NVN_DIRTY_GFX;
         rs->gs_check = 1;
     }
-    NvnProgHost *p = nvn_prog_host(r->prog);
     /* Task/mesh logical stage bindings are not ordinary Deko3D compute.
        The mask independently binds/unbinds each requested stage. */
     if (r->stages & 0xc0u) {
@@ -7218,7 +7227,7 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
         }
     }
     bool pixel = (mask & DkStageFlag_Fragment) != 0;
-    if (p && p->used && p->mesh_any) {
+    if (mesh) {
         rs->mesh_bind_mask = r->stages;
         if (pixel) {
             uint64_t key = 0;
@@ -7238,12 +7247,12 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
         /* Never ask the conventional pack to load a logical task/mesh module. */
         return;
     }
-    if (!p || !p->used || !prog_load(p)) {
+    if (!loaded) {
         if (pixel) o2n_mn_set(&rs->mesh_selection, O2N_MN_PIXEL, 0, !r->prog);
         return;
     }
     uint64_t pixel_key = 0;
-    const DkShader *sh[NVN_STAGES];
+    const DkShader *sh[NVN_STAGES], *csh = NULL;
     uint32_t n = 0;
     for (uint32_t i = 0; i < p->n; i++) {
         if (mask & (1u << p->sh[i]->dk_stage)) {
@@ -7258,19 +7267,35 @@ static void bind_program(NvnQueueHost *q, const RecProgram *r)
                 mask &= ~(1u << p->sh[i]->dk_stage);
                 continue;
             }
-            sh[n++] = &p->sh[i]->shader;
+            if (p->sh[i]->dk_stage == DkStage_Compute) {
+                csh = &p->sh[i]->shader;
+            } else {
+                sh[n++] = &p->sh[i]->shader;
+            }
         }
     }
     if (pixel) o2n_mn_set(&rs->mesh_selection, O2N_MN_PIXEL, pixel_key, pixel_key != 0);
-    if (mask) {
+    /* Adapted from Ounce2NX 472bae8. Deko3D treats any mask with bit
+       five as a single compute shader, even when the count is zero.
+       Keep the two calls separate and only retire actual state changes. */
+    uint32_t gfx = mask & DkStageFlag_GraphicsMask;
+    if (gfx && !n && p->dk_mask == DkStageFlag_Compute) {
+        gfx = 0;
+    }
+    if (gfx || csh) {
         shader_visibility(q);
-        dkCmdBufBindShaders(q->cb, mask, sh, n);
-        /* Vertex cannot be unbound and compute requires one real shader. */
-        uint32_t restored = mask;
-        if (!n) restored &= ~(DkStageFlag_Vertex | DkStageFlag_Compute);
-        else if ((mask & DkStageFlag_Vertex) && !(p->dk_mask & DkStageFlag_Vertex))
-            restored &= ~DkStageFlag_Vertex;
-        mesh_ordinary_bound(q, restored);
+    }
+    if (gfx) {
+        dkCmdBufBindShaders(q->cb, gfx, sh, n);
+        /* Omitted stages are disabled, except vertex which stays bound. */
+        if (!(p->dk_mask & DkStageFlag_Vertex)) {
+            gfx &= ~DkStageFlag_Vertex;
+        }
+        mesh_ordinary_bound(q, gfx);
+    }
+    if (csh) {
+        dkCmdBufBindShaders(q->cb, DkStageFlag_Compute, &csh, 1);
+        mesh_ordinary_bound(q, DkStageFlag_Compute);
     }
 }
 

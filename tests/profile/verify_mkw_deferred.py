@@ -117,6 +117,55 @@ class Probe:
                     assert struct.unpack_from("<I", ring, 8)[0] == base + first * 8
                     assert struct.unpack_from(f"<{count}Q", ring, 12) == tuple(values)
 
+    def program_masks(self):
+        # MAIN resolves nvnCommandBufferBindProgram through this slot. Stop
+        # at the real SDK entry so the mask is observed after the indirect
+        # call. Start each caller at its load of the flag or object pointer.
+        target = SDK + 0x682300
+        assert self.get(0x36E00E8) == 0x3779E68
+        self.put(0x3779E68, target)
+        sites = (
+            0x12FD08, 0x273218, 0x48933C, 0x48C5BC, 0x48E0D8, 0x493D6C,
+            0x496C78, 0x49F170, 0x4A7440, 0x4AA6EC, 0x4AE684, 0x4AF164, 0x4AFDE0,
+        )
+        for site in sites:
+            for flag, expected in ((0, 0xFF), (1, 0x20)):
+                for reg in range(29):
+                    self.cpu.reg_write(arm.UC_ARM64_REG_X0 + reg, OBJ)
+                self.cpu.reg_write(arm.UC_ARM64_REG_FP, TOP - 0x40)
+                self.cpu.reg_write(arm.UC_ARM64_REG_SP, TOP - 0x100)
+                for at in (TOP - 0xE8, TOP - 0x48, TOP - 0x58):
+                    self.put(at, OBJ)
+                self.cpu.mem_write(OBJ + 0x183, bytes([flag]))
+                self.cpu.emu_start(site, target, count=16)
+                assert self.cpu.reg_read(arm.UC_ARM64_REG_PC) == target, hex(site)
+                assert self.cpu.reg_read(arm.UC_ARM64_REG_X0) == CMD
+                assert self.cpu.reg_read(arm.UC_ARM64_REG_X1) == OBJ + 0xB8
+                assert self.cpu.reg_read(arm.UC_ARM64_REG_W2) == expected, hex(site)
+
+        # A synthetic graphics program with a single marker word must still
+        # write it for 0xff. A genuine compute program emits control type 8.
+        for mask, stages in ((3, 3), (0xFF, 3), (0x20, 0x20), (0xFF, 0x20)):
+            self.begin()
+            self.put(CMD, RING, RING + 4096)
+            self.put(CMD + 0x48, RING)  # no unrecorded graphics words
+            self.put(CMD + 0x70, QUEUE)
+            self.cpu.mem_write(VALUES, bytes(256))
+            self.put(VALUES + 0x14, 1)  # word count
+            self.put(VALUES + 0x18, ARRAY)
+            self.put(VALUES + 0x80, stages)
+            self.put(ARRAY, 0x12345678)
+            self.put(RING, 0)
+            self.run(target, CMD, VALUES, mask)
+            if stages == 3:
+                assert self.get(CMD) >= RING + 4
+                assert self.get(RING) & 0xFFFFFFFF == 0x12345678
+                assert self.get(CMD + 0x28) == CTRL
+            else:
+                assert self.get(CMD + 0x28) == CTRL + 16
+                assert self.get(CTRL) & 0xFF == 8 and self.get(CTRL + 8) == VALUES
+        print(f"PASS {len(sites)} MAIN program selectors, both masks, four SDK binds")
+
     def compute(self):
         # MAIN passes independent X/Y/Z dimensions in the direct path.
         # The indirect path passes a 64-bit GPU address, possibly 4 mod 8.
@@ -164,6 +213,7 @@ if __name__ == "__main__":
     probe.wrapper()
     probe.records()
     probe.compute()
+    probe.program_masks()
     print(
         "PASS direct and indirect dispatch records, graphics and compute immediate constants"
     )

@@ -34,6 +34,7 @@ class NvnIntegration(unittest.TestCase):
     def test_file_discovery_and_exact_tuple(self):subprocess.run(self.args+['0'],check=True)
     def test_original_command_recording_and_replay(self):subprocess.run(self.args+['1'],check=True)
     def test_program_binding_isolation(self):subprocess.run(self.args+['2'],check=True)
+    def test_mixed_program_masks(self):subprocess.run(self.args+['4'],check=True)
     def test_activation_ranges_fail_closed(self):subprocess.run(self.args+['3'],check=True)
 
 if __name__=='__main__':unittest.main(verbosity=2)

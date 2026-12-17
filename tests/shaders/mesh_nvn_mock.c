@@ -55,8 +55,26 @@ static O2nMnTrace g_mesh_trace;
 #define O2N_INFO(...) ((void)0)
 static NvnProgHost*nvn_prog_host(uint32_t n){return n&&n<=4?programs+n-1:NULL;}
 static bool prog_load(NvnProgHost*p){loads++;return p->used&&p->sh[0];}
-static void dkCmdBufBindShaders(void*c,uint32_t m,const DkShader *const*s,uint32_t n){(void)c;(void)s;binds++;last_mask=m;last_n=n;}
-static void mesh_invalidate_compute(NvnQueueHost *q){(void)q;}
+static unsigned compute_binds, gfx_binds, gfx_mask, invalidations;
+static const DkShader *compute_shader, *gfx_shader;
+static void dkCmdBufBindShaders(void *c, uint32_t m, const DkShader *const *s, uint32_t n) {
+    (void)c;
+    assert(m);
+    if (m & DkStageFlag_Compute) {
+        /* Deko3D takes the compute branch even for a mixed mask, and
+           reads s[0] without consulting the graphics shader count. */
+        assert(m == DkStageFlag_Compute && n == 1 && s[0]);
+        compute_shader = s[0];
+        compute_binds++;
+    } else {
+        assert(!(m & ~DkStageFlag_GraphicsMask));
+        gfx_shader = n ? s[0] : NULL;
+        gfx_mask = m;
+        gfx_binds++;
+    }
+    binds++; last_mask = m; last_n = n;
+}
+static void mesh_invalidate_compute(NvnQueueHost *q){(void)q; invalidations++;}
 static unsigned g_shader_generation,barriers;
 enum {DkBarrier_Full=2,DkInvalidateFlags_Shader=1,DkInvalidateFlags_L2Cache=2};
 static void dkCmdBufBarrier(void *cb,int mode,int flags){
@@ -84,6 +102,45 @@ static void bind_test(uint64_t ts,uint64_t ms,uint64_t direct){
     bind_program(&second,&(RecProgram){1,3});assert(barriers==3);
     bind_program(&q,&(RecProgram){1,3});assert(barriers==4);
 }
+static void mixed_mask_test(void) {
+    NvnQueueHost q = {.scratch = 512};
+    NvnShader vs = {.dk_stage = 0, .key = 10}, ps = {.dk_stage = 4, .key = 11};
+    NvnShader cs = {.dk_stage = 5, .key = 12};
+    programs[0] = (NvnProgHost){.used=1, .n=2, .dk_mask=17, .sh={&vs,&ps}};
+    programs[1] = (NvnProgHost){.used=1, .n=1, .dk_mask=32, .sh={&cs}};
+    programs[2] = (NvnProgHost){.used=1, .n=3, .dk_mask=49, .sh={&cs,&vs,&ps}};
+    ++g_shader_generation;
+    bind_program(&q, &(RecProgram){2, 0x20});
+    assert(compute_binds == 1 && compute_shader == &cs.shader && q.rs.cprog == 2);
+    o2n_mr_compute(&q.rs.mesh_restore);
+    (void)o2n_mr_graphics(&q.rs.mesh_restore, true);
+    bind_program(&q, &(RecProgram){1, 0xff});
+    assert(gfx_binds == 1 && gfx_mask == 31 && last_n == 2 && gfx_shader == &vs.shader);
+    assert(compute_binds == 1 && invalidations == 1 && q.rs.cprog == 2);
+    assert(q.rs.mesh_restore.shaders == O2N_MR_COMPUTE && q.rs.mesh_selection.key[2] == 11);
+    assert(q.rs.gprog[0] == 1 && q.rs.gprog[4] == 1);
+    ++g_shader_generation;
+    bind_program(&q, &(RecProgram){3, 0x23});
+    assert(gfx_binds == 2 && gfx_mask == 17 && gfx_shader == &vs.shader);
+    assert(compute_binds == 2 && compute_shader == &cs.shader && q.rs.cprog == 3);
+    assert(!q.rs.mesh_restore.shaders && invalidations == 2 && barriers == 2);
+    bind_program(&q, &(RecProgram){2, 0xff});
+    assert(gfx_binds == 2 && compute_binds == 3 && compute_shader == &cs.shader);
+    /* No shader to bind, even with the compute bit explicitly requested. */
+    bind_program(&q, &(RecProgram){1, 0x20});
+    assert(!q.rs.cprog && compute_binds == 3 && gfx_binds == 2);
+    o2n_mr_compute(&q.rs.mesh_restore);
+    (void)o2n_mr_graphics(&q.rs.mesh_restore, true);
+    cs.scratch = vs.scratch = 513;
+    bind_program(&q, &(RecProgram){3, 0xff});
+    assert(q.rs.gover[0] && q.rs.cprog == 3 && compute_binds == 3);
+    assert(gfx_mask == 30 && last_n == 1 && gfx_shader == &ps.shader);
+    assert(q.rs.mesh_restore.shaders == (O2N_MR_VERTEX | O2N_MR_COMPUTE));
+    assert(invalidations == 3);
+    bind_program(&q, &(RecProgram){0, 0xff});
+    assert(!q.rs.cprog && !q.rs.gprog[0] && !q.rs.gprog[4] && binds == 6);
+}
+
 static void file_test(const char*path,const char*pixel,uint64_t ts,uint64_t ms,uint64_t direct){
     static const uint8_t build[32]={0xd0,0x0e,0x4f,0x39,0x9e,0x41,0x1d,0x06,0x13,0xaa,0x8d,0x26,0xb1,0xc0,0x2f,0xef};
     O2nMnPack f={0};uint8_t bad[32]={1};assert(!o2n_mn_open(&f,path,bad)&&f.tried&&!f.file&&!f.index);assert(!o2n_mn_open(&f,path,build));o2n_mn_close(&f);
@@ -125,4 +182,4 @@ static void ranges_test(void){
     p[14]=3;assert(!o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));p[14]=1;
     p[28]=2;p[30]=8;assert(!o2n_mb_activation_ranges(p,sizeof p,7,&s,mapped,NULL));
 }
-int main(int argc,char **argv){assert(argc==7);uint64_t ts=strtoull(argv[3],NULL,16),ms=strtoull(argv[4],NULL,16),direct=strtoull(argv[5],NULL,16);switch(atoi(argv[6])){case 0:file_test(argv[1],argv[2],ts,ms,direct);break;case 1:record_test();break;case 2:bind_test(ts,ms,direct);break;case 3:ranges_test();break;default:assert(0);}return 0;}
+int main(int argc,char **argv){assert(argc==7);uint64_t ts=strtoull(argv[3],NULL,16),ms=strtoull(argv[4],NULL,16),direct=strtoull(argv[5],NULL,16);switch(atoi(argv[6])){case 0:file_test(argv[1],argv[2],ts,ms,direct);break;case 1:record_test();break;case 2:bind_test(ts,ms,direct);break;case 3:ranges_test();break;case 4:mixed_mask_test();break;default:assert(0);}return 0;}
