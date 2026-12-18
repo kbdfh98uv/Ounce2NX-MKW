@@ -61,6 +61,8 @@ external/shader-venv/bin/python3 -I tools/shaders/o2n_shextract.py --expect-main
 python3 -I tools/shaders/o2n_shbuild.py --profile games/mario-kart-world --pack <private-pack>/shaders.pack <private-extract> <private-work>
 ~~~
 
+For version 917504 the builder reads [shader-maxregs.txt](versions/917504/shader-maxregs.txt) automatically. The DrivePassShaderDefault fragment shader needs a register limit of 200 with the tested UAM. An explicit `--maxregs` file overrides individual limits. This only affects offline shader compilation. See the [combined inventory and remaining failures](../../docs/mkw/research/inventario-11581.md).
+
 Retain failed.txt and extraction counters privately; review the actual NDSR member. Do not discard errors or substitute the isolated mesh fragment pack for the complete conventional pack.
 
 Recompile the conventional shaders after updating UAM. Repacking existing DKSH alone cannot change generated code. The current writer preserves bank 24 bindings. Use the corresponding runtime for NVN2 graphics and compute push constants. The [deferred texture and image bindings](../../docs/mkw/research/nvn-deferred-handles.md) and [queue-local compute constants](../../docs/mkw/research/compute-constants.md) use the same pack format. Deferred buffer ranges and deferred push methods still need implementation. Hardware behavior remains unverified.

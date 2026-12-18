@@ -59,7 +59,9 @@ options:
                   that shader (O2N_UAM_MAXREG; what does not fit is spilled
                   to local memory, weighted to stay out of loops), so more
                   warps of it fit on an SM. Part of each result's memo, so a
-                  changed cap compiles again
+                  changed cap compiles again. The selected profile version's
+                  shader-maxregs.txt supplies defaults in this same format.
+                  Explicit --maxregs entries override them per key.
   --best-of-two   also build each shader a second way and keep the better
                   module (see "Second version"); off by default
   --one-version   build each shader one way only (the default)
@@ -453,7 +455,10 @@ class Opts:
                 "of its pack (or --no-profile for a test build without them)")
         if self.profile and self.no_profile:
             die("--profile and --no-profile do not go together")
-        self.swaps = profile_swaps(self.profile) if self.profile else {}
+        self.swaps = {}
+        if self.profile:
+            self.swaps, defaults = profile_build_settings(self.profile)
+            self.maxregs = {**defaults, **self.maxregs}
         self.host_answers = {}
         if self.host:
             try:
@@ -474,10 +479,10 @@ class Opts:
 SWAP = re.compile(r"(?:@(\S+) )?([0-9a-fA-F]{16}) ([0-9a-fA-F]{16})(?: .*)?")
 
 
-def profile_swaps(path):
-    """{replacement key: (replaced key, source)} from the profile's
-    shader_swap lines; each replacement's source is <profile
-    folder>/custom_shaders/<replacement key>.glsl. Stops when one is missing."""
+def profile_build_settings(path):
+    """Return shader swaps and the selected version's register limits.
+    The source for each replacement is custom_shaders/<key>.glsl in
+    the version or profile directory. Stop if the source is missing."""
     sys.path.insert(0, os.path.join(ROOT, "scripts"))
     import o2n_profile
     try:
@@ -508,7 +513,10 @@ def profile_swaps(path):
     if missing:
         die("the profile's shader_swap replacement source(s) %s are missing" %
             ", ".join(sorted(set(missing))))
-    return out
+    # Caps affect offline compilation only. Never borrow another version's
+    # settings or put compiler directives in the runtime's game.ini.
+    caps = os.path.join(vdir or folder, "shader-maxregs.txt")
+    return out, read_maxregs(caps) if os.path.isfile(caps) else {}
 
 
 def build_swaps(opts, jobs, comp, fails, picked):

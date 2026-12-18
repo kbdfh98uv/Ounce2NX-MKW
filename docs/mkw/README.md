@@ -2,6 +2,8 @@
 
 ## Physical boot status
 
+[Combined shader inventory for 917504 (Spanish)](research/inventario-11581.md) records 11,549 packed keys out of 11,581 and the remaining graphics blockers. The candidate fails the full graphics inventory check.
+
 [Upstream 0.1.5 review and test evidence (Spanish)](research/upstream-015.md) covers the partial merge, MKW's all-stage program mask, the linked ARM64 binder, pack reads and watchdog logging. The six logical lanes, three application CPUs and boot profile remain unchanged.
 
 [Informe del décimo arranque en español](research/arranque-10-verificacion.md) · Pruebas, resultados del paquete y límites de la verificación.

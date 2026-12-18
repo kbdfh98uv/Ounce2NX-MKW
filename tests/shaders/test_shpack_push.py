@@ -1,5 +1,7 @@
 """Regression for preserving NVN2 push constants in conventional packs."""
 import json
+import os
+from unittest import mock
 import pathlib
 import struct
 import subprocess
@@ -57,6 +59,45 @@ class ShaderPackPushConstants(unittest.TestCase):
         ])
         self.assertEqual(pairs, [])
         self.assertEqual(dropped, 3)
+
+
+class ProfileRegisterLimits(unittest.TestCase):
+    def options(self, *args):
+        # Parsing only. No local compiler or game dump required.
+        return shbuild.Opts([*map(str, args), "--uam", __file__, "--xlate", __file__,
+                             "extract", "work"])
+
+    def test_drive_default_and_explicit_override(self):
+        profile = ROOT / "games/mario-kart-world"
+        key = "765844f5609bb11b"
+        with mock.patch.dict(os.environ, {"O2N_PROFILE_VERSION": "mario-kart-world:917504"}):
+            self.assertEqual(self.options("--profile", profile).maxregs, {key: 200})
+            self.assertEqual(self.options("--no-profile").maxregs, {})
+            with tempfile.TemporaryDirectory() as tmp:
+                override = pathlib.Path(tmp) / "caps.txt"
+                override.write_text(f"{key} 192\n")
+                for args in (("--profile", profile, "--maxregs", override),
+                             ("--maxregs", override, "--profile", profile)):
+                    self.assertEqual(self.options(*args).maxregs, {key: 192})
+
+    def test_only_selected_version_and_invalid_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "sample"
+            for version in ("1", "2"):
+                folder = root / "versions" / version
+                folder.mkdir(parents=True)
+                (folder / "version.ini").touch()
+            (root / "profile.ini").write_text("name = Sample\nfolder = sample\n")
+            limits = folder / "shader-maxregs.txt"
+            limits.write_text("0000000000000010 180\n")
+            with mock.patch.dict(os.environ, {"O2N_PROFILE_VERSION": "sample:1"}):
+                self.assertEqual(self.options("--profile", root).maxregs, {})
+            with mock.patch.dict(os.environ, {"O2N_PROFILE_VERSION": "sample:2"}):
+                self.assertEqual(self.options("--profile", root).maxregs,
+                                 {"0000000000000010": 180})
+                limits.write_text("0000000000000010 255\n")
+                with self.assertRaises(SystemExit):
+                    self.options("--profile", root)
 
 
 class ShaderBuildProvenance(unittest.TestCase):

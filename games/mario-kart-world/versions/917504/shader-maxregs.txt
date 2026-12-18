@@ -1,0 +1,4 @@
+# DrivePassShaderDefault (fragment). UAM cb4b40da7dfd5490 fails with
+# -4 at the default limit. 200 retains the original GLSL and compiles
+# reproducibly with 0xd800 bytes of scratch per warp.
+765844f5609bb11b 200
