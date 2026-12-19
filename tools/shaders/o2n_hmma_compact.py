@@ -67,8 +67,15 @@ def rewrite(source):
     if (len(decl) != 1 or int(decl[0]) < 256
             or len(re.findall(r'\bhmma_scratch\b', outside)) != 1):
         raise ValueError('unreviewed HMMA scratch usage')
-    if not re.search(r'\blayout\s*\([^)]*\blocal_size_x\b', outside):
-        raise ValueError('expected compute shader')
+    sizes = re.findall(r'\blayout\s*\(\s*local_size_x\s*=\s*(\d+)'
+                       r'(?:\s*,\s*local_size_y\s*=\s*(\d+))?'
+                       r'(?:\s*,\s*local_size_z\s*=\s*(\d+))?\s*\)\s*in\s*;', outside)
+    if len(sizes) != 1:
+        raise ValueError('expected literal compute workgroup')
+    x, y, z = (int(n or '1') for n in sizes[0])
+    threads = x * y * z
+    if not 0 < threads <= 1024 or z > 64 or threads % 32 or int(decl[0]) < threads * 8:
+        raise ValueError('invalid workgroup or insufficient HMMA scratch')
     signature = m.group().split('\n{', 1)[0]
     return source[:m.start()] + signature + '\n' + BODY + source[m.end():]
 
@@ -78,17 +85,38 @@ def read(path):
     return (gzip.decompress(data) if data[:2] == b'\x1f\x8b' else data).decode('utf-8')
 
 
-def dksh_info(path):
+def dksh_info(path, local=None, guest_shared=0):
+    """Check the binary, including storage for one 256-word tile per warp."""
     d = pathlib.Path(path).read_bytes()
     if len(d) < 256:
         raise ValueError('short DKSH')
     magic, h, ctrl, code, at, count = struct.unpack_from('<6I', d)
     if (magic != 0x48534b44 or h != 24 or count != 1 or ctrl < 256
-            or ctrl+code != len(d) or at < 24 or at+40 > ctrl):
+            or ctrl % 256 or code % 256 or ctrl+code != len(d)
+            or at < 24 or at % 4 or at+64 > ctrl):
         raise ValueError('invalid DKSH header')
-    stage, entry, regs, _, _, scratch, x, y, z, shared = struct.unpack_from('<10I', d, at)
-    if stage != 5 or entry >= code or not x or not y or not z:
+    # UAM's DkshProgramHeader and DekoCompiler::GenerateHeaders.
+    (stage, entry, regs, cb, cb_size, scratch, x, y, z, shared,
+     pos, neg, stack, barriers) = struct.unpack_from('<14I', d, at)
+    threads = x * y * z
+    if (stage != 5 or not code or entry != 0 or not 4 <= regs <= 255
+            or cb % 256 or cb + cb_size > code or (cb_size and not cb)
+            or not 0 < threads <= 1024 or z > 64 or barriers > 16):
         raise ValueError('invalid compute DKSH')
+    if (pos % 16 or neg or stack != 0x800 or scratch != pos * 32 + stack
+            or scratch > 0x100000):  # BIG_SCRATCH_MAX in src/runtime/nvn_dk.c
+        raise ValueError('invalid DKSH scratch per warp')
+    if local is not None and [x, y, z] != list(local):
+        raise ValueError('DKSH workgroup differs from compute control')
+    # Conservative occupancy check for a Maxwell SM. A warp allocates
+    # registers in groups of 256 and the helper needs 1 KiB of shared tiles.
+    warps = (threads + 31) // 32
+    # The four schedulers each have 16,384 registers. Use the same warp
+    # granularity as o2n_shbuild.warps rather than pooling all registers.
+    if threads % 32 or ((warps + 3) // 4) * ((regs + 7) // 8) * 256 > 16384:
+        raise ValueError('invalid warp count or register budget for HMMA')
+    if shared % 256 or guest_shared < 0 or not guest_shared + 1024 * warps <= shared <= 48 * 1024:
+        raise ValueError('DKSH shared memory cannot hold guest data and HMMA tiles')
     return dict(bytes=len(d), registers=regs, scratch_per_warp=scratch,
                 shared_bytes=shared, local_size=[x,y,z])
 

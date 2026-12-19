@@ -62,6 +62,13 @@
    the same keys without sending the whole pack again. */
 #define O2N_PACK_FIX_NAME "shaders.fix.pack"
 #define O2N_PACK_MAGIC "O2NSHPK1"
+/* Older runtimes must reject the entire part containing indirect addressing. */
+#define O2N_PACK_RAW_MAGIC "O2NSHPK2"
+#define O2N_PACK_RAW_WINDOW 0x02u
+#define O2N_PACK_SBUF_POOLS 0x80u
+#define O2N_PACK_SBUF_POOL_LOG 0x81u
+#define O2N_PACK_SBUF_RAW 0x82u
+#define O2N_PACK_SBUF_RAW2 0x83u
 #define O2N_PACK_MAX (1u << 20)
 #define O2N_PACK_TEX_FROM_IMAGE 0x80u
 #define O2N_PACK_SBUF_FROM_UBO 0x40u

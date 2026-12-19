@@ -128,7 +128,7 @@ def pixel_entry(path,key):
     Binary search on disk: never materialize the full conventional pack.
     Conventional packs are generated with sorted unique keys by o2n_shpack.
     """
-    from o2n_shpack import entry_dksh, part_name
+    from o2n_shpack import PACK_MAGICS, entry_dksh, part_name
     path=pathlib.Path(path)
     if not path.is_file(): raise ValueError('missing conventional pack')
     parts=[path.parent/'shaders.fix.pack']
@@ -141,7 +141,7 @@ def pixel_entry(path,key):
         size=p.stat().st_size
         with p.open('rb') as f:
             h=f.read(16)
-            if len(h)!=16 or h[:8]!=b'O2NSHPK1':raise ValueError('invalid conventional pack header')
+            if len(h)!=16 or h[:8] not in PACK_MAGICS:raise ValueError('invalid conventional pack header')
             count=struct.unpack_from('<I',h,8)[0]
             end=16+count*16
             if count>1<<20 or end>size:raise ValueError('invalid conventional index')

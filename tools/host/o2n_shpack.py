@@ -55,6 +55,9 @@ Binding rules (resource file -> pack):
             geometry 3, fragment 4). The pack stores the game's slot.
             Inferred from the game's shaders and binds: compute matches the
             binds of a captured frame, the graphics bases are unverified.
+            With raw_window_abi 1, cb_slot 255 reserves offsets 0..3 for
+            the address table, miss log and two GPU windows. Only parts
+            containing these entries require a reader for O2NSHPK2.
   textures  {binding, handle, array, cbuf_slot}: handle is a word offset into
             the driver constant buffer; combined texture slot r is at byte
             0x20 + 8r. Bindless textures (cbuf_slot >= 0) are not bound.
@@ -83,6 +86,8 @@ import struct
 import sys
 
 MAGIC = b"O2NSHPK1"
+RAW_MAGIC = b"O2NSHPK2"
+PACK_MAGICS = (MAGIC, RAW_MAGIC)
 FIX_NAME = "shaders.fix.pack"  # include/o2n/nvn_pack.h O2N_PACK_FIX_NAME
 # Which uam built the pack beside it: written by tools/shaders/o2n_shbuild.py
 # after the pack, removed here whenever the pack or its fix pack changes.
@@ -90,9 +95,11 @@ RECORD_NAME = "shaders.uam.json"
 FIX_SHARE = 4  # a fix pack holds at most 1/FIX_SHARE of the pack's bytes
 DKSH_MAGIC = 0x48534B44
 DK_STAGE = {"vs": 0, "hs": 1, "ds": 2, "gs": 3, "ps": 4, "cs": 5}
+STAGE_NAME = {v: k for k, v in DK_STAGE.items()}
 MAX_TEX, MAX_IMG, MAX_BUF = 32, 8, 16
 TEX_FROM_IMAGE = 0x80  # include/o2n/nvn_pack.h O2N_PACK_TEX_FROM_IMAGE
 PACK_GS_PASSTHROUGH = 0x01  # O2N_PACK_GS_PASSTHROUGH (entry flags)
+PACK_RAW_WINDOW = 0x02
 # src/runtime/nvn_dk.c: the first queue's scratch per warp is the largest
 # graphics need in the pack (O2nPackHeader.gfx_scratch, include/o2n/nvn_pack.h),
 # aligned, at least the other queues' and at most QUEUE_SCRATCH_CEIL; a compute
@@ -161,6 +168,7 @@ SBUF_BASE = {"vs": 68, "hs": 132, "ds": 196, "gs": 260, "ps": 324, "cs": 196}  #
 # buffer r, bound as storage (include/o2n/nvn_pack.h O2N_PACK_SBUF_FROM_UBO).
 UBO_TABLE_CS = 132
 SBUF_FROM_UBO = 0x40
+SBUF_RAW = range(0x80, 0x84)
 SBUF_MAGIC = b"O2NSBUF1"
 
 
@@ -179,14 +187,41 @@ def sbuf_slot(stage, b):
     return s if s < MAX_BUF else None
 
 
-def storage(stage, lst):
+def storage(stage, lst, raw=False):
     """The {binding, game slot} pairs the runtime can bind, and how many it cannot."""
     ok = []
     for b in lst:
-        s = sbuf_slot(stage, b)
+        if raw and any(type(b.get(k)) is not int for k in ("binding", "cb_slot", "cb_offset")):
+            raise ValueError("invalid raw window storage descriptor")
+        if b.get("cb_slot") == 255:
+            if not raw or not 0 <= b["cb_offset"] < len(SBUF_RAW):
+                raise ValueError("unexpected raw window storage descriptor")
+            s = SBUF_RAW[b["cb_offset"]]
+        else:
+            s = sbuf_slot(stage, b)
         if s is not None and 0 <= b.get("binding", -1) < MAX_BUF:
             ok.append((b["binding"], s))
     return ok, len(lst) - len(ok)
+
+
+def check_storage(stage, sb, flags, scratch, magic):
+    """Check raw GPU resources both when packing reflection and when reading pairs."""
+    if not flags & PACK_RAW_WINDOW:
+        if any(s in SBUF_RAW for _, s in sb):
+            raise ValueError("raw window slot without entry flag")
+        return
+    if (magic != RAW_MAGIC or flags != PACK_RAW_WINDOW or stage not in ("vs", "cs")
+            or scratch > (SMALL_SCRATCH if stage == "cs" else QUEUE_SCRATCH_CEIL)):
+        raise ValueError("invalid raw window format, stage or scratch")
+    bindings = {b for b, _ in sb}
+    slots = {s for _, s in sb}
+    if (len(bindings) != len(sb) or len(slots) != len(sb)
+            or not bindings.issubset(range(MAX_BUF)) or 0 not in slots
+            or not slots.issuperset(SBUF_RAW)
+            or any(s >= MAX_BUF and s not in SBUF_RAW and
+                   not (stage == "cs" and SBUF_FROM_UBO <= s < SBUF_FROM_UBO + MAX_BUF)
+                   for s in slots)):
+        raise ValueError("invalid raw window storage bindings")
 
 
 def scratch_of(dksh):
@@ -199,7 +234,10 @@ def entry(meta, dksh):
     """(pack entry, bindless textures/images skipped, other bindings dropped)."""
     st = DK_STAGE[meta["stage"]]
     cb, dropped_cb = buffers(meta.get("cbufs", []))
-    sb, dropped_sb = storage(meta["stage"], meta.get("sbufs", []))
+    raw = "raw_window_abi" in meta
+    if raw and (type(meta["raw_window_abi"]) is not int or meta["raw_window_abi"] != 1):
+        raise ValueError("unsupported raw window ABI")
+    sb, dropped_sb = storage(meta["stage"], meta.get("sbufs", []), raw)
     dropped = dropped_cb + dropped_sb
     tx, im, c2, skipped = [], [], [], 0
     for t in meta.get("textures", []):
@@ -243,6 +281,11 @@ def entry(meta, dksh):
             continue
         im.append((t["binding"], s))
     flags = PACK_GS_PASSTHROUGH if meta.get("gs_passthrough") else 0
+    if raw:
+        if dropped or skipped or not valid_dksh(dksh, meta["stage"]):
+            raise ValueError("raw window shader has incomplete bindings or invalid DKSH")
+        flags |= PACK_RAW_WINDOW
+        check_storage(meta["stage"], sb, flags, scratch_of(dksh), RAW_MAGIC)
     hdr = struct.pack("<7Bx", st, len(cb), len(tx), len(im), len(sb), flags, len(c2))
     pairs = b"".join(struct.pack("<2B", b, s) for b, s in cb + tx + im + sb)
     body = hdr + pairs + b"".join(struct.pack("<2B2H", *r) for r in c2)
@@ -315,7 +358,8 @@ def write_part(path, keys, blobs):
         off += len(b)
     if off >= 1 << 32:
         sys.exit("pack part over 4 GiB")
-    chunks = [MAGIC + struct.pack("<II", len(keys), PACK_SCRATCH_SET | gfx_scratch(blobs)),
+    magic = RAW_MAGIC if any(b[5] & PACK_RAW_WINDOW for b in blobs) else MAGIC
+    chunks = [magic + struct.pack("<II", len(keys), PACK_SCRATCH_SET | gfx_scratch(blobs)),
               b"".join(index)] + data
     if not same_file(path, chunks, off):
         with open(path + ".tmp", "wb") as f:
@@ -343,26 +387,24 @@ def same_file(path, chunks, size):
 
 
 def pack_entries(path):
-    """(key, stage name, cbufs, sbufs) of every entry with storage buffers in a
-    pack and its later parts."""
-    names = {v: k for k, v in DK_STAGE.items()}
+    """(key, stage name, sbufs) of entries eligible for legacy slot corrections."""
     for n in range(MAX_PARTS):
         p = path if n == 0 else part_name(path, n)
         if not os.path.exists(p):
             break
         with open(p, "rb") as f:
             magic, count = f.read(8), struct.unpack("<I", f.read(8)[:4])[0]
-            if magic != MAGIC:
+            if magic not in PACK_MAGICS:
                 sys.exit("%s: not a shader pack" % p)
             index = [struct.unpack_from("<QII", f.read(16)) for _ in range(count)]
             for key, off, _size in index:
                 f.seek(off)
-                st, ncb, ntx, nim, nsb = struct.unpack("<5B3x", f.read(8))
-                if not nsb:
+                st, ncb, ntx, nim, nsb, flags = struct.unpack("<6B2x", f.read(8))
+                if not nsb or flags & PACK_RAW_WINDOW:
                     continue
                 pairs = f.read(2 * (ncb + ntx + nim + nsb))
                 sb = [tuple(pairs[i:i + 2]) for i in range(2 * (ncb + ntx + nim), len(pairs), 2)]
-                yield "%016x" % key, names[st], sb
+                yield "%016x" % key, STAGE_NAME[st], sb
 
 
 def sbuf_table(out, pack, metas):
@@ -374,7 +416,10 @@ def sbuf_table(out, pack, metas):
             mp = os.path.join(m, key + ".json")
             if not os.path.exists(mp):
                 continue
-            meta = json.load(open(mp))
+            with open(mp, encoding="utf-8") as f:
+                meta = json.load(f)
+            if "raw_window_abi" in meta or any(b.get("cb_slot") == 255 for b in meta.get("sbufs", [])):
+                continue  # never infer legacy binding corrections from a window shader
             lst = [b for b in meta.get("sbufs", []) if 0 <= b.get("binding", -1) < MAX_BUF and
                    0 <= b.get("slot", -1) < MAX_BUF]
             if sorted((b["binding"], b["slot"]) for b in lst) != sorted(sb):
@@ -413,17 +458,31 @@ def read_pack(path):
             break
         with open(p, "rb") as f:
             head = f.read(16)
-            if len(head) != 16 or head[:8] != MAGIC:
+            if len(head) != 16 or head[:8] not in PACK_MAGICS:
                 raise ValueError("%s: not a shader pack" % p)
             count, word = struct.unpack_from("<II", head, 8)
             words.append(word)
             index = [struct.unpack_from("<QII", f.read(16)) for _ in range(count)]
+            raw_part = False
             for key, off, size in index:
                 f.seek(off)
                 b = f.read(size)
                 if len(b) != size:
                     raise ValueError("%s: cut short" % p)
+                if len(b) < 8:
+                    raise ValueError("%s: truncated entry" % p)
+                st, cb, tx, im, sb, flags = b[:6]
+                if sb or flags & PACK_RAW_WINDOW:
+                    first = 8 + 2 * (cb + tx + im)
+                    stage, dk = STAGE_NAME.get(st), entry_dksh(b)
+                    if first + 2 * sb > len(b) or not valid_dksh(dk, stage):
+                        raise ValueError("%s: invalid entry" % p)
+                    pairs = list(struct.iter_unpack("<BB", b[first:first + 2 * sb]))
+                    check_storage(stage, pairs, flags, scratch_of(dk), head[:8])
+                    raw_part |= bool(flags & PACK_RAW_WINDOW)
                 out.setdefault("%016x" % key, b)
+            if (head[:8] == RAW_MAGIC) != raw_part:
+                raise ValueError("%s: invalid raw window pack header" % p)
     return out, words
 
 
@@ -449,7 +508,7 @@ def fix_plan(out, keys, blobs):
                 break
             with open(p, "rb") as f:
                 head = f.read(16)
-                if len(head) != 16 or head[:8] != MAGIC:
+                if len(head) != 16 or head[:8] not in PACK_MAGICS:
                     return "%s is not a shader pack" % p
                 count, word = struct.unpack_from("<II", head, 8)
                 if not word & PACK_SCRATCH_SET:
@@ -464,6 +523,8 @@ def fix_plan(out, keys, blobs):
                     if len(blobs[i]) == size:
                         f.seek(off)
                         if f.read(size) == blobs[i]:
+                            if blobs[i][5] & PACK_RAW_WINDOW and head[:8] != RAW_MAGIC:
+                                return "the pack there has raw window entries under a legacy header"
                             same.add(i)
     except (OSError, struct.error) as e:
         return "the pack there cannot be read (%s)" % e
@@ -510,7 +571,7 @@ def entries_with_constants(path):
             break
         with open(p, "rb") as f:
             head = f.read(16)
-            if len(head) != 16 or head[:8] != MAGIC:
+            if len(head) != 16 or head[:8] not in PACK_MAGICS:
                 raise ValueError("%s: not a shader pack" % p)
             count = struct.unpack_from("<I", head, 8)[0]
             index = [struct.unpack_from("<QII", f.read(16)) for _ in range(count)]
@@ -657,16 +718,18 @@ def main():
     keys = sorted(set(chosen) | set(kept), key=lambda k: int(k, 16))
     if not keys:
         sys.exit("no shaders")
-    stage_name = {v: k for k, v in DK_STAGE.items()}
     stages = {}
     blobs, skipped, dropped, worst, big, refused = [], 0, 0, (-1, ""), [], []
     scratch = {}
     for k in keys:
         if k in kept:
             b = kept[k]
-            dk, stages[k] = entry_dksh(b), stage_name.get(b[0], "?")
+            dk, stages[k] = entry_dksh(b), STAGE_NAME.get(b[0], "?")
         else:
-            b, s, d = entry(*chosen[k])
+            try:
+                b, s, d = entry(*chosen[k])
+            except ValueError as e:
+                sys.exit("%s: %s" % (k, e))
             skipped += s
             dropped += d
             dk, stages[k] = chosen[k][1], chosen[k][0]["stage"]

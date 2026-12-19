@@ -412,7 +412,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     return null;
                 }
 
-                if (raw &&
+                if (raw && !gpuAccessor.QueryHostRawWindow() &&
                     operation.Inst == Instruction.Load &&
                     operation.StorageKind == StorageKind.GlobalMemory &&
                     operation.GlobalVectorCount > 1 &&
@@ -980,6 +980,87 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
         // that writes a whole frame costs a load, not an atomic (Ocarina of Time's movie compute ran at 41 ms a frame on a hash set of pages, which also ran out of slots)
         private const int GmemLogCbOffset = 1;
 
+        // Ounce2NX-MKW: uam has no physical storage pointers. Raw window ABI v1 uses
+        // the sorted pool table and two 0xfffffffc-byte SSBOs (sentinel offsets 2/3).
+        // Offset 1 records *misses* on both reads and writes, unlike the physical ABI.
+        // Never speculate a window access, even if a miss would discard its value.
+        private static Operation[] EmitRawWindow(bool write, int map, int log, int first, int second)
+        {
+            EmitterContext context = new();
+            Operand low = Argument(0);
+            Operand high = Argument(1);
+            Operand miss = Label();
+
+            Operand Map(Operand entry, int field)
+            {
+                return context.Load(StorageKind.StorageBuffer, map, Const(0), context.IAdd(entry, Const(field)));
+            }
+
+            // Greatest start <= address. Entry 0 is empty. The search never reads
+            // outside [0, 8191], even with a fully occupied table or broken input.
+            Operand index = Const(0);
+            for (int step = 1 << (GmemMapLog2 - 1); step != 0; step >>= 1)
+            {
+                Operand candidate = context.IAdd(index, Const(step));
+                Operand entry = context.IMultiply(candidate, Const(GmemMapEntryWords));
+                Operand startHigh = Map(entry, 1);
+                Operand atOrBelow = context.BitwiseOr(
+                    context.ICompareLessUnsigned(startHigh, high),
+                    context.BitwiseAnd(context.ICompareEqual(startHigh, high), context.ICompareLessOrEqualUnsigned(Map(entry, 0), low)));
+                index = context.ConditionalSelect(atOrBelow, candidate, index);
+            }
+
+            // The entire aligned word must precede the exclusive end. OR with
+            // three finds the final byte without overflowing at a 4 GiB boundary.
+            Operand found = context.IMultiply(index, Const(GmemMapEntryWords));
+            Operand endHigh = Map(found, 3);
+            Operand fits = context.BitwiseOr(
+                context.ICompareLessUnsigned(high, endHigh),
+                context.BitwiseAnd(context.ICompareEqual(high, endHigh), context.ICompareLessUnsigned(context.BitwiseOr(low, Const(3)), Map(found, 2))));
+            Operand guestOk = context.BitwiseAnd(context.ICompareNotEqual(index, Const(0)), fits);
+            context.BranchIfFalse(miss, guestOk);
+
+            // Add the signed translation delta modulo 2^64, with unsigned carry.
+            Operand hostLow = context.IAdd(low, Map(found, 4));
+            Operand carry = context.ConditionalSelect(context.ICompareLessUnsigned(hostLow, low), Const(1), Const(0));
+            Operand hostHigh = context.IAdd(context.IAdd(high, Map(found, 5)), carry);
+            Operand aligned = context.ICompareEqual(context.BitwiseAnd(context.BitwiseOr(low, hostLow), Const(3)), Const(0));
+            Operand inWindow = context.BitwiseAnd(context.ICompareLessUnsigned(hostHigh, Const(2)), context.ICompareLessUnsigned(hostLow, Const(-4)));
+            context.BranchIfFalse(miss, context.BitwiseAnd(aligned, inWindow));
+
+            Operand word = context.ShiftRightU32(hostLow, Const(2));
+            void Access(int binding)
+            {
+                if (write)
+                {
+                    context.Store(StorageKind.StorageBuffer, binding, Const(0), word, Argument(2));
+                    context.Return();
+                }
+                else
+                {
+                    context.Return(context.Load(StorageKind.StorageBuffer, binding, Const(0), word));
+                }
+            }
+
+            Operand next = Label();
+            context.BranchIfTrue(next, context.ICompareNotEqual(hostHigh, Const(0)));
+            Access(first);
+            context.MarkLabel(next);
+            Access(second);
+
+            context.MarkLabel(miss);
+            context.AtomicOr(StorageKind.StorageBuffer, log, Const(0), Const(0), Const(1));
+            if (write)
+            {
+                context.Return();
+            }
+            else
+            {
+                context.Return(Const(0));
+            }
+            return context.GetOperations();
+        }
+
         // nxnative: a global memory access whose address the search traced to no storage buffer, an address the shader loaded from memory (Donkey Kong Bananza: gsys's vertex
         // shader that resets the terrain's indirect draw records reads each record's address from a storage buffer). Ryujinx drops such an access (a load reads 0). Here it
         // goes to the address itself: a tagged hint for its 2 MiB chunk, else a branchless binary search, finds the host's pool holding it, the address moves by that pool's delta (its Metal GPU address minus its
@@ -993,6 +1074,28 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             int vectorCount = 1)
         {
             functionId = 0;
+
+            if (gpuAccessor.QueryHostRawWindow())
+            {
+                bool write = operation.Inst == Instruction.Store;
+                if (operation.StorageKind != StorageKind.GlobalMemory || vectorCount != 1 || (!write && operation.Inst != Instruction.Load))
+                {
+                    throw new NotSupportedException($"Raw window ABI v1: {operation.Inst} {operation.StorageKind} x{vectorCount}");
+                }
+
+                if (!resourceManager.TryGetStorageBufferBinding(GmemMapCbSlot, 0, write: false, out int map) ||
+                    !resourceManager.TryGetStorageBufferBinding(GmemMapCbSlot, GmemLogCbOffset, write: true, out int log) ||
+                    !resourceManager.TryGetStorageBufferBinding(GmemMapCbSlot, 2, write, out int first) ||
+                    !resourceManager.TryGetStorageBufferBinding(GmemMapCbSlot, 3, write, out int second))
+                {
+                    throw new NotSupportedException("Raw window ABI v1 requires four storage buffer bindings.");
+                }
+
+                var blocks = ControlFlowGraph.Create(EmitRawWindow(write, map, log, first, second)).Blocks;
+                var helper = new Function(blocks, GetFunctionName(operation, true, []) + "RawWindow", !write, write ? 3 : 2, 0);
+                functionId = gtsContext.AddFunction(operation, isMultiTarget: true, [], helper);
+                return true;
+            }
 
             bool isSmall = IsSmallInt(operation.StorageKind);
 

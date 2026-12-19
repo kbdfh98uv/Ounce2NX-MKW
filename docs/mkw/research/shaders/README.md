@@ -1,5 +1,7 @@
 # Ampere -> Maxwell study, 2026-12-07
 
+For the current MKW 917504 experiments see [NDSR](ndsr-hmma-validation.md), [JIS1](jis1-pool.md) and [indirect memory and mesh validation](ventanas-y-mesh.md). The earlier study follows.
+
 Scope: all five user-supplied source archives, focused on extraction, decoder, intermediate representation, shader compiler, resource ABI, pipeline, and game-specific evidence. 8,942 non-directory entries inventoried, not a line-by-line audit of dependencies. No proprietary game data or code imported. No implementation change in this commit.
 
 | Snapshot | Files | SHA256 |

@@ -9,6 +9,10 @@ on:
       - 'tests/hardware/mesh-real/**'
       - 'tests/shaders/test_mesh*'
       - 'tests/shaders/mesh_*'
+      - 'tests/shaders/verify_raw_window_gl.py'
+      - 'tests/shaders/raw_map.c'
+      - 'src/common/nvn_raw.c'
+      - 'include/o2n/nvn_raw.h'
       - 'src/runtime/nvn_mesh*'
       - 'src/runtime/nvn_dk.c'
       - 'src/runtime/nvn_priv.h'
@@ -113,11 +117,14 @@ jobs:
       - name: Host compiler dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends meson ninja-build python3-mako python3-venv bison flex
+          sudo apt-get install -y --no-install-recommends meson ninja-build python3-mako python3-venv bison flex libegl1 libgl1 libgl1-mesa-dri
       - name: Build actual portable shader tools
         run: |
           O2N_XLATE_SELF_CONTAINED=1 ./scripts/build-shader-tools.sh
           external/xlate/o2n_xlate selftest
+          cc -std=c11 -Iinclude src/common/nvn_raw.c tests/shaders/raw_map.c -o /tmp/raw-map
+          /tmp/raw-map /tmp/raw-table.bin
+          python3 -I tests/shaders/verify_raw_window_gl.py --table /tmp/raw-table.bin
           external/bin/o2n-uam --o2n-id
       - name: Package only public-source compiler tools
         run: |

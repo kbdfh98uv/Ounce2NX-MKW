@@ -1034,6 +1034,18 @@ namespace Ryujinx.Graphics.Shader.Instructions
             }
 
             (int handle, int cbufSlot) = bindless ? (0, TextureOperation.DefaultCbufSlot) : ATexHandle(context, x);
+            // Ounce2NX: A TEX can encode the location of a combined handle directly
+            // in a game UBO, outside NVN's c[2] binding tables. Make the
+            // word a GPU operand just like a register-sourced handle.
+            IGpuAccessor gpu = context.TranslatorContext.GpuAccessor;
+            if (!bindless && opcode == 0xb60 &&
+                (uint)(cbufSlot - Constants.NxFirstUniformSlot) < Constants.NxUniformSlots &&
+                gpu.QueryHostBindlessPoolHandles() && gpu.QueryHostSupportsSeparateSampler())
+            {
+                boundHandle = Cbuf(cbufSlot, handle);
+                bindless = true;
+            }
+
             List<Operand> sources = [];
             Operand arrayIndex = null;
             bool is1DTo2D = false;

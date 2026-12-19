@@ -139,7 +139,7 @@ static uint32_t read_le32(const uint8_t *p) {
 static bool entry_dksh(const uint8_t *e, uint32_t size, const uint8_t **out_h, uint32_t *out_ctl,
                        uint32_t *out_code, uint32_t *out_scratch) {
     if (size < 8 + 24 || e[0] != DkStage_Fragment || e[1] > 16 || e[2] > 32 || e[3] > 8 ||
-        e[4] > 16 || e[6] > 32)
+        e[4] > 16 || e[5] || e[6] > 32)
         return false;
     uint32_t np = (uint32_t)e[1] + e[2] + e[3] + e[4];
     uint32_t hdr = (8u + 2u * np + 6u * e[6] + 7u) & ~7u;
@@ -275,7 +275,7 @@ static bool load_pixels(void) {
     }
     fclose(f);
     pixbytes = (size_t)n;
-    if (memcmp(pixfile, "O2NSHPK1", 8)) {
+    if (memcmp(pixfile, "O2NSHPK1", 8) && memcmp(pixfile, "O2NSHPK2", 8)) {
         note("FAIL shaders.pack magic");
         return false;
     }

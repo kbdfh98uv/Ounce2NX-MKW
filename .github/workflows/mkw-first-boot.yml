@@ -33,6 +33,11 @@ on:
       - 'tests/shaders/test_ndsr.py'
       - 'tools/shaders/o2n_hmma_compact.py'
       - 'tests/shaders/test_hmma_compact.py'
+      - 'tests/shaders/verify_hmma_gl.py'
+      - 'tests/shaders/test_raw_window.py'
+      - 'tests/shaders/raw_*.c'
+      - 'tests/shaders/test_mkw_mesh_probe.py'
+      - 'tools/host/o2n_mesh_direct_probe.py'
       - 'tests/shaders/test_shpack_push.py'
       - 'tools/shaders/uam/**'
       - 'tests/shaders/test_uam_menu.py'
@@ -69,6 +74,11 @@ on:
       - 'tools/shaders/o2n_shbuild.py'
       - 'tools/shaders/o2n_hmma_compact.py'
       - 'tests/shaders/test_hmma_compact.py'
+      - 'tests/shaders/verify_hmma_gl.py'
+      - 'tests/shaders/test_raw_window.py'
+      - 'tests/shaders/raw_*.c'
+      - 'tests/shaders/test_mkw_mesh_probe.py'
+      - 'tools/host/o2n_mesh_direct_probe.py'
       - 'tests/shaders/test_shpack_push.py'
       - 'tools/shaders/uam/**'
       - 'tests/shaders/test_uam_menu.py'
@@ -104,6 +114,7 @@ jobs:
           bash tests/memory/run.sh
           python3 tests/shaders/test_ndsr.py
           python3 tests/shaders/test_hmma_compact.py
+          python3 tests/shaders/test_mkw_mesh_probe.py
           python3 tests/shaders/test_shpack_push.py
           python3 tests/romfs/test_packed.py
           python3 tests/romfs/test_transfer.py
@@ -139,6 +150,7 @@ jobs:
           python3 tests/profile/test_mkw_compute_banks.py
           python3 tests/shaders/test_mesh_binding_completion.py
           python3 tests/shaders/test_mesh_restore.py
+          python3 tests/shaders/test_raw_window.py
           python3 tests/shaders/test_mesh_nvn.py
           make -C app FRONT=game
           "${DEVKITPRO:-/opt/devkitpro}/devkitA64/bin/aarch64-none-elf-readelf" -h build/o2n-game.elf | grep -E 'Machine: +AArch64'

@@ -1,6 +1,6 @@
 # Inventario combinado de shaders de MKW 1.8.0
 
-**Estado experimental.** El paquete de diagnóstico conserva 32 fallos y una textura sin enlazar. La compilación del conjunto devuelve código 1. El inventario gráfico completo sigue siendo un requisito pendiente del décimo arranque. La última evidencia física corresponde al noveno.
+**Estado experimental.** El paquete con la traducción de direcciones indirectas activada tiene 11.551 de 11.581 claves y conserva 30 fallos de cómputo. Las 9.595 combinaciones gráficas tienen todas sus etapas. El control de cobertura completa sigue pendiente. La última evidencia física corresponde al noveno arranque.
 
 ## Procedencia y validación
 
@@ -10,12 +10,14 @@ La extracción adicional pasó la verificación de CRC. Se comprobaron los lími
 
 | Etapa | Claves nuevas compiladas | Inventario combinado | En el paquete |
 | --- | ---: | ---: | ---: |
-| Vértices | 1.905 | 3.550 | 3.549 |
+| Vértices | 1.905 | 3.550 | 3.550 |
 | Píxeles | 1.224 | 7.303 | 7.303 |
-| Cómputo | 112 | 728 | 697 |
-| Total | 3.241 | 11.581 | 11.549 |
+| Cómputo | 112 | 728 | 698 |
+| Total | 3.241 | 11.581 | 11.551 |
 
-Se verificó el DKSH de cada entrada y se reconstruyó su registro con los metadatos del compilador. Los 8.308 registros preexistentes se conservaron byte por byte. El paquete ocupa 83.590.976 bytes y la primera cola requiere 16 MiB de espacio temporal según la herramienta. Las 2.044 combinaciones gráficas adicionales tienen presentes todas sus claves. En total, 9.594 de 9.595 combinaciones las tienen. Esta comprobación no ejecuta las etapas ni verifica los recursos que les entregará la consola.
+Se recompilaron los conjuntos por separado y se exigió igualdad de los registros compartidos antes de unirlos. Se verificó cada DKSH y se reconstruyó su registro con la reflexión. De las 8.308 entradas originales, 8.307 permanecen idénticas y una cambió por la fuente JIS1. El paquete experimental ocupa 83.609.744 bytes, con SHA-256 `788106a497cab2f7b200b707f0f47c4c6fec1c4970fdf1744111ac3bcb4127bb`. La primera cola requiere 16 MiB de espacio temporal según la herramienta. No se omitieron ni descartaron enlaces en el empaquetado. Quedan por comprobar los recursos entregados en ejecución.
+
+El paquete anterior de 11.549 entradas ocupaba 83.590.976 bytes y tenía 9.594 de 9.595 combinaciones. La vía nueva para GlobalMemory exige optar por ella al traducir. Sin esa opción siguen faltando las dos claves correspondientes.
 
 ## Ajuste de compilación de Drive
 
@@ -23,15 +25,17 @@ UAM `cb4b40da7dfd5490` devolvía `-4` al compilar un shader de píxeles de Drive
 
 El constructor lee [shader-maxregs.txt](../../../games/mario-kart-world/versions/917504/shader-maxregs.txt) al seleccionar el perfil. La opción explícita `--maxregs` prevalece por clave. El límite ya forma parte de la caché de compilación y del agrupamiento de fuentes idénticas. La compilación individual desde cero y el paquete combinado con el perfil automático coincidieron con las salidas del ajuste manual. La huella de game.ini se mantuvo. El cambio no modifica el runtime ni los hilos.
 
-## Qué sigue abierto
+## Validación y límites
 
-- 30 shaders de cómputo NDSR superan el límite de temporales de TGSI. Los candidatos de compactación HMMA siguen aislados hasta demostrar equivalencia. No se agregaron al paquete.
-- Dos accesos GlobalMemory, uno de vértices en gsys y otro de cómputo en agl, requieren una representación segura de direcciones en el runtime. El primero deja una combinación gráfica incompleta.
-- La fuente JIS1 usa una textura en el banco constante 3 que el empaquetador omite. Tres combinaciones gráficas citan ese shader. Contar su DKSH como compilado no implica que la textura esté enlazada.
-- Las etapas mesh y task se analizan aparte. El primer fotograma, la presión de memoria y el máximo simultáneo de hilos siguen pendientes en hardware.
+- [NDSR y HMMA](shaders/ndsr-hmma-validation.md). Los 30 desbordes se reprodujeron con UAM. Los 30 candidatos experimentales recompilados coincidieron byte a byte con los anteriores. Las comprobaciones de la operación matricial y de las 6.336 llamadas no certifican el despacho completo en Maxwell. Siguen fuera del paquete.
+- [GlobalMemory](shaders/ventanas-y-mesh.md). Las etapas de vértices de gsys y cómputo de agl compilan con la tabla de rangos. Se ejercitaron con datos sintéticos y GLSL en llvmpipe. El paquete usa una cabecera que requiere el runtime nuevo.
+- [Fuente JIS1](shaders/jis1-pool.md). Tres combinaciones usan el fragmento corregido. La carga del banco 3 se conserva en GPU. Falta observar los glifos en pantalla.
+- [Task y mesh](shaders/ventanas-y-mesh.md#task-y-mesh). Se comprobaron 19 claves mesh y siete task por separado. Siguen sin habilitarse en el juego.
+
+La auditoría de ExeFS verificó los 15 segmentos y las 19 instrucciones originales del perfil. La receta de `game.ini` conserva su huella. El listado de RomFS menciona el marcador de la versión 180, pero aquí solo se dispone de recursos seleccionados. No se completó la verificación conjunta de identidad de la carpeta RomFS, ni se probó el primer fotograma, la presión de memoria o el máximo simultáneo de hilos en hardware.
 
 ## Repetición
 
-Usar el [procedimiento de compilación privada](../../../games/mario-kart-world/README.md) con el perfil y los datos de la versión 917504. Conservar el inventario completo y los informes de fallos. La prueba de cobertura debe utilizar el inventario de extracción original, incluidas las claves ausentes del paquete. El registro del compilador es una referencia de procedencia y su falta de advertencias no acredita cobertura.
+Usar el [procedimiento de compilación privada](../../../games/mario-kart-world/README.md) con el perfil y los datos de la versión 917504. Para reproducir la variante experimental, añadir `--host` con el archivo descrito en la [prueba de direcciones](shaders/ventanas-y-mesh.md) y `--hmma-candidates`. El resultado ordinario sigue devolviendo error por los 30 desbordes. Conservar el inventario completo y los informes de fallos. La prueba de cobertura debe utilizar el inventario de extracción original, incluidas las claves ausentes del paquete. El registro del compilador es una referencia de procedencia y su falta de advertencias no acredita cobertura.
 
 Las pruebas de perfil y de precedencia del ajuste se ejecutan sin datos del juego con `python3 -I tests/shaders/test_shpack_push.py`.
