@@ -588,7 +588,7 @@ typedef struct {
        geometry shader (O2N_PACK_GS_PASSTHROUGH); gs_short: nvn_dk.c gs_check
        logged that a program needs more than it forwards. */
     uint32_t attr_in, attr_out;
-    uint8_t gs_pt, gs_short;
+    uint8_t gs_pt, gs_short, raw_window;
     NvnC2Tex c2tex[]; /* nc2tex of them, allocated with the shader */
 } NvnShader;
 

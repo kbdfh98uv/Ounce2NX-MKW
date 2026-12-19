@@ -46,6 +46,7 @@ sealed class Accessor : IGpuAccessor
     public bool QueryHostNegatedFloatCompareIsUnordered() => H("QueryHostNegatedFloatCompareIsUnordered", Glsl);
     // uam's GLSL has no separate textures and samplers; it has GL_ARB_bindless_texture, and the runtime binds the game's pools as deko3d's descriptor sets.
     public bool QueryHostBindlessPoolHandles() => H("QueryHostBindlessPoolHandles", Glsl);
+    public bool QueryHostRawWindow() => Glsl && !MeshBody && H("QueryHostRawWindow", false);
     // The runtime's support buffer has render scale 1 everywhere, always (nvn_dk.c).
     public bool QueryHostNeverScalesRenderTargets() => H("QueryHostNeverScalesRenderTargets", Glsl);
     // Float temporaries without "precise" (uam may fuse a multiply and an add, and reassociate). Off by default; the host
@@ -184,7 +185,7 @@ static class Program
     {
         if (args.Length == 1 && args[0] == "selftest")
         {
-            return HalfLaneTest.Run() | PredLutTest.Run() | TextureQuerySizeTest.Run();
+            return RawWindowTest.Run() | HalfLaneTest.Run() | PredLutTest.Run() | TextureQuerySizeTest.Run() | UniformTextureTest.Run();
         }
 
         bool meshBody = args[0] == "mesh-body";
@@ -236,6 +237,8 @@ static class Program
                 }
                 var cb = new JsonArray(); foreach (var b in p.Info.CBuffers) cb.Add((JsonNode)new JsonObject { ["binding"] = b.Binding, ["slot"] = b.Slot });
                 var sb = new JsonArray(); foreach (var b in p.Info.SBuffers) sb.Add((JsonNode)new JsonObject { ["binding"] = b.Binding, ["slot"] = b.Slot, ["cb_slot"] = b.SbCbSlot, ["cb_offset"] = b.SbCbOffset });
+                if (acc.QueryHostRawWindow() && p.Info.SBuffers.Any(b => b.SbCbSlot == 0xff))
+                    res["raw_window_abi"] = 1;
                 var tx = new JsonArray(); foreach (var t in p.Info.Textures) tx.Add((JsonNode)new JsonObject { ["binding"] = t.Binding, ["type"] = t.Type.ToString(), ["cbuf_slot"] = t.CbufSlot, ["handle"] = t.HandleIndex, ["array"] = t.ArrayLength });
                 var im = new JsonArray(); foreach (var t in p.Info.Images) im.Add((JsonNode)new JsonObject { ["binding"] = t.Binding, ["type"] = t.Type.ToString(), ["format"] = t.Format.ToString(), ["cbuf_slot"] = t.CbufSlot, ["handle"] = t.HandleIndex });
                 res["cbufs"] = cb; res["sbufs"] = sb; res["textures"] = tx; res["images"] = im;

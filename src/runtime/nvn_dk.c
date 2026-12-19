@@ -49,6 +49,7 @@
 #include "o2n/reclaim.h"
 #include "o2n/nvn_fmt.h"
 #include "o2n/nvn_pack.h"
+#include "o2n/nvn_raw_queue.h"
 #include "o2n/mesh_nvn.h"
 #include "o2n/mesh_session.h"
 #include "o2n/dksh_edit.h"
@@ -629,6 +630,7 @@ typedef struct {
     O2nPackIndex *index;
     uint32_t count;
     char *path; /* for the prefetch thread's own handle */
+    bool raw_abi;
 } PackPart;
 static PackPart g_packs[O2N_PACK_PARTS + 1]; /* the fix pack, then the parts */
 static uint32_t g_npacks;
@@ -699,7 +701,8 @@ static bool pack_open_part(const char *path, bool required, PackPart *pp)
         return false;
     }
     O2nPackHeader h;
-    if (fread(&h, sizeof(h), 1, f) != 1 || memcmp(h.magic, O2N_PACK_MAGIC, 8) != 0 ||
+    if (fread(&h, sizeof(h), 1, f) != 1 ||
+        (memcmp(h.magic, O2N_PACK_MAGIC, 8) && memcmp(h.magic, O2N_PACK_RAW_MAGIC, 8)) ||
         h.count == 0 || h.count > O2N_PACK_MAX) {
         O2N_ERR("NVN: %s is not a shader pack", path);
         fclose(f);
@@ -714,6 +717,7 @@ static bool pack_open_part(const char *path, bool required, PackPart *pp)
     }
     pp->f = f;
     pp->index = index;
+    pp->raw_abi = !memcmp(h.magic, O2N_PACK_RAW_MAGIC, 8);
     pp->count = h.count;
     pp->path = strdup(path);
     bool said = (h.gfx_scratch & O2N_PACK_SCRATCH_SET) != 0;
@@ -1613,7 +1617,7 @@ static NvnShader *load_shader(uint64_t key)
                   fread(buf, 1, e->size, part->f) == e->size;
     }
     g_ld_read_ticks += armGetSystemTick() - t0;
-    if (!read_ok) {
+    if (!read_ok || e->size < sizeof(O2nPackEntry)) {
         O2N_ERR("NVN: shader %016lx: pack read failed", (unsigned long)key);
         free(buf);
         return NULL;
@@ -1623,6 +1627,10 @@ static NvnShader *load_shader(uint64_t key)
     uint32_t hdr = (uint32_t)((sizeof(O2nPackEntry) + nb * 2 + pe->nc2tex * sizeof(O2nPackC2Tex) +
                                7) &
                               ~7u);
+    if (hdr > e->size) {
+        free(buf);
+        return NULL;
+    }
     const O2nDkshHeader *dh = (const O2nDkshHeader *)(buf + hdr);
     if (e->size < hdr + sizeof(O2nDkshHeader) || pe->ncbuf > 16 || pe->ntex > NVN_SH_MAX_BIND ||
         pe->nc2tex > NVN_SH_MAX_BIND || pe->nimg > 8 || pe->nsbuf > 16 ||
@@ -1639,9 +1647,24 @@ static NvnShader *load_shader(uint64_t key)
     }
     /* The module's program header: type, entrypoint, num_gprs, constbuf1
        offset and size, then per_warp_scratch_sz (deko3d's dksh.h). */
-    uint32_t scratch = 0;
+    uint32_t scratch = 0, program_type = UINT32_MAX;
     if ((uint64_t)dh->programs_offset + 24 <= dh->control_size) {
+        memcpy(&program_type, buf + hdr + dh->programs_offset, sizeof(program_type));
         memcpy(&scratch, buf + hdr + dh->programs_offset + 20, sizeof(scratch));
+    }
+    bool raw = (pe->flags & O2N_PACK_RAW_WINDOW) != 0;
+    bool cs = pe->dk_stage == DkStage_Compute;
+    const uint8_t *slots = pe->bind + (nb - pe->nsbuf) * 2;
+    if (!o2n_raw_layout(slots, pe->nsbuf, raw, cs) ||
+        (raw && (!part->raw_abi || pe->flags != O2N_PACK_RAW_WINDOW ||
+                 (!cs && pe->dk_stage != DkStage_Vertex) ||
+                 dh->header_size != sizeof(*dh) || dh->programs_offset < sizeof(*dh) ||
+                 !dh->code_size || (uint64_t)dh->control_size + dh->code_size != e->size - hdr ||
+                 program_type != (cs ? 5u : 0u) ||
+                 scratch > (cs ? SMALL_SCRATCH_PER_WARP : QUEUE_SCRATCH_CEIL)))) {
+        O2N_ERR("NVN: shader %016lx: invalid raw window ABI", (unsigned long)key);
+        free(buf);
+        return NULL;
     }
     bool big = scratch > g_queue_scratch;
     if (big && (pe->dk_stage != DkStage_Compute || scratch > BIG_SCRATCH_MAX)) {
@@ -1695,6 +1718,7 @@ static NvnShader *load_shader(uint64_t key)
     }
     ++g_shader_generation;
     s->dk_stage = pe->dk_stage;
+    s->raw_window = raw;
     s->scratch = scratch;
     s->key = key;
     s->gs_pt = pe->dk_stage == DkStage_Geometry && (pe->flags & O2N_PACK_GS_PASSTHROUGH);
@@ -1730,7 +1754,7 @@ static NvnShader *load_shader(uint64_t key)
         memcpy(&r, b, sizeof(r));
         s->c2tex[i] = (NvnC2Tex){r.binding, r.kind, r.tex, r.samp};
     }
-    if (s->nsbuf && g_sbuf_nfix) {
+    if (!raw && s->nsbuf && g_sbuf_nfix) {
         sbuf_fix_apply(s);
     }
     free(buf);
@@ -5295,6 +5319,7 @@ typedef struct {
        into slices of 3D textures. copy_slices: the block a slice of a 3D
        texture passes through. blit_image: the 2D images of a blit's source
        and destination slices. */
+    O2nRawQueue raw;
     QueueBlock clr, stg, bsrc, bdst;
     /* What the image holds after the queue's commands so far: the format,
        size and colour of its last clear of every channel (clr_ok), so a
@@ -5304,6 +5329,105 @@ typedef struct {
 } QueueRing;
 
 static QueueRing g_rings[NVN_MAX_QUEUES];
+
+/* Service thread only. Map addresses returned by NVN and CPU aliases held
+ * by the game. Virtual holes, shader pools, recycled and reclaimed storage
+ * cannot be represented by the linear addressing ABI. */
+static O2nRawStatus raw_collect(O2nRawMap *m)
+{
+    for (unsigned i = 0, top = nvn_pools_top(); i < top; i++) {
+        const NvnPoolHost *h = &g_nvn.pools[i];
+        if (!h->used || h->vp || h->alias || h->gb_bytes || h->dropped ||
+            h->cut_hi > h->cut_lo ||
+            (h->flags & (NVN_POOL_VIRTUAL | NVN_POOL_SHADER_CODE | NVN_POOL_PHYSICAL |
+                         NVN_POOL_GPU_NO_ACCESS))) continue;
+        bool whole = __atomic_load_n(&h->state, __ATOMIC_ACQUIRE) == 1 && h->mb;
+        uint64_t cpu = (uintptr_t)h->cpu;
+        O2nRawStatus rc;
+        if (whole) {
+            rc = o2n_raw_add(m, h->gpu, h->gpu, h->size);
+            if (rc) return rc;
+            if (cpu && cpu != h->gpu) {
+                rc = o2n_raw_add(m, cpu, h->gpu, h->size);
+                if (rc) return rc;
+            }
+        }
+        for (const NvnRange *p = h->ranges; p; p = p->next) {
+            if (!p->mb || p->lo >= p->hi || p->hi > h->size) return O2N_RAW_ADDRESS;
+            rc = o2n_raw_add(m, p->gpu, p->gpu, p->hi - p->lo);
+            if (rc) return rc;
+        }
+        if (whole || !cpu || !h->win) continue;
+        /* Partial blocks can overlap. Use the same winning block per window
+           as range_get, coalescing adjacent windows of that block. */
+        for (uint32_t j = 0; j < h->nwin;) {
+            uint64_t lo = (uint64_t)j << NVN_RANGE_SHIFT;
+            const NvnRange *p = h->win[j++];
+            if (!p) continue;
+            while (j < h->nwin && h->win[j] == p) j++;
+            uint64_t hi = (uint64_t)j << NVN_RANGE_SHIFT;
+            if (hi > h->size) hi = h->size;
+            if (lo < p->lo || hi > p->hi || hi <= lo || cpu > UINT64_MAX - hi)
+                return O2N_RAW_ADDRESS;
+            uint64_t gpu = p->gpu + (lo - p->lo);
+            if (cpu + lo == gpu) continue;
+            rc = o2n_raw_add(m, cpu + lo, gpu, hi - lo);
+            if (rc) return rc;
+        }
+    }
+    return O2N_RAW_OK;
+}
+
+static void raw_fault(NvnQueueHost *q, O2nRawStatus rc)
+{
+    O2nRawQueue *r = &g_rings[q - g_nvn.queues].raw;
+    if (!q->in_error)
+        O2N_ERR("NVN: queue %u stopped raw access (O2nRawStatus %u)",
+                (unsigned)(q - g_nvn.queues) + 1, (unsigned)rc);
+    r->fault = rc;
+    __atomic_store_n(&q->in_error, 1, __ATOMIC_RELEASE);
+}
+
+static void raw_poll(NvnQueueHost *q)
+{
+    O2nRawQueue *r = &g_rings[q - g_nvn.queues].raw;
+    if (r->pages[0].block && o2n_raw_poll(r)) raw_fault(q, r->fault);
+}
+
+static bool mesh_mapped(void *ctx, uint64_t addr, uint32_t bytes);
+
+static bool raw_prepare(NvnQueueHost *q, const NvnShader *s)
+{
+    if (!s || !s->raw_window) return true;
+    O2nRawQueue *r = &g_rings[q - g_nvn.queues].raw;
+    if (q->in_error || r->fault) return false;
+    bool cs = s->dk_stage == DkStage_Compute;
+    unsigned ns = cs ? NVN_STAGE_COMPUTE : NVN_STAGE_VERTEX;
+    /* ABI v1 covers a VS pointer vector and a CS header through word 20.
+       The ordinary source buffer must be bound even if the last pipeline
+       left a valid descriptor in the same physical slot. */
+    for (unsigned i = 0; i < s->nsbuf; i++) {
+        unsigned b = s->sbuf[i].slot;
+        if (b >= O2N_PACK_SBUF_POOLS) continue;
+        const uint64_t *e = b < 16 ? q->rs.ssbo[ns][b] : q->rs.ubo[ns][b & 15];
+        if ((e[0] & 3) || e[1] > UINT32_MAX ||
+            (!b && e[1] < (cs ? 84u : 8u)) || !mesh_mapped(NULL, e[0], (uint32_t)e[1])) {
+            raw_fault(q, O2N_RAW_BINDING);
+            return false;
+        }
+    }
+    if (!r->current) {
+        r->errors = g_dk_errors;
+        O2nRawStatus rc = o2n_raw_record(r, g_nvn.dev, q->cb, memblock_create, raw_collect);
+        if (rc || r->errors != g_dk_errors) {
+            raw_fault(q, rc ? rc : O2N_RAW_SUBMISSION);
+            return false;
+        }
+        q->rs.dirty |= NVN_DIRTY_COMPUTE | NVN_DIRTY_GFX;
+    }
+    return true;
+}
+
 
 /* A queue block of at least need bytes (64 KiB steps; GPU cached, CPU
    uncached, for images too). A larger one replaces it, the old one kept
@@ -5489,6 +5613,8 @@ static void ring_begin(NvnQueueHost *q)
         g_mesh_gpu.stream.observe = mesh_observe;
         g_mesh_gpu.stream.observe_ctx = q;
     }
+    if (r->raw.current) raw_fault(q, O2N_RAW_SUBMISSION);
+    raw_poll(q);
     dkCmdBufClear(q->cb);
     r->ntouched = 0;
     ring_take(q, r);
@@ -5517,6 +5643,7 @@ static void ring_submit(NvnQueueHost *q)
     uint32_t mesh_errors = g_mesh_record_errors;
     if (mesh_segment && !o2n_mng_seal(&g_mesh_gpu, q->q, q->cb))
         O2N_ERR("NVN mesh: lease could not be sealed; arena quarantined");
+    o2n_raw_signal(&r->raw, q->cb);
     /* Every slice this submit wrote is free again once the GPU passed here. */
     for (uint32_t i = 0; i < r->ntouched; i++) {
         uint32_t s = r->touched[i];
@@ -5548,6 +5675,10 @@ static void ring_submit(NvnQueueHost *q)
     g_ring_rec_lo[q - g_nvn.queues] = q->records;
     dkQueueSubmitCommands(q->q, list);
     dkQueueFlush(q->q);
+    if (r->raw.current) {
+        o2n_raw_submitted(&r->raw, r->raw.errors == g_dk_errors && !dkQueueIsInErrorState(q->q));
+        raw_poll(q);
+    }
     if (mesh_segment && g_mesh_gpu.state == O2N_MNG_SEALED &&
         !o2n_mng_submitted(&g_mesh_gpu, q->q, !g_mesh_record_failed && mesh_errors == g_dk_errors && !dkQueueIsInErrorState(q->q)))
         { g_mesh_disabled = true; O2N_ERR("NVN mesh: uncertain submit; arena quarantined"); }
@@ -5556,7 +5687,7 @@ static void ring_submit(NvnQueueHost *q)
     if (!q->in_error && dkQueueIsInErrorState(q->q)) {
         __atomic_store_n(&q->in_error, 1, __ATOMIC_RELEASE);
     }
-    if (!error_logged && q->in_error) {
+    if (!error_logged && q->in_error && dkQueueIsInErrorState(q->q)) {
         error_logged = true;
         O2N_ERR("NVN: deko3d queue %u is in its error state (a GPU fault) at submit %lu; "
                 "%lu draws so far, %u deko3d errors",
@@ -5830,6 +5961,7 @@ static uint32_t queue_fini(uint32_t slot)
     QueueRing *r = &g_rings[slot - 1];
     if (q->q) {
         dkQueueWaitIdle(q->q);
+        raw_poll(q);
         /* A failed channel is seen at the next submit only; one that failed
            in the last submit before the close would go unlogged. The boot
            self-test's failed channel was followed by a hung boot every time
@@ -5856,6 +5988,7 @@ static uint32_t queue_fini(uint32_t slot)
         r->prog = NULL;
         r->prog_cpu = NULL;
     }
+    o2n_raw_destroy_idle(&r->raw);
     queue_block_free(&r->clr);
     queue_block_free(&r->stg);
     queue_block_free(&r->bsrc);
@@ -6585,6 +6718,14 @@ static void emit_bindings_impl(DkCmdBuf cb, NvnReplayState *rs, bool compute, ui
         }
         for (uint32_t k = 0; k < s->nsbuf; k++) {
             uint32_t slot = s->sbuf[k].slot;
+            if (s->raw_window && slot >= O2N_PACK_SBUF_POOLS) {
+                /* load_shader checked every pair. Only raw_prepare can reach
+                   this path, on a regular queue with a live snapshot. */
+                uint32_t b = s->sbuf[k].binding;
+                bind_sbuf(cb, want, st, b, g_rings[qi].raw.bind[slot - O2N_PACK_SBUF_POOLS]);
+                clear_ssbo &= ~(1u << b);
+                continue;
+            }
             /* A uniform buffer read through global memory (nvn_pack.h
                O2N_PACK_SBUF_FROM_UBO), bound as a storage buffer. */
             bool from_ubo = slot != O2N_SBUF_NONE && (slot & ~15u) == O2N_PACK_SBUF_FROM_UBO;
@@ -7166,6 +7307,10 @@ static bool draw_ready(NvnQueueHost *q)
     }
     if ((q->rs.mesh_restore.shaders & O2N_MR_GFX ||
          o2n_mr_restart_needed(&q->rs.mesh_restore)) && !mesh_restore_graphics(q)) {
+        q->skipped_draws++;
+        return false;
+    }
+    if (!raw_prepare(q, stage_shader(&q->rs, DkStage_Vertex))) {
         q->skipped_draws++;
         return false;
     }
@@ -12813,7 +12958,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         if (c0_cs_groups(rs, cs, r->words)) {
             rs->dirty |= NVN_DIRTY_COMPUTE;
         }
-        if (!mesh_restore_compute(q, cs)) {
+        if (!raw_prepare(q, cs) || !mesh_restore_compute(q, cs)) {
             q->skipped_draws++;
             break;
         }
@@ -13158,7 +13303,7 @@ static inline __attribute__((always_inline)) void replay_rec(void *ctx, uint32_t
         if (c0_cs_groups(rs, cs, NULL)) {
             rs->dirty |= NVN_DIRTY_COMPUTE;
         }
-        if (!mesh_restore_compute(q, cs)) {
+        if (!raw_prepare(q, cs) || !mesh_restore_compute(q, cs)) {
             q->skipped_draws++;
             break;
         }

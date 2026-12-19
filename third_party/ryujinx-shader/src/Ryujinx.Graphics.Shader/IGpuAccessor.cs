@@ -260,6 +260,15 @@ namespace Ryujinx.Graphics.Shader
         }
 
         /// <summary>
+        /// Ounce2NX-MKW: enable the bounded two-SSBO address space and mandatory
+        /// fault word for otherwise untraceable global loads and stores.
+        /// </summary>
+        bool QueryHostRawWindow()
+        {
+            return false;
+        }
+
+        /// <summary>
         /// Ounce2NX: queries whether the host never draws at a scaled resolution (every render scale in the support buffer is
         /// always 1). The shaders then get no resolution-scaling code: texel fetch coordinates and texture sizes are not
         /// passed through TexelFetchScale and TextureSizeUnscale, and the fragment coordinate is not divided by the scale.

@@ -28,6 +28,10 @@ The code changes are listed below.
 
 Marked `Ounce2NX:` in the code.
 
+- `Instructions/InstEmitAmpereMem.cs` and
+  `Translation/Optimizations/BindlessElimination.cs` keep a TEX handle at
+  a fixed game UBO offset as a GPU load on bindless GLSL hosts. The low
+  20 and high 12 bits index the bound texture and sampler pools.
 - `CodeGen/Glsl/Instructions/InstGen.cs`: a negation is written in
   parentheses. Its node adds none and neither does its parent, so
   `x * -(y)` came out as `x * 0 - y` and a ternary source as
@@ -162,6 +166,16 @@ Marked `Ounce2NX:` in the code.
   had such accesses. The runtime's warning about unaligned buffers named
   shaders with known offsets only, which are right at any address, and is
   gone.
+- `Translation/Optimizations/GlobalToStorage.cs` and `IGpuAccessor.cs`:
+  the opt-in GLSL path for untraceable global pointers uses the two-window
+  design from the same paths in Ounce2NX `472bae88f3b8` (MIT). The local
+  ABI is intentionally distinct. Slot 255 reserves offsets 0 through 3 for
+  the sorted 8192-row map, the sticky fault word, and two storage buffers.
+  Both reads and writes report misses with an atomic OR of bit 0. A miss
+  performs no window access and returns zero for a read. The host must
+  check the fault word and reject a failed submission. Only aligned 32-bit
+  accesses are emitted, with independent checks per word of a wider load.
+  A raw subword access or atomic operation stops translation.
 - `StructuredIr/InstructionInfo.cs`: `TextureQuerySize` allows three
   signed integer operands. A bindless `TXQ` lowered to separate pool
   indices passes the texture index and sampler index before the mip level.
@@ -174,3 +188,19 @@ The shader translator front end, `tools/shaders/xlate/`, builds against
 these projects (`dotnet`, see [`docs/building.md`](../../docs/building.md)).
 It translates each Switch 2 shader to GLSL, which uam then compiles for the
 Switch 1's Maxwell GPU. Nothing here runs on the console.
+
+For a test build, pass `--host` to `o2n_shbuild.py` with a JSON file
+containing `{"QueryHostRawWindow":true}`. This requires a packer and runtime
+that support `raw_window_abi` 1. The setting defaults to false and does not
+apply to SPIR-V or diagnostic mesh bodies.
+
+Run `dotnet external/xlate/o2n_xlate.dll selftest` for the synthetic Ampere
+test. On Linux with EGL and OpenGL 4.3, run
+`python -I tests/shaders/verify_raw_window_gl.py` from the repository root.
+The latter dispatches the generated load and store helpers on synthetic
+tables. Its optional `--glsl <build>/glsl` compares them with helpers from
+the supplied build after normalizing variable names. Its optional
+`--table <file>` uses 262144 bytes of little-endian rows from the C mapper
+for the two ranges named `FIXTURE` in the script. These checks cover
+address translation and fault reporting. They do not exercise the
+original shader entry points or DKSH execution on Maxwell.

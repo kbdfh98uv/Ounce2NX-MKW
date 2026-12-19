@@ -90,6 +90,24 @@ class MenuShaders(unittest.TestCase):
         )
 
     @unittest.skipUnless(UAM.is_file(), "run after building o2n-uam")
+    def test_uniform_texture_emits_bindless_sample(self):
+        ops = self.compile_ops("""#version 450
+#extension GL_ARB_bindless_texture : require
+layout(binding=1, std140) uniform Data { vec4 words[2]; };
+layout(location=0) in vec2 uv;
+layout(location=0) out vec4 color;
+void main() {
+    uint handle = floatBitsToUint(words[1].x);
+    uint tex = handle & 0xfffffu;
+    uint samp = handle >> 20;
+    color = texture(sampler2D(uvec2(tex | (samp << 20), 0u)), uv);
+}
+""")
+        # Maxwell TEX.B and TEX encodings in the vendored Decoders/InstTable.cs.
+        self.assertEqual(sum(w >> 54 == 0x37A for w in ops), 1, "missing TEX.B")
+        self.assertFalse(any(w >> 59 == 0b11000 for w in ops), "static TEX")
+
+    @unittest.skipUnless(UAM.is_file(), "run after building o2n-uam")
     def test_maxwell_products_and_exit(self):
         self.assertEqual(
             subprocess.check_output([UAM, "--o2n-id"], text=True).strip(), source_id()

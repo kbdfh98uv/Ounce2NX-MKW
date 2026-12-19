@@ -411,7 +411,7 @@ MEMORY_KEYS = ("memory", "lazy_heap_mib", "lazy_chunk_kib")
 PACK_NAME = "shaders.pack"  # O2N_PACK_NAME in include/o2n/nvn_pack.h
 PACK_PART_FMT = "shaders.%d.pack"  # O2N_PACK_PART_FMT
 PACK_PARTS = 8  # O2N_PACK_PARTS
-PACK_MAGIC = b"O2NSHPK1"
+PACK_MAGICS = (b"O2NSHPK1", b"O2NSHPK2")  # tools/host/o2n_shpack.py
 SBUF_NAME = "shaders.sbuf"  # O2N_SBUF_NAME
 PACK_FIX_NAME = "shaders.fix.pack"  # O2N_PACK_FIX_NAME
 MOVIES_NAME = "movies.pack"  # O2N_ROVL_NAME
@@ -1456,7 +1456,7 @@ def pack_keys(path):
     """The keys in a shader pack's index (include/o2n/nvn_pack.h)."""
     with open(path, "rb") as f:
         head = f.read(16)
-        if len(head) < 16 or head[:8] != PACK_MAGIC:
+        if len(head) < 16 or head[:8] not in PACK_MAGICS:
             die("%s is not a shader pack (tools/host/o2n_shpack.py)" % path)
         count = struct.unpack_from("<I", head, 8)[0]
         index = f.read(16 * count)
@@ -1520,7 +1520,7 @@ def push_fix(card, prof, required, *, full=False):
             print("  removed stale %s" % PACK_FIX_NAME)
         return
     with open(src, "rb") as f:
-        if f.read(8) != PACK_MAGIC:
+        if f.read(8) not in PACK_MAGICS:
             die("%s is not a shader pack (tools/host/o2n_shpack.py)" % src)
     card.put(src, remote, full=full)
 
@@ -1747,7 +1747,7 @@ def push_pack(card, prof):
         check_mkw_pack_overrides(prof, {name.lower() for name in card.list(top)})
     for n, part in enumerate(parts):
         with open(part, "rb") as f:
-            if f.read(8) != PACK_MAGIC:
+            if f.read(8) not in PACK_MAGICS:
                 die("%s is not a shader pack (tools/host/o2n_shpack.py)" % part)
         name = PACK_NAME if n == 0 else PACK_PART_FMT % n
         card.put(part, "%s/games/%s/%s" % (ROOT, prof["folder"], name), full=full)

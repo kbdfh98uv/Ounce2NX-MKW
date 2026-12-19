@@ -523,6 +523,17 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     bindlessHandle = shuffleOp.GetSource(0);
                 }
 
+                // Ounce2NX: A fixed offset in a game UBO still names a live handle.
+                // Only c[2] has a static texture table in the pack. Let
+                // GenerateBindlessAccess index the pools using the original word.
+                if (texOp.Inst == Instruction.TextureSample && IsPooled(texOp) &&
+                    bindlessHandle.Type == OperandType.ConstantBuffer &&
+                    (uint)(bindlessHandle.GetCbufSlot() - Constants.NxFirstUniformSlot) < Constants.NxUniformSlots &&
+                    gpuAccessor.QueryHostBindlessPoolHandles() && gpuAccessor.QueryHostSupportsSeparateSampler())
+                {
+                    return false;
+                }
+
                 bindlessHandle = UniformHandleWord(Utils.FindLastOperation(bindlessHandle, block), resourceManager);
 
                 // Some instructions do not encode an accurate sampler type:

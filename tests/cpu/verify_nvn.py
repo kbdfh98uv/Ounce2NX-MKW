@@ -44,6 +44,21 @@ def offsets():
         "mode": "offsetof(struct stat, st_mode)",
         "regular": "S_IFREG",
     }
+    fields.update({
+        "top": "offsetof(NvnState, pools_top)",
+        "pools": "offsetof(NvnState, pools)",
+        "pool_size": "sizeof(NvnPoolHost)",
+        "range_size": "sizeof(NvnRange)",
+        "virtual": "NVN_POOL_VIRTUAL",
+        "shader_code": "NVN_POOL_SHADER_CODE",
+        "no_gpu": "NVN_POOL_GPU_NO_ACCESS",
+        "stride": "1u << NVN_RANGE_SHIFT",
+    })
+    for name in ("used", "cpu", "gpu", "mb", "size", "state", "flags", "ranges",
+                 "win", "nwin", "dropped", "gb_bytes", "cut_hi", "alias"):
+        fields["pool_" + name + "_at"] = f"offsetof(NvnPoolHost, {name})"
+    for name in ("gpu", "mb", "lo", "hi", "next"):
+        fields["range_" + name] = f"offsetof(NvnRange, {name})"
     code = (
         """
 #include <switch.h>
@@ -232,10 +247,63 @@ class Runtime:
             "PASS linked bind_program, 768 masks across graphics, compute and mixed fixtures"
         )
 
-    def pack(self, short=False):
+    def raw_map(self):
+        """Use the linked collector and sealer, including real NvnPoolHost layout."""
+        off = self.layout
+        write = self.cpu.mem_write
+        state = self.sym["g_nvn"]
+        pool = state + off["pools"]
+        table = 0x3000000
+        unit = off["stride"]
+        guest, gpu, other = 0x12fffff000, 0x500000000, 0x800000000
+        write(state + off["top"], struct.pack("<I", 1))
+
+        def init(**values):
+            write(table, bytes(0x41000))
+            write(pool, bytes(off["pool_size"]))
+            for key, value in dict(used=1, cpu=guest, size=2*unit, **values).items():
+                kind = "<I" if key in ("used", "state", "flags", "nwin", "alias") else "<Q"
+                write(pool + off["pool_" + key + "_at"], struct.pack(kind, value))
+
+        def rows(count):
+            assert not self.call("raw_collect", table)
+            if not count:
+                assert self.call("o2n_raw_seal", table)
+                return []
+            assert not self.call("o2n_raw_seal", table)
+            data = self.cpu.mem_read(table, 32 * (count + 2))
+            rr = list(struct.iter_unpack("<QQQQ", data))
+            assert rr[0] == (0, 0, 0, 0) and rr[-1][0] == (1 << 64) - 1
+            return [(lo, hi, (lo + delta) % (1 << 64)) for lo, hi, delta, _ in rr[1:-1]]
+
+        whole = dict(state=1, mb=1, gpu=gpu)
+        init(**whole)
+        assert rows(2) == [(gpu, gpu+2*unit, 0), (guest, guest+2*unit, 0)]
+        for name in ("virtual", "shader_code", "no_gpu"):
+            init(**whole, flags=off[name])
+            rows(0)
+        for name in ("alias", "dropped", "gb_bytes", "cut_hi"):
+            init(**whole, **{name: 1})
+            rows(0)
+        first, second = DEST, DEST + off["range_size"]
+        for addr, start, end, dst, nxt in ((first, 0, 2*unit, gpu, second),
+                                           (second, unit, 2*unit, other, 0)):
+            for key, value in dict(lo=start, hi=end, gpu=dst, mb=1, next=nxt).items():
+                write(addr + off["range_" + key], struct.pack("<Q", value))
+        init(ranges=first, win=DATA, nwin=2)
+        write(DATA, struct.pack("<QQ", first, second))
+        assert rows(4) == [(gpu, gpu+2*unit, 0), (other, other+unit, 1 << 32),
+                           (guest, guest+unit, 0), (guest+unit, guest+2*unit, 1 << 32)]
+        init(ranges=first, win=DATA, nwin=2)
+        write(DATA, struct.pack("<QQ", first, 0))
+        assert rows(3)[-1] == (guest, guest+unit, 0)
+        write(state + off["top"], bytes(4))
+        print("PASS linked raw mapper, whole and partial blocks, two windows and holes")
+
+    def pack(self, short=False, magic=b"O2NSHPK1"):
         n = 3893
         offset = 16 + 16 * n
-        header = struct.pack("<8sII", b"O2NSHPK1", n, 0)
+        header = struct.pack("<8sII", magic, n, 0)
         index = b"".join(
             struct.pack("<QII", i, offset + i * 3800, 3800) for i in range(n)
         )
@@ -276,4 +344,6 @@ if __name__ == "__main__":
     rt = Runtime(parser.parse_args().elf)
     rt.programs()
     rt.pack()
+    rt.pack(magic=b"O2NSHPK2")
     rt.pack(short=True)
+    rt.raw_map()

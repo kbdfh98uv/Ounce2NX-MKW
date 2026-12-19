@@ -117,13 +117,15 @@ def pack_inventory(path):
     fix = path.parent / "shaders.fix.pack"
     paths = ([fix] if fix.is_file() else []) + [parts[i] for i in present]
     entries = {}
+    raw_keys = set()
     declared = needed = 0
     for p in paths:
         size = p.stat().st_size
         with p.open("rb") as f:
             header = f.read(16)
-            if len(header) != 16 or header[:8] != shpack.MAGIC:
+            if len(header) != 16 or header[:8] not in shpack.PACK_MAGICS:
                 raise ValueError("invalid conventional pack header")
+            raw_part = False
             count, gfx = struct.unpack_from("<II", header, 8)
             declared = max(declared, gfx & ~shpack.PACK_SCRATCH_SET
                            if gfx & shpack.PACK_SCRATCH_SET else DEFAULT_SCRATCH)
@@ -146,6 +148,8 @@ def pack_inventory(path):
                         or sb > shpack.MAX_BUF or im > shpack.MAX_IMG
                         or max(tx, c2) > shpack.MAX_TEX):
                     raise ValueError("invalid conventional pack entry metadata")
+                f.seek(off + 8 + 2*(cb+tx+im))
+                storage = list(struct.iter_unpack("<BB", f.read(2*sb)))
                 f.seek(off + skip)
                 at = shpack.dksh_program_offset(f.read(24), n - skip)
                 if at is None:
@@ -154,15 +158,21 @@ def pack_inventory(path):
                 kind, scratch = struct.unpack("<I16xI", f.read(24))
                 if kind != shpack.DKSH_TYPE[STAGES[stage]]:
                     raise ValueError("DKSH stage differs from pack entry")
+                shpack.check_storage(STAGES[stage], storage, flags, scratch, header[:8])
+                raw_part |= bool(flags & shpack.PACK_RAW_WINDOW)
                 # Runtime searches the fix first and sizes the graphics
                 # queue using the maximum across *all* part headers.
                 name = f"{key:016x}"
                 if name not in entries:
                     entries[name] = STAGES[stage]
+                    if flags & shpack.PACK_RAW_WINDOW:
+                        raw_keys.add(key)
                     if STAGES[stage] != "cs":
                         needed = max(needed, scratch)
                     elif scratch > shpack.BIG_SCRATCH_MAX:
                         raise ValueError("compute scratch exceeds runtime capacity")
+            if (header[:8] == shpack.RAW_MAGIC) != raw_part:
+                raise ValueError("invalid raw window pack header")
             spans.sort()
             if any(a[1] > b[0] for a, b in zip(spans, spans[1:])):
                 raise ValueError("overlapping conventional pack entries")
@@ -180,9 +190,11 @@ def pack_inventory(path):
             if count > 16384 or table.stat().st_size != 16 + 48 * count:
                 raise ValueError("invalid shaders.sbuf length")
             last_key = -1
-            for key, n in struct.iter_unpack("<QB39x", f.read(count * 48)):
+            for key, n, pairs in struct.iter_unpack("<QB7x32s", f.read(count * 48)):
                 if key <= last_key or n > 16 or f"{key:016x}" not in entries:
                     raise ValueError("invalid or unrelated shaders.sbuf entry")
+                if key in raw_keys or any(slot in shpack.SBUF_RAW for slot in pairs[1:2*n:2]):
+                    raise ValueError("shaders.sbuf cannot override raw window bindings")
                 last_key = key
     return entries
 
