@@ -12,6 +12,8 @@ from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'tools/shaders'))
+sys.path.insert(0, str(ROOT/'tests/shaders'))
+import verify_hmma_gl as verify
 import o2n_hmma_compact as c
 import o2n_shbuild as build
 
@@ -40,6 +42,10 @@ class Compact(unittest.TestCase):
             self.assertIn('a17=int(packHalf2x16(acc.zw))',out)
             with self.assertRaisesRegex(ValueError, 'scratch usage'):
                 c.rewrite(src+'\nuint unrelated=hmma_scratch[0];')
+            with self.assertRaisesRegex(ValueError, 'insufficient HMMA scratch'):
+                c.rewrite(src.replace('[1024]', '[256]'))
+            with self.assertRaisesRegex(ValueError, 'invalid workgroup'):
+                c.rewrite(src.replace('x=128', 'x=127'))
             with self.assertRaisesRegex(ValueError, 'exactly one'):
                 c.rewrite(src+'\n'+helper)
 
@@ -70,6 +76,67 @@ class Compact(unittest.TestCase):
                                for v,(r,col) in zip(acc,coords)]
                 self.assertEqual([half(v) for v in acc],[ref[r][col] for r,col in coords])
 
+    def test_binary_resource_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp)/'candidate.dksh'
+            data = bytearray(512)
+            struct.pack_into('<6I', data, 0, 0x48534b44, 24, 256, 256, 24, 1)
+
+            def write(x=128, regs=32, shared=8192, entry=0, pos=0, cb_size=0):
+                struct.pack_into('<14I', data, 24, 5, entry, regs, 0, cb_size, 2048,
+                                 x, 1, 1, shared, pos, 0, 2048, 1)
+                path.write_bytes(data)
+
+            write()
+            self.assertEqual(c.dksh_info(path, [128,1,1], 4096)['shared_bytes'], 8192)
+            with self.assertRaisesRegex(ValueError, 'workgroup'):
+                c.dksh_info(path, [64,2,1], 4096)
+            with self.assertRaisesRegex(ValueError, 'shared memory'):
+                c.dksh_info(path, [128,1,1], 4097)
+            for opts in [dict(x=127), dict(x=1024, regs=65, shared=32768),
+                         dict(x=288, regs=216, shared=12288),
+                         dict(shared=3840), dict(shared=49408), dict(entry=4),
+                         dict(pos=16), dict(cb_size=512), dict(shared=8200)]:
+                with self.subTest(opts=opts), self.assertRaises(ValueError):
+                    write(**opts)
+                    c.dksh_info(path)
+
+    def test_warp_guard(self):
+        src = ('void main()\n{\ntemp_1 = allInvocationsARB(true);\n'
+               'if (!temp_1)\n{\ntemp_2 = ' + verify.CALL + 'args);\n}\n}')
+        self.assertEqual(verify.checked_calls(src), 1)
+        for bad in [src.replace('>> 5', '>> 4'), src.replace('!temp_1', '!temp_2'),
+                    src.replace('if (', 'return;\nif ('),
+                    src.replace('if (', 'temp_1 = false;\nif (')]:
+            with self.assertRaises(ValueError):
+                verify.checked_calls(bad)
+
+    def test_compact_gl_with_cpu_oracle(self):
+        try:
+            gl = verify.GL()
+        except (OSError, RuntimeError) as e:
+            self.skipTest(str(e))
+        try:
+            signature = ', '.join('int a%d' % i for i in range(17)) + ', out int a17'
+            helper = 'int dmsh_hmma16816_f16(' + signature + ')\n' + c.BODY
+            args = verify.oracle(verify.matrices())
+            verify.execute(gl, helper, *args)
+            verify.tag_terms(gl, helper)
+            # A permutation of two terms preserves exact real arithmetic
+            # but violates the required FP32 accumulation order.
+            first, second = [line for line in c.BODY.splitlines() if 'acc=fma(' in line]
+            reordered = helper.replace(first+'\n'+second, second+'\n'+first)
+            with self.assertRaisesRegex(AssertionError, 'tile '):
+                verify.tag_terms(gl, reordered)
+            # Perturb only C scratch writes, then only accumulation. Both
+            # changes must be visible, even when stores do not affect D.
+            for bad in [helper.replace('=uint(a8);', '=uint(a9);'),
+                        helper.replace('al.x,al.x', 'ah.x,al.x')]:
+                with self.assertRaisesRegex(AssertionError, 'tile '):
+                    verify.execute(gl, bad, *args)
+        finally:
+            gl.close()
+
     def test_no_overwrite(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = pathlib.Path(tmp)/'existing.glsl'
@@ -84,6 +151,7 @@ class Compact(unittest.TestCase):
         overflow = ('error: the shader needs 141539 temporaries and 24 immediates; '
                     'TGSI indexes at most 65472 and 32767')
         jobs = [{'key': key, 'stage': 'ps' if i == 2 else 'cs'} for i, key in enumerate(keys)]
+        jobs[0].update(local=[128,1,1], shared=0)
         comp = {key: (1, overflow, 1, '') for key in keys}
         comp[keys[3]] = (1, overflow.replace('141539', '65472'), 1, '')
         comp[keys[4]] = (1, 'error: other compiler failure', 1, '')
@@ -110,7 +178,8 @@ class Compact(unittest.TestCase):
                 self.assertEqual(cap, 64)
                 data = bytearray(512)
                 struct.pack_into('<6I', data, 0, 0x48534b44, 24, 256, 256, 24, 1)
-                struct.pack_into('<10I', data, 24, 5, 0, 32, 0, 0, 0, 128, 1, 1, 4096)
+                struct.pack_into('<14I', data, 24, 5, 0, 32, 0, 0, 2048, 128, 1, 1,
+                                 4096, 0, 0, 2048, 1)
                 pathlib.Path(dst).write_bytes(data)
                 return 0, ''
 
@@ -134,6 +203,28 @@ class Compact(unittest.TestCase):
             self.assertEqual(list(out.glob('*.dksh')), [candidate])
             self.assertEqual(shaders[keys[0]]['module_sha256'],
                              hashlib.sha256(candidate.read_bytes()).hexdigest())
+
+            # Re-derive metadata on cache hits. Even a re-hashed module
+            # must still pass the resource checks against the current job.
+            record = shaders[keys[0]]
+            record['registers'] = 999
+            (out/'candidates.json').write_text(json.dumps(report))
+            with patch.object(c, 'REFERENCE', hashlib.sha256(helper.encode()).hexdigest()), \
+                    patch.object(build.Compiler, 'run', side_effect=uam) as retries:
+                self.assertEqual(build.retry_hmma(opts, jobs[:1], comp), (1, 1))
+                retries.assert_not_called()
+                current = json.loads((out/'candidates.json').read_text())
+                self.assertEqual(current['shaders'][keys[0]]['registers'], 32)
+                bad = bytearray(candidate.read_bytes())
+                struct.pack_into('<I', bad, 24, 4)  # graphics stage
+                candidate.write_bytes(bad)
+                record['module_sha256'] = hashlib.sha256(bad).hexdigest()
+                (out/'candidates.json').write_text(json.dumps(report))
+                self.assertEqual(build.retry_hmma(opts, jobs[:1], comp), (1, 1))
+                retries.assert_called_once()
+                self.assertEqual(c.dksh_info(candidate)['registers'], 32)
+                jobs[0]['shared'] = 256  # same GLSL, changed guest control
+                self.assertEqual(build.retry_hmma(opts, jobs[:1], comp), (0, 1))
 
     def test_setarch_present_but_disallowed(self):
         with patch.object(build.shutil, 'which', return_value='/bin/setarch'), \

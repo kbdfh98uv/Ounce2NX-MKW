@@ -1359,7 +1359,7 @@ def retry_hmma(opts, jobs, comp):
         rc, error, *_ = comp.get(key, (0, ""))
         limit = TGSI_LIMIT.search(error)
         if job["stage"] == "cs" and rc > 0 and limit and int(limit[1]) > 65472:
-            eligible.append(key)
+            eligible.append(job)
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import o2n_hmma_compact as hmma
 
@@ -1379,7 +1379,9 @@ def retry_hmma(opts, jobs, comp):
                 digest.update(block)
         return digest.hexdigest()
 
-    def compile_one(key):
+    def compile_one(job):
+        key = job["key"]
+        local, shared = job.get("local"), job.get("shared", 0)
         try:
             data = read_glsl(opts, key)
             if data is None:
@@ -1395,8 +1397,17 @@ def retry_hmma(opts, jobs, comp):
         dst = os.path.join(out, name)
         old = previous.get(key)
         if isinstance(old, dict) and old.get("file") == name and nonempty(dst):
-            if old.get("module_sha256") == module_sha256(dst):
-                return key, old
+            # The JSON report is not a certificate. Check cached bytes against
+            # the current workgroup and shared-memory contract, just like a
+            # fresh build, and derive all fields again from the binary.
+            try:
+                digest = module_sha256(dst)
+                if old.get("module_sha256") == digest:
+                    info = hmma.dksh_info(dst, local, shared)
+                    return key, dict(identity, status="candidate", file=name,
+                                     module_sha256=digest, **info)
+            except (OSError, ValueError):
+                pass  # Rebuild a broken or incompatible cache entry.
         with tempfile.TemporaryDirectory(dir=out) as tmp:
             src, module = os.path.join(tmp, key + ".glsl"), os.path.join(tmp, name)
             with open(src, "wb") as f:
@@ -1405,7 +1416,7 @@ def retry_hmma(opts, jobs, comp):
             if rc != 0:
                 return key, {"status": "compile_failed", "error": error[:2000]}
             try:
-                info = hmma.dksh_info(module)
+                info = hmma.dksh_info(module, local, shared)
             except (OSError, ValueError) as error:
                 return key, {"status": "invalid_dksh", "error": str(error)}
             digest = module_sha256(module)
