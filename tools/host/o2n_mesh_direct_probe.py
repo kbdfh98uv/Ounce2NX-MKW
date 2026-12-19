@@ -12,7 +12,7 @@ import struct
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT/'tools/shaders'), str(ROOT/'tests/shaders')]
+sys.path[:0] = [str(ROOT/'tools/host'), str(ROOT/'tools/shaders'), str(ROOT/'tests/shaders')]
 import o2n_mesh_pack as mp
 import o2n_mesh_real as real
 import o2n_mesh_real_pack as rp
@@ -81,6 +81,14 @@ def records(plan):
         raise ValueError('invalid mesh binding plan')
     return [struct.unpack_from('<4B2H',plan,i) for i in range(12,len(plan),8)]
 
+def direct_contract(info, contract):
+    # The shared input area may be reserved even for a direct stage.
+    return (not info['has_task'] and not contract['has_task'] and
+            contract['payload_stride'] == info['payload_bytes'] and
+            not {'payload', 'map', 'args'}.intersection(contract['bindings']) and
+            contract['vertices'] == 128 and contract['primitives'] == 64 and contract['topology'] == 3)
+
+
 def select(capture, translation):
     tr=real.load(translation/'translation.json')
     pairing=capture/'pairing.json'
@@ -106,7 +114,7 @@ def select(capture, translation):
             raise ValueError('pixel capture identity mismatch')
         src,contract,plan,c1=mp.checked_wrapper(mesh,capture/'mesh',translation/'mesh-glsl',translation/'wrapped',rows)
         info=isbe.layout(ctl,code)
-        if info['has_task'] or contract['payload_stride'] or contract['vertices']!=128 or contract['primitives']!=64 or contract['topology']!=3:
+        if not direct_contract(info, contract):
             raise ValueError(name+': unexpected direct contract')
         yield name,dict(mesh=mesh,pixel=pixel,layout=info,contract=contract,bindings=records(plan),
                         reflection=ref,pixel_reflection=pref,mesh_body=glsl.read_text(),
@@ -213,6 +221,10 @@ def probe(gl,entry,c1):
             try:
                 a=run_case(gl,normal,entry,c1,n,change)
                 row['normal']=a
+                # A narrow host subgroup can give identical instrumented and
+                # normal results while processing only a fraction of the lanes.
+                if change is None and a['count'] != 2*n:
+                    raise ValueError(f"expected {2*n} triangles, got {a['count']}; check host subgroup width")
                 b=run_case(gl,tapped,entry,c1,n,change,slot)
                 row['instrumented']=b
                 row['instrumentation_preserves_output']=all(a[k]==b[k] for k in a)
