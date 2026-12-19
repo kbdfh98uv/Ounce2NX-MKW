@@ -1,18 +1,59 @@
-# Windows-native integration — MKW 1.8.0
+# Windows-native host tools — MKW 1.8.0 (917504)
 
-This branch starts from `main` and **must preserve** the existing first-through-ninth physical boot fixes and the tenth-boot candidate. Do not replace `src/runtime`, `src/game`, `games/mario-kart-world`, or the existing MKW test suite with files from the Windows fork.
+The source branch is based on MKW main at 7ac1d81. The donor is the MIT
+snapshot Ounce2NX-windows-native-support.zip, SHA-256
+18f49595232b8d1630e7326636e088949df6a155dc254595700ca4147492ac9e
+(Ounce2NX contributors; original LICENSE retained). Its host portability
+changes were selectively merged into the current MKW files, not applied as
+a source-tree replacement. No runtime, guest module, game profile, cave,
+shader translator semantics or existing MKW tests were replaced.
 
-## Boundary
+- Windows host builder, native x64 NSP tools, uam, MTP/WPD helper, desktop
+  GUI and relocatable distribution; Python and .NET runtime in the bundle.
+- Existing FTP, directory SD and guarded MKW staging/verification preserved.
+- Windows workflow builds ARM64 on a separate devkitPro runner, then uses
+  that same commit on Windows for the PE tools and portable ZIP. No WSL
+  or installed Python is required on the user's Windows machine.
+- The portable checkout includes a source-commit marker and the checked
+  runtime receipt under checkout/build/mkw-runtime. This tests consistency,
+  not authenticity of a third-party archive.
 
-The Windows fork supplies host-side build, packaging, GUI and portable-distribution tooling. Its workflow still builds the ARM64 Switch runtime on a Linux CI runner. Windows-native *host tools* do not imply that the Switch ARM64 runtime can be built locally on Windows without devkitPro or other cross-build dependencies.
+## Verification performed before publishing
 
-## Integration gates
+Python compilation and 23 compatibility tests (including synthetic MTP and
+portable receipt checks), 5 MKW candidate tests and 25 guarded first-boot
+tests pass on the Linux host using verified repository blobs. The original
+profile generates 19 patches and 195 cave words, with SHA-256
+0149bae8254144cbad5db2dab4a016d7fc5d5eef496d4e62b7fc9ac61363a527.
+These are host simulations, not proof of Windows PE compilation or a
+real Switch boot. The GitHub Actions run is the binary release gate.
+Do not install unverified output; no new physical boot has been performed.
 
-1. Port Windows-only host tools selectively, retaining the MKW-specific `mkw-first-boot`, `mkw_first_boot.py`, `sdftp.py` and 917504 profile.
-2. Verify that Windows path handling and tool discovery work without WSL.
-3. Build the ARM64 runtime from this branch, not from the donor fork, and pair the runtime with the same-commit `game.ini`.
-4. Validate the portable bundle in a clean Windows runner.
-5. Confirm the resulting runtime and profile retain all 19 tenth-boot patches, including 11 worker hooks and the 195-word cave; reject the retired global-core hook.
-6. Only then stage the new NSP and INI. Do not delete packed RomFS parts, shaders or save data.
+## Windows handoff (only after the CI artifact passes)
 
-**Status:** branch created; host-tool integration and Windows runtime/bundle validation not yet completed. No tenth physical boot has been performed.
+Download the artifact named mkw-917504-windows-portable from the branch's
+windows-ci run, unzip it and then extract Ounce2NX-windows-x86_64.zip.
+Open PowerShell in the latter extracted folder. The desktop executable is
+Ounce2NX.exe. For MKW use the guarded commands instead of starting a new
+game profile or using generic push-game:
+
+~~~powershell
+cd checkout
+$py = "..\python\python.exe"
+notepad games\mario-kart-world\local.ini
+& $py -I -X utf8 scripts\mkw_first_boot.py --deep --bundle build\mkw-runtime
+& $py -I -X utf8 scripts\pack-game.py pack games\mario-kart-world
+& $py -I -X utf8 scripts\mkw_first_boot.py --deep --bundle build\mkw-runtime --installer
+~~~
+
+Set the existing local ExeFS and optional shader pack paths in local.ini;
+the sibling RomFS must match 1.8.0. The packer uses the owner's local
+console keyset (O2N_KEYS); do not share it. Use the existing packed RomFS
+directory and the guarded SD transfer commands documented in the MKW
+profile README, replacing python3 with the bundled interpreter and make
+with the explicit preflight/pack commands above. For direct SD access use
+the SD drive root as --via; USB uses --via usb and FTP uses --via ftp.
+Use check-mkw-first-boot to verify the files on the SD before booting.
+Keep the existing title ID and save data. Do not use generic push-game for
+the guarded tenth experiment. The graphics inventory is still incomplete;
+this release does not certify a visible game frame.

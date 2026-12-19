@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import pathlib
+import re
 import struct
 import subprocess
 import sys
@@ -74,10 +75,17 @@ def check_bundle(directory, installer=None):
         remaining.remove(name)
     if remaining or hashes["game.ini"] != identity.REVIEWED["game_ini_sha256"]:
         raise ValueError("incomplete bundle or wrong reference game.ini")
-    revision = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
-                              capture_output=True, text=True)
+    # A portable source archive has no .git and does not require Git on Windows.
+    # The build writes its source commit after verifying the same-commit runtime.
+    # This is a consistency check, not authentication of an untrusted archive.
+    if (ROOT / ".git").exists():
+        revision = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+                                  capture_output=True, text=True)
+        checkout_commit = revision.stdout.strip() if revision.returncode == 0 else ""
+    else:
+        checkout_commit = (ROOT / ".o2n-portable-commit").read_text(encoding="ascii").strip()
     commit = (directory / "COMMIT").read_text(encoding="ascii").strip()
-    if revision.returncode or not commit or commit != revision.stdout.strip():
+    if not re.fullmatch(r"[0-9a-f]{40}", commit) or commit != checkout_commit:
         raise ValueError("runtime bundle COMMIT differs from the checkout")
     compiler = (directory / "UAM_ID").read_text(encoding="ascii").strip()
     if compiler != compiler_report(None, 0)["latest_uam_id"]:

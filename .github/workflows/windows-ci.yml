@@ -1,0 +1,109 @@
+name: windows-ci
+
+on:
+  push:
+    branches: [windows-native-support]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.head_ref || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: python3 -m pip install -r tools/shaders/requirements.txt -r games/mario-kart-world/tools/requirements.txt unicorn==2.1.4
+      - run: |
+          make check-public
+          python3 -m unittest discover -s tests -p 'test_win*.py' -v
+          python3 -m unittest discover -s tests/profile -p 'test_*.py' -v
+          python3 tests/shaders/test_ndsr.py
+          python3 tests/shaders/test_shpack_push.py
+          python3 tests/romfs/test_packed.py
+          python3 tests/romfs/test_transfer.py
+  switch:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    container: devkitpro/devkita64:latest
+    steps:
+      - name: Host tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git make cmake ninja-build patch ca-certificates \
+            g++ meson python3-mako python3-venv bison flex
+          need=""
+          for p in deko3d uam; do dkp-pacman -Q "$p" >/dev/null 2>&1 || need="$need $p"; done
+          if [ -n "$need" ]; then dkp-pacman -Sy --noconfirm $need; fi
+      - uses: actions/checkout@v7
+      - name: Build Switch runtime
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          ./scripts/fetch-borealis.sh
+          ./scripts/build-shader-tools.sh --uam-only
+          make check-public
+          make check-cave
+          make app
+          test -f build/o2n-game.elf
+          if grep -aq "built without Ounce2NX's uam" build/o2n-game.elf; then
+            echo "the runtime was built without Ounce2NX's uam" >&2
+            exit 1
+          fi
+          python3 -I scripts/collect-licenses.py --check-runtime-map app/build/game/o2n-game.map
+      - name: Collect Switch artifacts
+        run: |
+          mkdir -p out/build/mkw-runtime
+          cp build/o2n-game.nso build/Ounce2NX.nro out/build/
+          cp build/o2n-game.nso build/o2n-game.npdm out/build/mkw-runtime/
+          python3 -I scripts/sdftp.py write-ini games/mario-kart-world out/build/mkw-runtime/game.ini
+          git rev-parse HEAD > out/build/mkw-runtime/COMMIT
+          external/bin/o2n-uam --o2n-id > out/build/mkw-runtime/UAM_ID
+          dkp-pacman -Q devkitA64 libnx deko3d switch-tools > out/build/mkw-runtime/TOOLCHAIN
+          (cd out/build/mkw-runtime && sha256sum o2n-game.nso o2n-game.npdm game.ini COMMIT TOOLCHAIN UAM_ID > SHA256SUMS)
+          python3 -I -c 'import sys; sys.path.insert(0,"scripts"); import mkw_first_boot as m; m.check_recipe(m.PROFILE); print(m.check_bundle("out/build/mkw-runtime"))' 
+      - uses: actions/upload-artifact@v7
+        with:
+          name: switch
+          path: out/
+          if-no-files-found: error
+
+  windows:
+    needs: [host, switch]
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@v8
+        with:
+          name: switch
+          path: .
+      - name: Test Windows compatibility and MKW guards
+        run: |
+          python -m pip install -r tools/shaders/requirements.txt
+          python -m unittest discover -s tests -p 'test_win*.py' -v
+          python -m unittest discover -s tests/profile -p 'test_mkw_candidate.py' -v
+          python -m unittest discover -s tests/profile -p 'test_mkw_first_boot*.py' -v
+      - name: Build native Windows bundle
+        run: python scripts/build-windows.py --all --skip-switch-runtime
+      - name: Verify portable bundle
+        run: python scripts/test-win-bundle.py dist/Ounce2NX-windows-x86_64.zip --no-gui
+      - uses: actions/upload-artifact@v7
+        with:
+          name: mkw-917504-windows-portable
+          path: |
+            dist/Ounce2NX-windows-x86_64.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
