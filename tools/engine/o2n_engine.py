@@ -719,6 +719,7 @@ def game_info(folder):
         "has_local": os.path.isfile(os.path.join(d, profile_mod().LOCAL_NAME)),
         # What the chosen movie pack was made with, when the app made it.
         "movie_pack_made": movie_pack_made(local["movie_pack"]) if local["movie_pack"] else None,
+        "movie_export_only": folder == "mario-kart-world" and version == 917504,
         # A game whose patches name a module it loads at run time (nro0+...)
         # needs those modules next to its dump before its shaders can be
         # extracted.
@@ -1469,7 +1470,8 @@ def cmd_movies(args):
     """Re-encodes the game's movies larger than movie_size (local.ini,
     default 1280x720) or faster than movie_fps (default 30) with
     tools/host/o2n_movies.py into a movie pack, chosen as the game's
-    movie_pack. The options it was made with go next to it (.json)."""
+    movie_pack except for packed MKW, which exports a separate copy only.
+    The options it was made with go next to it (.json)."""
     if len(args) != 1:
         raise Failure("usage", "usage: movies <folder>")
     folder = args[0]
@@ -1490,6 +1492,11 @@ def cmd_movies(args):
     _exefs, romfs, _mods = dump_paths(info)
     work = os.path.join(job_dir(folder), "movies")
     out = movie_target(folder)
+    export_only = info.get("movie_export_only")
+    if export_only:
+        # Packed RomFS refuses a movie overlay. Never change local.ini,
+        # remove a previous pack or overwrite the standard loose-mode pack.
+        out = os.path.join(os.path.dirname(out), "offline-video", "movies.pack")
     os.makedirs(work, exist_ok=True)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     # The choice in local.ini (checked when the profile was read); the
@@ -1529,6 +1536,8 @@ def cmd_movies(args):
         raise Failure("movies_failed", "Re-encoding stopped: %s" % (first or "exit %d" % rc),
                       "The Activity page has its output.")
     if not total:
+        if export_only:
+            return dict(made, count=0, movies=found, pack=None)
         # Nothing to re-encode with these options: the app's own older pack
         # goes too (the next copy takes it off the card), so the game plays
         # its own movies. A pack chosen by hand stays.
@@ -1545,6 +1554,8 @@ def cmd_movies(args):
     with open(out + ".json.tmp", "w") as f:
         json.dump(made, f)
     os.replace(out + ".json.tmp", out + ".json")
+    if export_only:
+        return dict(made, count=total, movies=found, pack=None, exported=out)
     choose_pack(folder, "movie_pack", out)
     return dict(made, count=total, movies=found, pack=out)
 

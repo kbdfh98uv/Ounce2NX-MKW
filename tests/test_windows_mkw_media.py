@@ -58,6 +58,33 @@ class MovieFit(unittest.TestCase):
         self.assertEqual(Path(self.dst).stat().st_size, 962000)
 
 
+class PackedMovies(unittest.TestCase):
+    def test_export_leaves_boot_profile_untouched(self):
+        sys.path.insert(0, str(ROOT / "tools/engine"))
+        import o2n_engine as engine
+        name = "mario-kart-world"
+        self.assertTrue(engine.game_info(name)["movie_export_only"])
+        with tempfile.TemporaryDirectory() as tmp:
+            old = Path(tmp) / "movies.pack"
+            old.write_bytes(b"previous")
+            def run(argv, **kwargs):
+                Path(argv[argv.index("--pack") + 1]).write_bytes(b"export")
+                return mock.Mock(stdout=["o2n_movies: 1 WebM movies, 1 larger than 640x360"],
+                                 wait=lambda: 0)
+            with mock.patch.multiple(engine, pin_version=mock.Mock(), check_output=mock.Mock(),
+                                     dump_check=mock.Mock(return_value=(True, "")),
+                                     ffmpeg_check=mock.Mock(return_value=("ffmpeg", "")),
+                                     dump_paths=mock.Mock(return_value=("", tmp, [])),
+                                     job_dir=mock.Mock(return_value=tmp), emit=mock.Mock(),
+                                     movie_target=mock.Mock(return_value=str(old)),
+                                     choose_pack=mock.Mock(side_effect=AssertionError("activated"))), \
+                    mock.patch.object(engine.subprocess, "Popen", run):
+                result = engine.cmd_movies([name])
+            self.assertIsNone(result["pack"])
+            self.assertEqual(Path(result["exported"]).read_bytes(), b"export")
+            self.assertEqual(old.read_bytes(), b"previous")
+
+
 class ExperimentalNdsr(unittest.TestCase):
     def test_binds_module_and_key(self):
         a, b = "0" * 16, "1" * 16

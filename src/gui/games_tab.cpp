@@ -1388,7 +1388,12 @@ class GamesTab : public brls::Box
                           : mods && (*mods)["status"].str() != "done" ? "Needs the game's modules."
                           : !ffmpeg.empty() && ffmpeg != "ok"         ? "Needs ffmpeg with VP9 (Setup)."
                                                                       : "";
-        s.buttons[0]->setLabel(pack.empty() ? "Re-encode movies" : "Re-encode again");
+        bool offline = st["game"]["movie_export_only"].truthy();
+        s.buttons[0]->setLabel(offline ? "Export VP9 offline" :
+                               pack.empty() ? "Re-encode movies" : "Re-encode again");
+        if (s.buttons.size() > 1) {
+            enable(s.buttons[1], !busy && !pack.empty());
+        }
         enable(s.buttons[0], !busy && why.empty());
         if (!pack.empty()) {
             showPath = dirName(pack);
@@ -1408,6 +1413,12 @@ class GamesTab : public brls::Box
         noteColor = color::text2();
         bool own  = &t == &task(s.task); // the re-encode's result, not a saved choice's
         if (busy || failed) {
+        } else if (offline && !pack.empty()) {
+            note = "Movie pack selected. Use original movies for packed RomFS.";
+            noteColor = color::bad();
+        } else if (offline && own && t.ran && t.ok && t.result.has("exported")) {
+            showPath = dirName(t.result["exported"].str());
+            note = "Exported offline. Packed RomFS keeps the original movies.";
         } else if (!why.empty()) {
             note = why; // why the button waits, before an old stop
         } else if (stopped) {
@@ -1720,7 +1731,9 @@ class GamesTab : public brls::Box
         // the optional ones last. The row keeps the room of its cells, so
         // nothing below moves when a button shows or hides.
         bool nups   = id == "dump" && protocolMinor() >= 7;
-        int cells   = id == "nsp" || id == "shaders" ? 4
+        bool offlineMovies = id == "movies" && task("state:" + folder).result["game"]["movie_export_only"].truthy();
+        int cells   = offlineMovies ? 3
+                      : id == "nsp" || id == "shaders" ? 4
                       : id == "dump"                 ? (nups ? 3 : 1)
                       : id == "clocks"               ? 0
                                                      : 2;
@@ -1826,6 +1839,10 @@ class GamesTab : public brls::Box
             addButton(s, "Re-encode movies", Kind::Secondary, [folder] {
                 startTask("movies:" + folder, { "movies", folder }, thenRefresh(folder));
             });
+            if (offlineMovies) {
+                addButton(s, "Use original movies", Kind::Secondary,
+                          [folder] { setLocal(folder, "movie_pack", ""); });
+            }
             s.task = "movies:" + folder;
         } else if (id == "copy") {
             addButton(s, "Copy what changed", Kind::Primary, [this, folder] {
@@ -1876,7 +1893,7 @@ class GamesTab : public brls::Box
         } else if (s.id == "shaders") {
             paths = { "shader_pack" };
         } else if (s.id == "movies") {
-            paths = { "movie_size", "movie_fps" };
+            paths = { "movie_size", "movie_fps", "movie_pack" };
         }
         // A choice (the movie pack's) shows only a failed save: saving one
         // is no work to show.
@@ -2043,6 +2060,10 @@ class GamesTab : public brls::Box
         } else if (s.id == "movies") {
             done  = !local["movie_pack"].str().empty();
             ready = fillMovies(s, st, t, busy, failed, stopped, note, noteColor, showPath);
+            if (st["game"]["movie_export_only"].truthy()) {
+                done = !done;
+                detail = "Packed RomFS uses original movies. VP9 export is optional and stays on this PC.";
+            }
         } else if (step) {
             detail = tidy((*step)["detail"].str());
             if (s.id == "dump") {
