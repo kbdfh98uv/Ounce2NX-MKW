@@ -905,6 +905,20 @@ def build_bundle(out_dir):
             "%APPDATA% / %LOCALAPPDATA% / %TEMP%.\n"
         )
 
+    # Read-only check from the extracted portable, including paths with spaces.
+    with open(os.path.join(bundle, "Comprobar-MKW.cmd"), "w", encoding="ascii", newline="\r\n") as f:
+        f.write(r"""@echo off
+setlocal DisableDelayedExpansion
+pushd "%~dp0checkout" || exit /b 1
+"..\python\python.exe" -I -X utf8 scripts\mkw_first_boot.py --deep --bundle build\mkw-runtime
+set "rc=%errorlevel%"
+popd
+if not "%rc%"=="0" echo Revisar el error antes de preparar la tarjeta.
+echo Este control no instala nada ni certifica la salida de video.
+if /i not "%~1"=="--no-pause" pause
+exit /b %rc%
+""")
+
     # 5. Compress portable zip and update SHA256SUMS.
     zip_name = "Ounce2NX-windows-x86_64.zip"
     zip_path = os.path.join(out_dir, zip_name)

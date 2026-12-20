@@ -1,6 +1,14 @@
 # Windows-native host tools — MKW 1.8.0 (917504)
 
-The source branch is based on MKW main at 7ac1d81. The donor is the MIT
+## Portable para el décimo arranque experimental
+
+La rama incorpora main hasta 691b3e3. Extraer el ZIP en una carpeta nueva y conservar la instalación anterior y sus copias de seguridad. Abrir Ounce2NX.exe, seleccionar el perfil existente de Mario Kart World y elegir la carpeta del juego, base o exefs. Si hay varias copias válidas, elegir directamente el exefs deseado. El nombre base o el número del directorio no deciden la versión. El selector usa los cinco identificadores de los módulos y el programa de main.npdm. Si falta la tabla de tamaños en un directorio System/Resource poblado se muestra un aviso. Una tabla de otra versión sin la de 1.8.0 sigue siendo incompatible.
+
+Después de seleccionar el juego, ejecutar Comprobar-MKW.cmd. Comprueba los segmentos, parches y archivos del runtime sin escribir en la tarjeta. Una advertencia de cobertura incompleta implica que solo puede evaluarse la carga. El constructor de shaders para este perfil en Windows solicita las dos ventanas de GlobalMemory y guarda los candidatos HMMA por separado. Los 30 desbordes ordinarios siguen contando como fallos y el constructor comunica el error aunque deje un paquete parcial. No instalar ese paquete como si estuviera completo. Mesh sigue sin activarse. El paquete portable no contiene datos de Nintendo ni claves.
+
+## Original integration
+
+The original branch point was MKW main at 7ac1d81. The donor is the MIT
 snapshot Ounce2NX-windows-native-support.zip, SHA-256
 18f49595232b8d1630e7326636e088949df6a155dc254595700ca4147492ac9e
 (Ounce2NX contributors; original LICENSE retained). Its host portability

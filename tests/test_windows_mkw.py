@@ -46,3 +46,45 @@ class WindowsMkw(unittest.TestCase):
                 (root / ".o2n-portable-commit").write_text("b" * 40, encoding="ascii")
                 with self.assertRaisesRegex(ValueError, "COMMIT"):
                     boot.check_bundle(bundle)
+
+
+class MkwMergedDump(unittest.TestCase):
+    def setUp(self):
+        from test_mkw_identity import make_fixture
+        sys.path.insert(0, str(ROOT / "tools/engine"))
+        import o2n_engine
+        self.engine = o2n_engine
+        temp = tempfile.TemporaryDirectory(prefix="MKW con espacios ")
+        self.addCleanup(temp.cleanup)
+        self.root = pathlib.Path(temp.name)
+        _, self.exefs = make_fixture(self.root)
+        self.info = o2n_engine.game_info("mario-kart-world")
+
+    def test_merged_base_is_the_reviewed_update(self):
+        for path in (self.root, self.exefs.parent, self.exefs):
+            with self.subTest(path=path):
+                _, choices, _ = self.engine.scan_dump(self.info, str(path))
+                self.assertEqual(len(choices), 1)
+                self.assertTrue(choices[0]["ok"], choices)
+                self.assertEqual(choices[0]["version"], 917504)
+        with mock.patch.object(self.engine, 'cmd_set_local') as save:
+            result = self.engine.cmd_dump_root(["mario-kart-world", str(self.root)])
+            self.assertEqual(result["version"], 917504)
+            save.assert_called_once_with(["mario-kart-world", "exefs=" + str(self.exefs)])
+
+    def test_folder_version_is_advisory_but_code_is_required(self):
+        dest = self.root / "updates" / "655360"
+        dest.parent.mkdir()
+        self.exefs.parent.rename(dest)
+        self.assertTrue(self.engine.exefs_check(self.info, str(dest / "exefs"))[0])
+        (dest / "exefs" / "sdk").unlink()
+        ok, reason = self.engine.exefs_check(self.info, str(dest / "exefs"))
+        self.assertFalse(ok)
+        self.assertIn("sdk", reason)
+
+    def test_missing_marker_warns_and_conflicting_marker_fails(self):
+        resource = self.exefs.parent / "romfs" / "System" / "Resource"
+        next(resource.glob("ResourceSizeTable.*")).rename(resource / "other.bin")
+        self.assertTrue(self.engine.exefs_check(self.info, str(self.exefs))[0])
+        (resource / "ResourceSizeTable.Product.190.example").touch()
+        self.assertFalse(self.engine.exefs_check(self.info, str(self.exefs))[0])

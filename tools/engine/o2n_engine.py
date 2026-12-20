@@ -134,6 +134,7 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 import tempfile
 import time
 
@@ -820,6 +821,15 @@ def exefs_check(info, exefs, version=None):
                            (name, exefs, short[0], short[1]))
     if info is None:
         return True, exefs
+    if info.get("folder") == "mario-kart-world":
+        # A merged dump can live in base/ even when its code is an update.
+        identity = script("verify_mkw_identity", "verify_mkw_identity.py")
+        try:
+            identity.verify_profile_identity(Path(profile_dir(info["folder"])),
+                                             Path(exefs))
+        except (identity.IdentityError, OSError) as exc:
+            return False, str(exc)
+        return True, exefs
     m = re.search(r"[/\\]updates[/\\](\d+)[/\\]exefs[/\\]?$", exefs)
     if m and info["versions"] and int(m.group(1)) not in info["versions"]:
         return False, ("This dump is update %s; the profile is made for %s." %
@@ -895,6 +905,14 @@ def scan_dump(info, path):
     names (base, updates/<n> or their exefs; else None). A hand-made exefs
     elsewhere is its own one candidate (version None)."""
     p = os.path.abspath(os.path.expanduser(path)).rstrip("/\\") or path
+    mkw = info and info.get("folder") == "mario-kart-world"
+    if mkw:
+        # Prefer the explicitly selected pair over siblings with similar names.
+        own = p if os.path.isfile(os.path.join(p, "main.npdm")) else os.path.join(p, "exefs")
+        if os.path.isfile(os.path.join(own, "main.npdm")):
+            ok, detail = exefs_check(info, own)
+            return os.path.dirname(own), [dict(version=917504 if ok else None,
+                    exefs=own, ok=ok, detail=detail)], None
     if os.path.isfile(os.path.join(p, "main.npdm")) and not dump_root(p):
         ok, detail = exefs_check(info, p)
         return p, [{"version": None, "exefs": p, "ok": ok, "detail": detail}], None
@@ -931,7 +949,10 @@ def scan_dump(info, path):
         if not own and not (os.path.isfile(os.path.join(exefs, "main.npdm")) and
                             os.path.isdir(os.path.join(d, "romfs"))):
             continue
-        if sup and v not in sup:
+        if mkw:
+            ok, detail = exefs_check(info, exefs)
+            v = 917504 if ok else None
+        elif sup and v not in sup:
             ok, detail = False, "%s; the profile is made for %s." % (
                 version_name(v)[0].upper() + version_name(v)[1:], made_for(info))
         else:
@@ -972,6 +993,8 @@ def cmd_dump_root(args):
     root, cands, named = scan_dump(info, path)
     good = [c for c in cands if c["ok"]]
     pick = None
+    if info["folder"] == "mario-kart-world" and len(good) > 1:
+        raise Failure("several_versions", "Multiple matching MKW dumps. Choose an exefs folder directly.")
     if info["several_versions"] and named in info["versions"]:
         # A version's own folder picked: that version, or why not.
         c = next((c for c in cands if c["version"] == named), None)
@@ -2803,8 +2826,12 @@ def cmd_job_run(args):
         if found <= 0:
             raise Failure("no_shaders", "The extractor found no shaders in the dump.",
                           "It does not read this game's shader files yet.")
+        options = build_options()
+        if folder == "mario-kart-world" and os.name == "nt":
+            options += ["--host", os.path.join(profile_dir(folder), "windows-boot10.json"),
+                        "--hmma-candidates"]
         run_tool(folder, "build", [sys.executable, "-I", "-X", "utf8", build, "--profile",
-                                   profile_dir(folder), "--pack", pack] + build_options() +
+                                   profile_dir(folder), "--pack", pack] + options +
                  [extract_dir, build_dir])
         failed = 0
         try:

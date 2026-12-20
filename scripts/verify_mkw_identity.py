@@ -126,17 +126,22 @@ def verify_profile_identity(profile_dir: pathlib.Path, exefs: pathlib.Path) -> d
         raise IdentityError(f"matching RomFS directory is missing beside ExeFS: {romfs}")
     resource_dir = romfs / "System" / "Resource"
     try:
-        markers = sorted(
-            p.name for p in resource_dir.iterdir()
-            if p.is_file() and p.name.startswith(RESOURCE_MARKER_PREFIX)
-        )
+        names = [p.name for p in resource_dir.iterdir() if p.is_file()]
+        markers = sorted(n for n in names if n.casefold().startswith(RESOURCE_MARKER_PREFIX.casefold()))
     except OSError as exc:
         raise IdentityError(f"cannot inspect {resource_dir}: {exc}") from exc
-    if not markers:
+    # Some merged exports omit the size table. Require the real executable
+    # identity above and a populated resource directory. Never ignore an
+    # explicit table for a different update.
+    if not markers and (not names or any(n.casefold().startswith("resourcesizetable.product.")
+                                         for n in names)):
         raise IdentityError(
             f"RomFS has no {RESOURCE_MARKER_PREFIX}* marker under System/Resource"
         )
 
+    if not markers:
+        print("Warning: missing RomFS size table. MKW 1.8.0 identified from ExeFS only.",
+              file=sys.stderr)
     staff_roll = romfs / "Movie" / "StaffRoll_00.webm"
     return {
         "version": VERSION,
