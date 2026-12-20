@@ -507,11 +507,15 @@ class FirstBootTransfer(unittest.TestCase):
         import shutil
         from types import SimpleNamespace
         usage = shutil.disk_usage
-        with patch.object(shutil, "disk_usage", side_effect=lambda p: SimpleNamespace(free=0)
-                          if Path(p) == Path(self.card.root) else usage(p)):
-            with self.assertRaisesRegex(self.engine.Failure, "SD card needs"):
-                self.desktop()
-        self.assertFalse(self.top.exists())
+        # Windows TEMP may use an 8.3 alias. Match the queried directory
+        # itself, even when the engine has expanded the path to its long name.
+        for target, message in ((self.work, "PC work folder needs"), (self.card.root, "SD card needs")):
+            with self.subTest(target=message), patch.object(
+                    shutil, "disk_usage", side_effect=lambda p: SimpleNamespace(free=0)
+                    if Path(p).samefile(target) else usage(p)):
+                with self.assertRaisesRegex(self.engine.Failure, message):
+                    self.desktop()
+                self.assertFalse(self.top.exists())
         self.staging.mkdir(parents=True)
         (self.staging / "keep").write_bytes(b"unrelated")
         with self.assertRaisesRegex(self.engine.Failure, "Unexpected files"):
