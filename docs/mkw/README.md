@@ -1,8 +1,10 @@
 # Mario Kart World 1.8.0 development
 
+[Windows portable and packed SD transfer](windows-native-integration.md) covers setup, resuming an interrupted transfer, and the separately selected experimental 11,581-entry pack.
+
 ## Physical boot status
 
-[Combined shader inventory for 917504 (Spanish)](research/inventario-11581.md) records 11,551 packed keys out of 11,581 with the [experimental address map](research/shaders/ventanas-y-mesh.md). All 9,595 graphics combinations are present. The [30 NDSR candidates](research/shaders/ndsr-hmma-validation.md) remain separate, so the complete inventory check still fails. [JIS1](research/shaders/jis1-pool.md) retains its GPU texture lookup. Mesh replay remains disabled.
+[Combined shader inventory for 917504 (Spanish)](research/inventario-11581.md) records 11,551 packed keys out of 11,581 with the [experimental address map](research/shaders/ventanas-y-mesh.md). All 9,595 graphics combinations are present. The [30 NDSR candidates](research/shaders/ndsr-hmma-validation.md) remain separate in the default build. The opt-in pack covers this inventory but has no hardware validation. [JIS1](research/shaders/jis1-pool.md) retains its GPU texture lookup. Mesh replay remains disabled.
 
 [Upstream 0.1.5 review and test evidence (Spanish)](research/upstream-015.md) covers the partial merge, MKW's all-stage program mask, the linked ARM64 binder, pack reads and watchdog logging. The six logical lanes, three application CPUs and boot profile remain unchanged.
 

@@ -127,6 +127,32 @@ def main():
             fail("MKW runtime/profile receipt failed: " + r.stdout + r.stderr)
         print("  MKW:      same-commit runtime/profile receipt ok")
 
+        # Test the actual embedded interpreter and archived code on a mounted
+        # card fixture, including directory renames, spaces and a second run.
+        smoke = """
+import pathlib, sys
+root, fixture = map(pathlib.Path, sys.argv[1:])
+sys.path.insert(0, str(root / 'scripts'))
+import mkw_packed as packed, o2n_card
+source, sd = fixture / 'original romfs', fixture / 'test SD'
+source.mkdir()
+sd.mkdir()
+(source / 'file').write_bytes(bytes(4800))
+packed.image.PART = 1024
+update = '/switch/ounce2nx/games/mario-kart-world/updates/917504'
+card = o2n_card.LocalCard(str(sd))
+for reused in (False, True):
+    result = packed.publish(card, update, source, 917504, fixture / 'work', lambda *args: None)
+    if result['reused'] != reused or result['parts'] != 6:
+        raise RuntimeError(result)
+packed.image.verify(pathlib.Path(card.at(update)) / 'romfs/.o2n-packed', source=source)
+"""
+        r = subprocess.run([py, "-I", "-X", "utf8", "-c", smoke, co, work],
+                           env=iso_env, capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            fail("MKW packed transfer failed: " + r.stdout + r.stderr)
+        print("  MKW:      packed copy, reuse and readback ok")
+
         # Empty source, including spaces: fail closed without writing a pack.
         old = os.path.join(work, "previous portable")
         os.makedirs(old)

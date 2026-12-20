@@ -121,7 +121,8 @@ def inventory(root):
 
 class Writer:
     """A None destination hashes the canonical byte stream without storing another copy."""
-    def __init__(self, directory):
+    def __init__(self, directory, on_part=None):
+        self.on_part = on_part
         self.directory, self.pos, self.parts = directory, 0, []
         self.file = None
 
@@ -129,7 +130,7 @@ class Writer:
         view = memoryview(data)
         while view:
             if self.pos % PART == 0:
-                self.close()
+                self.finish_part()
                 if self.directory is not None:
                     self.file = (self.directory / str(len(self.parts))).open('xb')
                 self.parts.append({'size': 0, 'sha256': hashlib.sha256()})
@@ -146,13 +147,19 @@ class Writer:
             raise ValueError('bad image padding')
         self.write(bytes(offset - self.pos))
 
+    def finish_part(self):
+        if self.file is not None:
+            self.close()
+            if self.on_part:
+                self.on_part(len(self.parts) - 1, self.parts[-1]['sha256'].hexdigest())
+
     def close(self):
         if self.file is not None:
             self.file.close()
             self.file = None
 
 
-def emit(root, directory, version, replacements):
+def emit(root, directory, version, replacements, *, on_layout=None, on_part=None, progress=None):
     """Use the same layout, padding, payload order and part boundaries for build and audit."""
     dirs, files = inventory(root)
     replacements = replacements or {}
@@ -161,7 +168,10 @@ def emit(root, directory, version, replacements):
             raise ValueError('invalid RomFS replacement')
         files[key] = replacement.stat().st_size
     header, meta, extents, total = layout(dirs, files)
-    w = Writer(directory)
+    if on_layout:
+        on_layout(total)
+    w = Writer(directory, on_part)
+    report_at = 0
     try:
         w.write(header)
         w.pad(0x200)
@@ -175,6 +185,9 @@ def emit(root, directory, version, replacements):
                     if not data:
                         raise ValueError('source truncated: %r' % path)
                     w.write(data)
+                    if progress and w.pos >= report_at:
+                        progress(w.pos, total)
+                        report_at = w.pos + (16 << 20)
                     left -= len(data)
                 if f.read(1):
                     raise ValueError('source grew: %r' % path)
@@ -183,11 +196,19 @@ def emit(root, directory, version, replacements):
             w.write(table)
         if w.pos != total:
             raise ValueError('image size mismatch')
+        w.finish_part()
+        if progress:
+            progress(total, total)
         parts = [{'size': p['size'], 'sha256': p['sha256'].hexdigest()} for p in w.parts]
         return {'version': version, 'size': total, 'files': len(files),
                 'directories': len(dirs), 'parts': parts}
     finally:
         w.close()
+
+
+def ready_marker(manifest):
+    return struct.pack('<8sIIQ', b'O2NRFS01', manifest['version'],
+                       len(manifest['parts']), manifest['size'])
 
 
 def build(root, output, version, *, replacements=None):
@@ -202,8 +223,7 @@ def build(root, output, version, *, replacements=None):
     try:
         manifest = emit(root, tmp, version, replacements)
         (tmp / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
-        (tmp / 'ready').write_bytes(struct.pack('<8sIIQ', b'O2NRFS01', version,
-                                                len(manifest['parts']), manifest['size']))
+        (tmp / 'ready').write_bytes(ready_marker(manifest))
         tmp.rename(output)
     finally:
         if tmp.exists():
@@ -217,7 +237,7 @@ def verify(directory, *, source=None):
     parts = m['parts']
     if not 1 <= len(parts) <= 64 or sum(p['size'] for p in parts) != m['size']:
         raise ValueError('bad manifest')
-    if (directory / 'ready').read_bytes() != struct.pack('<8sIIQ', b'O2NRFS01', m['version'], len(parts), m['size']):
+    if (directory / 'ready').read_bytes() != ready_marker(m):
         raise ValueError('ready marker mismatch')
     for i, p in enumerate(parts):
         if not 0 < p['size'] <= PART or (i < len(parts)-1 and p['size'] != PART):

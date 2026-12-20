@@ -1600,6 +1600,19 @@ def mkw_first_boot_files(card, args, *, check_only):
                 "[--inventory <shaders.tsv>]")
     elif len(args) != 1 or bundle == "":
         die("usage: push-mkw-first-boot <packed RomFS directory> [--bundle <runtime directory>]")
+    return transfer_mkw(card, Path(args[0]).expanduser(), bundle, inventory, check_only)
+
+
+def desktop_mkw(card, work, progress):
+    """Both desktop copy buttons use this single, verified transaction."""
+    progress("Checking MKW 1.8.0, runtime and installer", 0, 0)
+    inventory = Path(work) / "extract" / "shaders.tsv"
+    bundle = Path(REPO) / "build" / "mkw-runtime"
+    return transfer_mkw(card, None, bundle, inventory if inventory.is_file() else None,
+                        False, work=work, progress=progress)
+
+
+def transfer_mkw(card, packed, bundle, inventory, check_only, *, work=None, progress=None):
     from mkw_first_boot import PROFILE, check_bundle, preflight
     from o2n_mesh_activate import NAME as mesh_receipt
     from verify_mkw_identity import EXPECTED_MODULE_IDS
@@ -1608,20 +1621,26 @@ def mkw_first_boot_files(card, args, *, check_only):
     prof = read_profile(profile)
     nsp, safe = nsp_of(profile)
     exefs = Path(local_path(prof, "exefs")).expanduser().resolve()
-    packed = Path(args[0]).expanduser()
+    desktop = work is not None
     version = prof["version"]
+    if desktop and not prof.get("shader_pack"):
+        die("MKW: select the verified shaders.pack with Choose a pack before copying.")
     extra_modules = set(MODULES) - EXPECTED_MODULE_IDS.keys() - {"main.npdm"}
     try:
         report = preflight(PROFILE, exefs, inventory=inventory, graphics=bool(inventory), deep=True)
         if bundle:
             report["bundle"] = check_bundle(bundle, nsp)
-        if inventory and not report["pack_uam_current"]:
+        if (inventory or desktop) and not report["pack_uam_current"]:
             raise ValueError("missing or stale shader compiler receipt for this runtime")
+        if desktop and not inventory and not report["matches_reviewed_inventory"]:
+            raise ValueError("selected pack differs from the reviewed 11,581 conventional shaders. "
+                             "Choose the complete NDSR pack or select the matching extraction work folder.")
         if extra_modules.intersection(path.name.lower() for path in exefs.iterdir()):
             raise ValueError("ExeFS contains modules outside the verified MKW 1.8.0 set")
         if read_romfs_hide(profile, prof):
             raise ValueError("packed RomFS cannot use romfs_hide")
-        names = verify_romfs_image(packed, version, source=exefs.parent / "romfs")
+        if not desktop:
+            names = verify_romfs_image(packed, version, source=exefs.parent / "romfs")
         folder, info = ini_text(profile, handheld_clocks="system")
         check_swap_targets(profile)
     except (OSError, ValueError, KeyError, TypeError, struct.error) as e:
@@ -1654,7 +1673,37 @@ def mkw_first_boot_files(card, args, *, check_only):
     if capture:
         print("Warning: video_capture is on. Recording can reserve 96 MiB of application memory.")
     installer = "%s/install/%s.nsp" % (ROOT, safe)
-    if check_only:
+    if not check_only:
+        if desktop:
+            import mkw_packed
+            packed_result = mkw_packed.publish(card, update, exefs.parent / "romfs", version, work, progress)
+            progress("Checking boot files and shaders", 0, 0)
+            # The source image can take minutes to stream. Do not send a
+            # different installer if the user rebuilt it during that time.
+            check_bundle(bundle, nsp)
+        else:
+            publish_verified_romfs_image(card, packed, names, update, reuse_existing=True)
+        park_updates(card, profile, prof)
+        push_exefs(card, str(exefs), folder, version)
+        if prof.get("shader_pack"):
+            push_pack(card, prof)
+        card.put_bytes(info, top + "/game.ini")
+        prepare_boot_settings(card, top + "/settings.ini", settings)
+        if desktop:
+            push_settings_app(card)
+        card.put(nsp, installer, full=True)
+        if not desktop:
+            print("MKW 1.8.0 first-boot files staged; install the experimental NSP and collect last.log.")
+            return
+        # A parked update now has its active name. Read back the same files
+        # and settings used by check-mkw-first-boot before recording success.
+        update = "%s/updates/%d" % (top, version)
+        game_names = {name.lower() for name in card.list(top)}
+        _, level, stop, _ = boot_settings(card.read(top + "/settings.ini"))
+        if not card.exists(update + "/romfs/.o2n-packed/ready"):
+            die("MKW check: active packed RomFS missing after staging")
+
+    if check_only or desktop:
         check_mkw_selection(card, top, version)
         if card.size(top + "/game.ini") != len(info) or card.read(top + "/game.ini") != info:
             die("MKW check: game.ini differs from the system-clock staging profile")
@@ -1664,7 +1713,8 @@ def mkw_first_boot_files(card, args, *, check_only):
         for name in (*EXPECTED_MODULE_IDS, "main.npdm"):
             compare_card_file(card, exefs / name, update + "/exefs/" + name)
         check_mkw_card_shaders(card, prof, top, game_names)
-        check_active_image(card, packed, names, update + "/romfs/.o2n-packed")
+        if check_only:
+            check_active_image(card, packed, names, update + "/romfs/.o2n-packed")
         for warning in report["warnings"]:
             print("Warning:", warning)
         print("MKW: active files and staged NSP match runtime %s, update %d." %
@@ -1672,20 +1722,16 @@ def mkw_first_boot_files(card, args, *, check_only):
         if report["graphics_inventory_covered"]:
             print("Covered %d supplied shader keys. Inventory completeness is unknown." %
                   report["inventory_keys"])
+        elif report["matches_reviewed_inventory"]:
+            print("Pack matches the reviewed conventional inventory. No hardware rendering claim.")
         else:
             print("Loader-only check. Shader coverage was not verified.")
-        print("Read-only check. Installed title, save data and hardware execution remain unverified.")
-        return
+        if check_only:
+            print("Read-only check. Installed title, save data and hardware execution remain unverified.")
+        else:
+            progress("Packed RomFS and boot files verified", 1, 1)
+            return packed_result
 
-    publish_verified_romfs_image(card, packed, names, update, reuse_existing=True)
-    park_updates(card, profile, prof)
-    push_exefs(card, str(exefs), folder, version)
-    if prof.get("shader_pack"):
-        push_pack(card, prof)
-    card.put_bytes(info, top + "/game.ini")
-    prepare_boot_settings(card, top + "/settings.ini", settings)
-    card.put(nsp, installer, full=True)
-    print("MKW 1.8.0 first-boot files staged; install the experimental NSP and collect last.log.")
 
 
 def compare_card_file(card, src, dest):

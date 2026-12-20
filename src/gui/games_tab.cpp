@@ -189,7 +189,7 @@ void copyChanged(const std::string& folder)
 void copyAll(const std::string& folder)
 {
     startTask("push:" + folder + ":game", { "push", folder, "game" }, [folder](const Task& t) {
-        if (t.ok) {
+        if (t.ok && !t.result.has("packed_romfs")) {
             startTask("push:" + folder + ":romfs", { "push", folder, "romfs" },
                       thenRefresh(folder));
         } else {
@@ -1954,6 +1954,11 @@ class GamesTab : public brls::Box
         const json::Value& g = task(copyKeys(open)[1]).result;
         bool chain = key == copyKeys(open)[2];
         std::string s = "Copied.";
+        if (r.has("packed_romfs")) {
+            const auto& image = r["packed_romfs"];
+            s = image["reused"].truthy() ? "Reused packed RomFS. " : "Copied packed RomFS. ";
+            s += std::to_string((int)image["parts"].num()) + " parts and boot files verified on SD.";
+        }
         if (r["reinstall"].truthy() || (chain && g["reinstall"].truthy())) {
             bool first = r["first_title"].truthy() || (chain && g["first_title"].truthy());
             s += " Install " + nsp + (first ? "" : " again") +
@@ -2048,6 +2053,16 @@ class GamesTab : public brls::Box
                 s.buttons[1]->setLabel("Copy to the console");
                 primary = isNow && !blocked ? 1 : -1;
             }
+            if (st["game"]["packed_romfs"].truthy()) {
+                s.buttons[0]->setLabel(copy.all ? "Recheck and update" : "Copy packed RomFS");
+                want[1] = false; // One operation verifies the full image even on retry.
+                bool readyToPack = canStart && stepDone(st, "shaders") && local["movie_pack"].str().empty();
+                enable(s.buttons[0], readyToPack && !card && !noConsole);
+                if (!noConsole) {
+                    detail = readyToPack ? "Copies the complete profile. Existing parts are checked with SHA-256. Keep the game closed."
+                                         : "Select the dump and shader pack, build the title and use original movies first.";
+                }
+            }
             if (t.ran && t.ok && !busy && !hidden) {
                 note = key.rfind("remove:", 0) == 0 ? removedText(t) : copiedText(key, nsp);
             }
@@ -2055,7 +2070,12 @@ class GamesTab : public brls::Box
             done          = true; // a choice is always in effect, the default too
             std::string v = shownChoice(open, "handheld_clocks", local["handheld_clocks"].str());
             if (clocks) {
-                clocks->setChosen(v == "memory_1600" ? 1 : v == "system" ? 2 : 0);
+                bool packed = st["game"]["packed_romfs"].truthy();
+                clocks->setEnabled(!packed);
+                clocks->setChosen(packed || v == "system" ? 2 : v == "memory_1600" ? 1 : 0);
+                if (packed) {
+                    detail = "This experimental boot profile uses system clocks.";
+                }
             }
         } else if (s.id == "movies") {
             done  = !local["movie_pack"].str().empty();

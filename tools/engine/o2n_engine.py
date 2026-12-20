@@ -720,6 +720,7 @@ def game_info(folder):
         # What the chosen movie pack was made with, when the app made it.
         "movie_pack_made": movie_pack_made(local["movie_pack"]) if local["movie_pack"] else None,
         "movie_export_only": folder == "mario-kart-world" and version == 917504,
+        "packed_romfs": folder == "mario-kart-world" and version == 917504,
         # A game whose patches name a module it loads at run time (nro0+...)
         # needs those modules next to its dump before its shaders can be
         # extracted.
@@ -2501,12 +2502,12 @@ def same_card(folder, cid):
     return True
 
 
-def game_ini_hash(folder):
+def game_ini_hash(folder, *, system=False):
     """The game.ini push would write now (sdftp.py ini_text), hashed."""
     sd = script("sdftp", "sdftp.py")
     try:
         with contextlib.redirect_stdout(io.StringIO()):
-            _, text = sd.ini_text(profile_dir(folder))
+            _, text = sd.ini_text(profile_dir(folder), handheld_clocks="system" if system else None)
     except BaseException:  # a profile it refuses: nothing to compare
         return None
     return hashlib.sha1(text).hexdigest()
@@ -2530,10 +2531,13 @@ def copy_now(info, folder):
     now = {
         "title": file_stamp(nsp_path(info)),
         "code": code,
-        "ini": game_ini_hash(folder),
+        "ini": game_ini_hash(folder, system=info.get("packed_romfs")),
         "romfs": romfs if have_dump and os.path.isdir(romfs) else None,
         "pack": None, "movies": None,
     }
+    if info.get("packed_romfs") and now["romfs"]:
+        # A previous loose copy or partial job must never satisfy this record.
+        now["romfs"] = ["O2NRFS01", info["version"], romfs]
     pack = os.path.expanduser(info["local"].get("shader_pack") or "")
     if pack and os.path.isfile(pack):
         pdir = os.path.dirname(os.path.abspath(pack))
@@ -2586,7 +2590,8 @@ def copy_state(info, folder, now=None):
             status = "changed"
         else:
             status = "copied"
-        parts.append({"id": pid, "title": COPY_TITLES[pid], "status": status,
+        label = "Packed RomFS" if pid == "romfs" and info.get("packed_romfs") else COPY_TITLES[pid]
+        parts.append({"id": pid, "title": label, "status": status,
                       "time": old.get("time") if isinstance(old, dict) else None})
     return parts
 
@@ -3063,6 +3068,10 @@ def reconcile_copied(sd, card, on_card, folders=None):
                 have.add("ini")
             if "shaders.pack" not in names:
                 have.discard("pack")
+        if folder == "mario-kart-world" and "romfs" in have:
+            if card.size("%s/games/%s/updates/917504/romfs/.o2n-packed/ready" %
+                         (sd.ROOT, folder)) != 24:
+                have.discard("romfs")
         gone = [p for p in COPY_PARTS if p in done and p not in have]
         if gone:
             drop_copied(folder, gone)
@@ -3367,12 +3376,70 @@ def cmd_remove_local(args):
     return {"removed": gone, "game": folder}
 
 
+def push_packed_mkw(info, via):
+    """One copy operation, including retries and readback of an existing SD."""
+    folder = info["folder"]
+    ok, why = dump_check(info)
+    if not ok:
+        raise Failure("no_dump", why, "Choose the MKW 1.8.0 dump.")
+    if not os.path.isfile(nsp_path(info)):
+        raise Failure("no_nsp", "Build the title in this portable before copying.")
+    if not info["local"].get("shader_pack"):
+        raise Failure("no_pack", "Select shaders.pack with Choose a pack before copying.")
+    now = copy_now(info, folder)
+    icon = title_icon(info)
+
+    def progress(text, done, total):
+        emit("progress", task="copy", done=done, total=total, unit="bytes" if total > 64 else "steps",
+             text=text)
+
+    def transfer(sd, card):
+        cid = read_card_id(sd, card)
+        old = read_copied(folder).get("title") if cid and record_is_cards(folder, cid) else None
+        # Invalidate a previous success even when the new check finds damage.
+        drop_copied(folder, ["romfs"])
+        sent = []
+        send = card.send
+
+        def counted(local, base, size, part, bar):
+            sent.append(part)
+            return send(local, base, size, part, bar)
+        card.send = counted
+        try:
+            result = sd.desktop_mkw(card, job_dir(folder), progress)
+        except PermissionError as exc:
+            raise Failure("access_denied", redact(str(exc)), "Check the SD write lock, free space "
+                          "and open files. Close the game before retrying.")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise Failure("packed_copy", redact(str(exc)), "Keep the SD contents. Retry after correcting the error.")
+        finally:
+            card.send = send
+        if copy_now(game_info(folder), folder) != now:
+            raise Failure("copy_changed", "Local selection changed while copying. Verify again.")
+        timestamp = int(time.time())
+        parts = {p: {"stamp": stamp, "time": timestamp} for p, stamp in now.items()
+                 if stamp is not None}
+        parts["title"]["icon"] = icon
+        parts["romfs"]["packed"] = result
+        save_copied(folder, parts, card_id(sd, card), None)
+        return {"game": folder, "pushed": ["game", "romfs"], "missing": [],
+                "packed_romfs": result, "reinstall": any("/install/" in p for p in sent),
+                "first_title": not old, "icon_changed": bool(old and old.get("icon") != icon),
+                "settings_app": any(p.endswith("/Ounce2NX.nro.part") for p in sent)}
+
+    return with_card(via, transfer)
+
+
 def cmd_push(args, via):
     if len(args) != 2 or (args[1] not in PUSH and args[1] != "changed"):
         raise Failure("usage", "usage: push <folder> <%s|changed>" % "|".join(PUSH))
     folder = args[0]
     d = profile_dir(folder)
     info = game_info(folder)
+    if folder == "mario-kart-world" and args[1] in ("changed", "game", "romfs"):
+        if not info["packed_romfs"] or REPO != OWN_REPO:
+            raise Failure("bad_profile", "Packed transfer requires the MKW 917504 portable checkout.")
+        return push_packed_mkw(info, via)
     before = read_copied(folder)
     # The title copied before its file was removed on the card.
     removed_title = read_copied_doc(folder).get("removed_title")

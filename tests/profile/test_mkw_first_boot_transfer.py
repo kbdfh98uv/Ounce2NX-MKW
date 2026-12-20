@@ -328,6 +328,197 @@ class FirstBootTransfer(unittest.TestCase):
         self.stage()
         self.assertTrue(self.installer.is_file())
 
+    def configure_desktop(self):
+        sys.path.insert(0, str(ROOT / "tools/engine"))
+        import o2n_engine as engine
+        import mkw_packed
+        from unittest.mock import Mock
+        self.engine = engine
+        self.folder = "mario-kart-world"
+        root = self.pk.parent
+        self.work = root / "Work with spaces"
+        (self.work / "extract").mkdir(parents=True)
+        (self.work / "extract/shaders.tsv").write_text(
+            "key\tstage\n0000000000000001\tvs\n0000000000000002\tps\n0000000000000003\tcs\n")
+        self.active = self.update / "romfs/.o2n-packed"
+        self.staging = self.update / "romfs-packed-staging"
+        build = root / "build"
+        build.mkdir()
+        self.bundle().rename(build / "mkw-runtime")
+        (build / "Ounce2NX.nro").write_bytes(b"app")
+        path = root / "shaders.pack"
+        pack(path, [(1, "vs"), (2, "ps"), (3, "cs")])
+        path.with_name("shaders.uam.json").write_text(json.dumps(
+            {"uam_id": boot.compiler_report(None, 0)["latest_uam_id"]}))
+        with (boot.PROFILE / "local.ini").open("a") as f:
+            f.write(f"shader_pack = {path}\n")
+        # A small multipart fixture, using the same PC writer and card protocol.
+        (self.exefs.parent / "romfs/Env").mkdir()
+        (self.exefs.parent / "romfs/Env/X25_217.bkls.zs").write_bytes(bytes(4800))
+        self.events = Mock()
+        for m in (patch.object(o2n_romfs_image, "PART", 1024),
+                  patch.object(engine, "profile_dir", return_value=str(boot.PROFILE)),
+                  patch.object(engine, "nsp_path", return_value=str(self.nsp)),
+                  patch.object(engine, "job_dir", return_value=str(self.work)),
+                  patch.object(engine, "emit", self.events),
+                  patch.object(engine, "REPO", str(root)), patch.object(engine, "OWN_REPO", str(root)),
+                  patch.object(sdftp, "REPO", str(root)),
+                  patch.dict(engine._MODULES, {"sdftp": sdftp}),
+                  patch.object(sdftp, "push_romfs", side_effect=AssertionError("loose RomFS")),
+                  patch.object(sdftp, "cmd_push_game", side_effect=AssertionError("unguarded push"))):
+            m.start()
+            self.addCleanup(m.stop)
+
+    def desktop(self, action="changed"):
+        return self.engine.cmd_push([self.folder, action], str(self.card.root))
+
+    def test_desktop_packed_buttons_reuse_and_loose_data(self):
+        self.configure_desktop()
+        loose = self.update / "romfs/Env/stopped.part"
+        loose.parent.mkdir(parents=True)
+        loose.write_bytes(b"earlier attempt")
+        self.engine.save_copied(self.folder, {"romfs": {
+            "stamp": str(self.exefs.parent / "romfs"), "time": 42}}, None)
+        state = self.engine.copy_state(self.engine.game_info(self.folder), self.folder)
+        self.assertEqual(next(p["status"] for p in state if p["id"] == "romfs"), "changed")
+        report = self.desktop()["packed_romfs"]
+        self.assertFalse(report["reused"])
+        self.assertEqual(report["parts"], 6)
+        self.assertFalse(self.staging.exists())
+        self.assertEqual(set(p.name for p in self.active.iterdir()),
+                         {"0", "1", "2", "3", "4", "5", "manifest.json", "ready"})
+        self.assertEqual(loose.read_bytes(), b"earlier attempt")
+        self.assertFalse(loose.with_name("X25_217.bkls.zs").exists())
+        o2n_romfs_image.verify(self.active, source=self.exefs.parent / "romfs")
+        self.assertIn("handheld_clocks = system", (self.game / "game.ini").read_text())
+        self.assertEqual(self.installer.read_bytes(), self.nsp.read_bytes())
+        self.assertTrue(all(p["status"] == "copied" for p in
+                            self.engine.copy_state(self.engine.game_info(self.folder), self.folder)))
+        with patch.object(o2n_card.LocalCard, "send", side_effect=AssertionError("rewrote files")):
+            for button in ("game", "romfs", "changed"):
+                self.assertTrue(self.desktop(button)["packed_romfs"]["reused"])
+        self.assertFalse(list(self.work.glob(".romfs-build-*")))
+
+    def test_desktop_interrupted_stage_resumes(self):
+        self.configure_desktop()
+        send = o2n_card.LocalCard.send
+        sent = []
+
+        def record(card, local, base, size, part, progress):
+            sent.append(part)
+            if part.endswith("/2.part") and not self.staging.joinpath("2.part").exists():
+                self.staging.joinpath("2.part").write_bytes(b"partial")
+                raise PermissionError("write interrupted")
+            return send(card, local, base, size, part, progress)
+
+        with patch.object(o2n_card.LocalCard, "send", record):
+            with self.assertRaisesRegex(self.engine.Failure, "write interrupted"):
+                self.desktop()
+            self.assertFalse(self.active.exists())
+            self.assertFalse(self.installer.exists())
+            self.assertFalse((self.staging / "ready").exists())
+            self.assertNotIn("romfs", self.engine.read_copied(self.folder))
+            self.assertFalse(list(self.work.glob(".romfs-build-*")))
+            sent.clear()
+            self.desktop()
+            self.assertTrue(sent[0].endswith("/2.part"))
+            self.assertFalse(self.staging.exists())
+            o2n_romfs_image.verify(self.active, source=self.exefs.parent / "romfs")
+
+    def test_desktop_source_changed_before_ready(self):
+        self.configure_desktop()
+        send = o2n_card.LocalCard.send
+
+        def replace_source(card, local, base, size, part, progress):
+            done = send(card, local, base, size, part, progress)
+            if part.endswith("/5.part"):
+                (self.exefs.parent / "romfs/Env/X25_217.bkls.zs").write_bytes(b"x" * 4800)
+            return done
+
+        with patch.object(o2n_card.LocalCard, "send", replace_source):
+            with self.assertRaisesRegex(self.engine.Failure, "changed during transfer"):
+                self.desktop()
+        self.assertFalse(self.active.exists())
+        self.assertFalse((self.staging / "ready").exists())
+        self.assertFalse(self.installer.exists())
+        self.desktop()
+        o2n_romfs_image.verify(self.active, source=self.exefs.parent / "romfs")
+
+    def test_desktop_relocated_pack_checks_reviewed_inventory(self):
+        self.configure_desktop()
+        (self.work / "extract/shaders.tsv").unlink()
+        with self.assertRaisesRegex(self.engine.Failure, "selected pack differs"):
+            self.desktop()
+        self.assertFalse(self.top.exists())
+        digest = boot.inventory_digest({"%016x" % k: s for k, s in [(3, "cs"), (1, "vs"), (2, "ps")]})
+        with patch.object(boot, "REVIEWED_INVENTORY_SHA256", digest):
+            self.assertEqual(self.desktop()["packed_romfs"]["parts"], 6)
+
+    def test_desktop_refuses_link_in_stage(self):
+        self.configure_desktop()
+        self.staging.mkdir(parents=True)
+        part = self.staging / "0.part"
+        try:
+            part.symlink_to(self.nsp)
+        except OSError:
+            self.skipTest("symlink creation unavailable")
+        before = self.nsp.read_bytes()
+        with self.assertRaisesRegex(self.engine.Failure, "Unsafe file"):
+            self.desktop()
+        self.assertEqual(self.nsp.read_bytes(), before)
+        self.assertFalse(self.active.exists())
+
+    def test_desktop_refuses_modified_active_image(self):
+        self.configure_desktop()
+        self.desktop()
+        self.installer.unlink()
+        data = self.active / "1"
+        data.write_bytes(b"x" * data.stat().st_size)
+        with self.assertRaisesRegex(self.engine.Failure, "SHA-256"):
+            self.desktop()
+        self.assertEqual(data.read_bytes()[0], ord("x"))
+        self.assertNotIn("romfs", self.engine.read_copied(self.folder))
+        self.assertFalse(self.installer.exists())
+
+    def test_desktop_readback_after_rename_and_no_false_success(self):
+        self.configure_desktop()
+        rename = o2n_card.LocalCard.rename
+
+        def damage(card, src, dst):
+            rename(card, src, dst)
+            if dst.endswith("/.o2n-packed"):
+                (self.active / "ready").unlink()
+
+        with patch.object(o2n_card.LocalCard, "rename", damage):
+            with self.assertRaisesRegex(self.engine.Failure, "metadata mismatch"):
+                self.desktop()
+        self.assertFalse(self.installer.exists())
+        self.assertNotIn("romfs", self.engine.read_copied(self.folder))
+
+    def test_desktop_preflight_and_capacity_stop_before_card_changes(self):
+        self.configure_desktop()
+        receipt = self.nsp.with_suffix(".nsp.json")
+        original = receipt.read_bytes()
+        receipt.write_text("{}")
+        with self.assertRaisesRegex(self.engine.Failure, "installer receipt"):
+            self.desktop()
+        self.assertFalse(self.top.exists())
+        receipt.write_bytes(original)
+        import shutil
+        from types import SimpleNamespace
+        usage = shutil.disk_usage
+        with patch.object(shutil, "disk_usage", side_effect=lambda p: SimpleNamespace(free=0)
+                          if Path(p) == Path(self.card.root) else usage(p)):
+            with self.assertRaisesRegex(self.engine.Failure, "SD card needs"):
+                self.desktop()
+        self.assertFalse(self.top.exists())
+        self.staging.mkdir(parents=True)
+        (self.staging / "keep").write_bytes(b"unrelated")
+        with self.assertRaisesRegex(self.engine.Failure, "Unexpected files"):
+            self.desktop()
+        self.assertEqual(list(self.staging.iterdir()), [self.staging / "keep"])
+        self.assertFalse(self.active.exists())
+
     def test_pack_rechecks_bytes_between_sampled_ranges(self):
         local = self.pk.parent / "shaders.pack"
         pack(local, [(1, "vs")])

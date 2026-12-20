@@ -207,6 +207,16 @@ def pack_inventory(path):
     return entries
 
 
+# MKW 917504, 11,581 conventional (key, stage) pairs from the reviewed
+# extraction. A relocated NDSR pack can be checked without the old work tree.
+REVIEWED_INVENTORY_SHA256 = "f68de49d31e40bd645565911cb691562cd9c51acec5ede7f79d54613479bb26e"
+
+
+def inventory_digest(entries):
+    canonical = "".join(f"{key}\t{entries[key]}\n" for key in sorted(entries))
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
 def expected_inventory(path):
     with pathlib.Path(path).open(encoding="utf-8", newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
@@ -301,6 +311,7 @@ def preflight(profile, exefs=None, inventory=None, graphics=False, deep=False):
                 pack_stages=counts, pack_entries=len(actual),
                 missing_by_stage=by_stage, **compiler_report(pack, len(actual)),
                 inventory_keys=len(expected), inventory_missing=len(missing),
+                matches_reviewed_inventory=inventory_digest(actual) == REVIEWED_INVENTORY_SHA256,
                 graphics_inventory_covered=bool(expected and not missing and has_graphics),
                 packed_romfs_verified=False, title_built=False,
                 hardware_boot_verified=False, runtime_mesh_activation=False)
@@ -331,8 +342,10 @@ def main():
         return 1
     print(json.dumps(report, indent=2))
     print("PASS host preflight only; no build/install/boot claim.")
-    if not report["graphics_inventory_covered"]:
-        print("Loader-only probe: missing/incomplete conventional shaders; no usable image expected.")
+    if report["matches_reviewed_inventory"] and not report["inventory_keys"]:
+        print("Pack matches the reviewed conventional inventory. Hardware rendering remains unverified.")
+    elif not report["graphics_inventory_covered"]:
+        print("Conventional shader coverage unverified. Check the selected pack and extraction inventory.")
     return 0
 
 

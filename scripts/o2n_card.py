@@ -746,6 +746,10 @@ class WinMtpCard(Card):
             return int(parts[1])
         return None
 
+    def is_dir(self, path):
+        p = mtp_run(["info", self.device_id, self.storage_id, self._p(path)], check=False)
+        return p.returncode == 0 and p.stdout.strip() == "dir 0"
+
     def room(self, size, what):
         free = shutil.disk_usage(self.tmpdir).free
         if free < size + (256 << 20):
