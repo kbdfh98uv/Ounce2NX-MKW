@@ -919,6 +919,20 @@ if /i not "%~1"=="--no-pause" pause
 exit /b %rc%
 """)
 
+    # Accept the previous portable as a drag-and-drop source. Never modify it.
+    with open(os.path.join(bundle, "Preparar-NDSR.cmd"), "w", encoding="ascii", newline="\r\n") as f:
+        f.write(r"""@echo off
+setlocal DisableDelayedExpansion
+set "source=%~f1"
+if not defined source set "source=%~dp0."
+pushd "%~dp0checkout" || exit /b 1
+"..\python\python.exe" -I -X utf8 games\mario-kart-world\tools\prepare_ndsr.py "%source%"
+set "rc=%errorlevel%"
+popd
+if /i not "%~2"=="--no-pause" pause
+exit /b %rc%
+""")
+
     # 5. Compress portable zip and update SHA256SUMS.
     zip_name = "Ounce2NX-windows-x86_64.zip"
     zip_path = os.path.join(out_dir, zip_name)

@@ -6,6 +6,23 @@ La rama incorpora main hasta 691b3e3. Extraer el ZIP en una carpeta nueva y cons
 
 Después de seleccionar el juego, ejecutar Comprobar-MKW.cmd. Comprueba los segmentos, parches y archivos del runtime sin escribir en la tarjeta. Una advertencia de cobertura incompleta implica que solo puede evaluarse la carga. El constructor de shaders para este perfil en Windows solicita las dos ventanas de GlobalMemory y guarda los candidatos HMMA por separado. Los 30 desbordes ordinarios siguen contando como fallos y el constructor comunica el error aunque deje un paquete parcial. No instalar ese paquete como si estuviera completo. Mesh sigue sin activarse. El paquete portable no contiene datos de Nintendo ni claves.
 
+## Recuperar una compilación parcial de la portable 4ad8592
+
+1. Cerrá Ounce2NX. Extraé los dos ZIP de la nueva portable en una carpeta nueva, por ejemplo `C:\O2N10`. Mantené la anterior con su carpeta `data`.
+2. Para comprobar los 30 candidatos NDSR sin recompilar todo, arrastrá la **carpeta anterior que contiene Ounce2NX.exe y data** sobre `Preparar-NDSR.cmd` de la nueva. Con doble clic lee la carpeta actual. El comando usa las rutas predeterminadas de trabajo y salida. Si personalizaste las rutas, ejecutá desde la carpeta nueva lo siguiente con tus rutas locales.
+
+~~~powershell
+.\python\python.exe -I -X utf8 .\checkout\games\mario-kart-world\tools\prepare_ndsr.py "D:\Portable anterior" --work "D:\Trabajo\mario-kart-world\917504" --pack "D:\Paquetes\mario-kart-world\917504\shaders.pack"
+~~~
+
+3. Si termina con éxito, imprime la ruta de una copia nueva en `NDSR\NDSR-experimental-...\shaders.pack`. Solo para una prueba experimental, se puede seleccionar esa copia con **Choose a pack**. El comando no modifica el paquete anterior, el perfil ni la SD. Ante un rechazo, conservá el mensaje y revisá `extract/summary.txt`, `build/failed.txt` y `build/hmma-candidates/candidates.json`. Repetir **Continue** con las mismas entradas no cambia el límite de TGSI.
+4. Para los videos, seleccioná el perfil existente y la carpeta del juego en la **nueva** portable. Usá **Re-encode movies**. Se requiere FFmpeg con libvpx-vp9 y ffprobe. Los videos que exceden el espacio original tienen hasta seis reintentos con menos bitrate y mayor CRF. La calidad puede bajar. Se conserva la resolución elegida, los tiempos y el audio. Si el resultado no cabe o falla la comprobación de lectura, no se publica el nuevo paquete.
+5. Usá `Comprobar-MKW.cmd` después de configurar el perfil. Este control por defecto comprueba la carga. La prueba de cobertura se ejecuta con `--graphics --inventory` y la ruta al `extract/shaders.tsv` de la extracción usada.
+
+El control de NDSR exige el mismo conjunto de 30 fallos TGSI de cómputo, los módulos DKSH y enlaces exactos revisados, el compilador del paquete y la cobertura del inventario convencional al releer la copia. Se guarda una única huella agregada de los 30 pares de clave y entrada, ordenados por clave. Un compilador de Windows que produzca bytes distintos queda fuera de esa comprobación. La prueba privada recuperó 11.551 entradas y añadió 30 en una copia local. Los 54 registros omitidos del inventario estudiado (30 Mesh, 24 Task) siguen sin traducción. No se ha probado la ejecución del paquete en GM20B.
+
+En una prueba sintética con VP9 y audio Opus a 30 fps, la conversión a 640 × 360 pasó de 170.583 a 55.033 bytes para un espacio de 59.135, con comprobación de paquetes y duración. Los datos del video del usuario solo permiten reproducir sus tamaños en una prueba de caché.
+
 ## Original integration
 
 The original branch point was MKW main at 7ac1d81. The donor is the MIT

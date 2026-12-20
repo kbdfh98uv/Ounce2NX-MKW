@@ -1810,6 +1810,14 @@ def main():
         if r:
             die("o2n_shpack.py failed (%d)" % r)
         write_uam_record(opts.pack, opts.tools)
+        # The desktop displays the final line on failure. The normalized
+        # error histogram above replaces every number with N.
+        missing = sum(tot.values()) - tot["ok"]
+        if missing:
+            message = "Partial pack written. %d shader(s) missing. See build/failed.txt." % missing
+            if hmma and hmma[1]:
+                message += " TGSI overflow: %d/%d experimental candidates compiled separately." % hmma
+            print(message, flush=True)
     # Everything written to the disk now: a machine that stops soon after
     # (WSL shutting down when its last program ends) would otherwise lose
     # the newest files and leave them empty.

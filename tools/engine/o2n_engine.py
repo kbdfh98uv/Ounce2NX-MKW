@@ -2386,7 +2386,7 @@ def pack_state(info, folder):
     this dump and these modules, or chosen by hand."""
     pack = os.path.expanduser(info["local"].get("shader_pack") or "")
     if not pack:
-        return False, "Not built yet.", 0
+        return False, "No shader pack selected.", 0
     if not os.path.isfile(pack):
         return False, ("%s is not there. If it is on another drive, connect it, then "
                        "Refresh." % pack), 0

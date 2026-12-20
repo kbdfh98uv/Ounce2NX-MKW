@@ -47,6 +47,8 @@ def main():
         required = [
             "Ounce2NX.exe",
             "portable.txt",
+            "Preparar-NDSR.cmd",
+            "Comprobar-MKW.cmd",
             os.path.join("engine", "o2n_fetch.py"),
             os.path.join("python", "python.exe"),
             os.path.join("checkout", "tools", "engine", "o2n_engine.py"),
@@ -124,6 +126,14 @@ def main():
         if r.returncode != 0:
             fail("MKW runtime/profile receipt failed: " + r.stdout + r.stderr)
         print("  MKW:      same-commit runtime/profile receipt ok")
+
+        # Empty source, including spaces: fail closed without writing a pack.
+        old = os.path.join(work, "previous portable")
+        os.makedirs(old)
+        r = subprocess.run([os.path.join(app, "Preparar-NDSR.cmd"), old, "--no-pause"],
+                           env=iso_env, capture_output=True, text=True, timeout=30)
+        if r.returncode == 0 or "shaders.tsv" not in r.stderr or os.path.exists(os.path.join(app, "NDSR")):
+            fail("MKW missing-inventory guard failed: " + r.stdout + r.stderr)
 
         # 5. Doctor check under isolated environment.
         doc = subprocess.run(

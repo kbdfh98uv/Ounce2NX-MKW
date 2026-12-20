@@ -18,7 +18,9 @@ most --max in size with the aspect ratio kept, at most --fps frames a second
 (else the same frame times), under a bitrate cap (--max-rate Mbit/s; without
 it 4 Mbit/s for 1280x720 at 30 fps, scaled with the new video's pixels and
 its frame rate above 30), and with key
-frames at the original's key frame times; audio is copied unchanged. With
+frames at the original's key frame times; audio is copied unchanged. When
+the output does not fit its original byte range, retry with a lower video
+bitrate and higher CRF, keeping resolution and timing unchanged. With
 --remote the encodes run on another machine over ssh (--hwdec vaapi decodes
 there on its GPU; no GPU encodes VP9 that ffmpeg drives well, so the encode
 is libvpx on the CPU). Every movie is checked before it goes into the pack:
@@ -37,6 +39,7 @@ it (the profile's movie_pack).
 """
 import argparse
 import concurrent.futures
+import copy
 import json
 import os
 import shlex
@@ -394,15 +397,48 @@ def encode(a, m, src, dst):
     when it was made from this src with the same options (dst + .json)."""
     opts = {"max": list(a.max), "crf": a.crf, "speed": a.speed, "fps": a.fps,
             "max_rate": cap_kbps(a, m.info["video"]) / 1000, "src": os.path.getsize(src)}
+    # fill_to reserves the Void header and two 16-byte blocks. The cap
+    # is a target for libvpx, never proof that the resulting WebM fits.
+    limit = m.size - VOID_HEADER - 2 * 16
+    if limit <= 0:
+        raise Error("no room for a WebM with padding")
+    size = None
     try:
         with open(dst + ".json") as f:
             if json.load(f) == opts and os.path.isfile(dst):
-                return
+                size = os.path.getsize(dst)
+                if 0 < size <= limit:
+                    return
     except (OSError, ValueError):
         pass
-    encode_now(a, m, src, dst)
-    with open(dst + ".json", "w") as f:
+    if os.path.exists(dst + ".json"):
+        os.remove(dst + ".json")
+    trial = copy.copy(a)  # jobs share the input options
+    if not size:
+        encode_now(trial, m, src, dst)
+        size = os.path.getsize(dst)
+    # Earlier builds cached even oversized files. Retry those directly.
+    # A lower bitrate alone is insufficient for short clips with many keys.
+    for _ in range(6):
+        if size <= limit:
+            break
+        kbps = cap_kbps(trial, m.info["video"])
+        if not kbps:
+            duration = m.info.get("duration") or probe(src)["duration"]
+            kbps = int(size * 8 / (1000 * duration)) if duration > 0 else 0
+        if kbps:
+            trial.max_rate = max(1, int(kbps * 0.90 * limit / size)) / 1000
+        trial.crf = min(63, trial.crf + 5)
+        print("  retry %s: %d > %d bytes, VP9 CRF %d, %d kbit/s" %
+              (m.path, size, limit, trial.crf, cap_kbps(trial, m.info["video"])), flush=True)
+        encode_now(trial, m, src, dst)
+        size = os.path.getsize(dst)
+    if not 0 < size <= limit:
+        raise Error("VP9 output is %d bytes after retries, maximum %d including audio" %
+                    (size, limit))
+    with open(dst + ".json.tmp", "w") as f:
         json.dump(opts, f)
+    os.replace(dst + ".json.tmp", dst + ".json")
 
 
 def encode_now(a, m, src, dst):
