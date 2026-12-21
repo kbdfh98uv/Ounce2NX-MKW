@@ -249,6 +249,8 @@ void o2n_nvn_set_tiled_cache(uint32_t mode);
 /* gpu_cached_pools (o2n/config.h, O2N_CACHED_POOLS_*). Boot, before the game. */
 void o2n_nvn_set_cached_pools(uint32_t mode);
 void o2n_nvn_set_pool_share(uint32_t kib);
+/* Boot profile only. Cumulative limit for tiny GPU-only pools under pressure. */
+void o2n_nvn_set_small_pool_budget(uint32_t kib);
 
 /* gpu_ordered_dither (o2n/config.h, O2N_DITHER_*). Boot, before the game. */
 void o2n_nvn_set_dither(uint32_t mode);

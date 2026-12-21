@@ -4,6 +4,8 @@
 
 ## Physical boot status
 
+**[Arranque once y candidato para el doce](research/boot-11.md).** En la Switch V1 se registraron 2.049 dibujos antes del acceso nulo de la cámara USB. El registro no confirma un fotograma presentado por el juego. El nuevo par de NSP y game.ini requiere 23 parches y 205 palabras auxiliares. Se conservan las seis partes de RomFS y los shaders.
+
 **[Décimo arranque físico y candidato para el once](research/boot-10.md).** La consola montó las seis partes de la RomFS y abrió el índice de 11.581 shaders. Registró 63 dibujos y cero errores de creación de hilos. Se agotó la memoria durante la inicialización. Sigue pendiente confirmar el primer fotograma del juego. El perfil nuevo cambia la salida a 1280×720 y ajusta cuándo se asigna la memoria gráfica.
 
 [Combined shader inventory for 917504 (Spanish)](research/inventario-11581.md) records 11,551 packed keys out of 11,581 with the [experimental address map](research/shaders/ventanas-y-mesh.md). All 9,595 graphics combinations are present. The [30 NDSR candidates](research/shaders/ndsr-hmma-validation.md) remain separate in the default build. The opt-in pack covers this inventory and loaded on run ten. Equivalence on the GPU remains unverified. [JIS1](research/shaders/jis1-pool.md) retains its GPU texture lookup. Mesh replay remains disabled.

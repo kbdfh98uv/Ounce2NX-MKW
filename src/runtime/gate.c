@@ -1141,6 +1141,16 @@ bool o2n_gate_inflight(O2nGateRangeFn fn, void *ctx)
         const O2nIpcCall *ipc = __atomic_load_n(&e->ipc_call, __ATOMIC_ACQUIRE);
         if (ipc) {
             w.ok &= o2n_ipc_audio_attach_ranges(ipc, fn, ctx);
+            /* The local IStorage reader reuses TLS for each SD IFile
+               request and reply. Between parts, or after a short read,
+               TLS no longer describes the entire destination committed
+               by lazy_ipc. Keep the original B descriptor until the
+               outer call completes. Never follow the old payload. */
+            const O2nIpcMsg *req = &ipc->req;
+            if (ipc->parsed && ipc->iface == O2N_IF_FS_ROM_STORAGE && req->cmif &&
+                req->cmd == 0 && req->num_recv && req->recv_addr && req->recv_size) {
+                fn(ctx, req->recv_addr, req->recv_size);
+            }
         }
         for (size_t k = 0; k < O2N_ARRAY_SIZE(k_lazy_args); k++) {
             const LazyArg *a = &k_lazy_args[k];

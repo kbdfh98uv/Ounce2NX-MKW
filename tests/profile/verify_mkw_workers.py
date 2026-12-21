@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "scripts"), str(Path(__file__).resolve().parent)]
 import mkw_first_boot as boot
 from test_mkw_output import verify_output
+from verify_mkw_camera import verify_camera
 from mkw_exefs_audit import ORDER, audit, identity, lz4_block
 from test_mkw_workers import (
     BATCH,
@@ -132,6 +133,10 @@ def verify_callers(image, text_bytes):
     targets = {
         pc: set()
         for pc in (
+            0xCDEBC0,
+            0x25A680,
+            0x25A620,
+            0x1C6B630,
             0xB2E570,
             0xDCB790,
             0xB30920,
@@ -155,6 +160,12 @@ def verify_callers(image, text_bytes):
             target = (pc + disp) * 4
             if target in targets:
                 targets[target].add(pc * 4)
+    assert targets[0xCDEBC0] == {0xCDC344}
+    assert targets[0x25A680] == {0x259FB8, 0x259FC8, 0x259FD8, 0x259FE8,
+                                0x25A634, 0x25A644, 0x25A654, 0x25A664,
+                                0x2994FB4, 0x2994FC4, 0x2994FD4, 0x2994FE4}
+    assert targets[0x25A620] == {0x1CA0420, 0x1D05A00, 0x1D05A78, 0x1D06000}
+    assert targets[0x1C6B630] == {0x2995024, 0x2995038, 0x299504C, 0x2995060}
     assert targets[0xB2E570] == set(CTORS)
     assert targets[0xDCB790] == {0xDCB510, 0xDCB69C, 0xDCD1F0}
     for pc, (store, reg) in BATCH_STORES.items():
@@ -183,6 +194,9 @@ def verify_callers(image, text_bytes):
             site - 12, 0x2BADE80
         )
     for slot, target in (
+        (0x36F4148, 0x378ECB8),
+        (0x36F4150, 0x378EC98),
+        (0x36F4158, 0x378ECA0),
         (0x36668B8, 0x281C140),
         (0x3666900, 0x71F730),
         (0x36D3250, 0x37BE968),
@@ -262,10 +276,11 @@ def prepare(exefs, bundle=None):
         sdk_offset,
         report["modules"]["sdk"]["text_bytes"],
     )
+    verify_camera(main, cave)
     verify_output(main[0xDCE850:0xDCE85C], 1280, 720)
     print("PASS MAIN output store 3840x2160 -> 1280x720")
     print(
-        "PASS C loader applied 21 patches and verified 11 worker branches and 195 cave words"
+        "PASS C loader applied 23 patches and verified 11 worker branches and 205 cave words"
     )
     return bytes(main), stubs.raw[:used], cave
 

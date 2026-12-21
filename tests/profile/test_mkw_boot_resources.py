@@ -20,7 +20,8 @@ def run_c(code):
         exe = Path(tmp) / "test"
         src.write_text(code)
         subprocess.run([os.environ.get("CC", "cc"), "-std=c11", "-Wall", "-Wextra",
-                        "-Werror", "-Wno-unused-parameter", str(src), "-o", str(exe)], check=True)
+                        "-Werror", "-Wno-unused-parameter", "-I", str(ROOT / "include"),
+                        str(src), "-o", str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 
 

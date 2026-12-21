@@ -1,12 +1,14 @@
 # Windows-native host tools — MKW 1.8.0 (917504)
 
-## Portable experimental para el arranque once
+## Portable experimental para el arranque doce
 
-La [prueba física anterior](research/boot-10.md) confirmó que la Switch abrió las seis partes de la RomFS y el índice de 11.581 shaders. Para actualizar, guardá aparte la carpeta anterior, el instalador y el `game.ini` de 19 parches. La versión nueva usa 21 parches y el mismo identificador de título.
+El [arranque once](research/boot-11.md) confirmó 2.049 dibujos antes de un acceso nulo en la consulta de cámara. Falta confirmar el primer fotograma visible. Guardá aparte la carpeta anterior, el instalador y el `game.ini` de 21 parches. El candidato nuevo usa **23 parches y 205 palabras auxiliares** con el mismo identificador de título.
+
+Con el juego cerrado, actualizá juntos el título y su perfil. Creá un NSP nuevo con **Build the title** y usá el `game.ini` de esta versión. El archivo de referencia está en `checkout\build\mkw-runtime\game.ini`. Su destino es `switch/ounce2nx/games/mario-kart-world/game.ini` en la SD. Instalar el NSP es un paso aparte de copiarlo a la tarjeta. Guardá las copias de seguridad fuera del directorio de juegos activos.
 
 Conservá las seis partes en la SD. Usá el paquete de shaders anterior con **Choose a pack**. Generá el título nuevo, seguí los pasos de **Copy packed RomFS** y verificá que la aplicación confirme la copia. Se vuelve a leer la imagen y, si coincide, se reutiliza. La copia del instalador en la tarjeta deja pendiente instalar ese NSP en la consola. Mantené juntos el NSP nuevo y su `game.ini`. No borres las partidas.
 
-La rama incorpora el runtime de main de f5a06b0. Extraer el ZIP en una carpeta nueva y conservar la instalación anterior y sus copias de seguridad. Abrir Ounce2NX.exe, seleccionar el perfil existente de Mario Kart World y elegir la carpeta del juego, base o exefs. Si hay varias copias válidas, elegir directamente el exefs deseado. El nombre base o el número del directorio no deciden la versión. El selector usa los cinco identificadores de los módulos y el programa de main.npdm. Si falta la tabla de tamaños en un directorio System/Resource poblado se muestra un aviso. Una tabla de otra versión sin la de 1.8.0 sigue siendo incompatible.
+La rama incorpora el runtime de main de fa4f812. Extraer el ZIP en una carpeta nueva y conservar la instalación anterior y sus copias de seguridad. Abrir Ounce2NX.exe, seleccionar el perfil existente de Mario Kart World y elegir la carpeta del juego, base o exefs. Si hay varias copias válidas, elegir directamente el exefs deseado. El nombre base o el número del directorio no deciden la versión. El selector usa los cinco identificadores de los módulos y el programa de main.npdm. Si falta la tabla de tamaños en un directorio System/Resource poblado se muestra un aviso. Una tabla de otra versión sin la de 1.8.0 sigue siendo incompatible.
 
 Después de seleccionar el juego, ejecutar Comprobar-MKW.cmd. Comprueba los segmentos, parches y archivos del runtime sin escribir en la tarjeta. El control del inventario se describe abajo. El constructor de shaders para este perfil en Windows solicita las dos ventanas de GlobalMemory y guarda los candidatos HMMA por separado. Los 30 desbordes ordinarios siguen contando como fallos y el constructor comunica el error aunque deje un paquete parcial. No instalar ese paquete como si estuviera completo. Mesh sigue sin activarse. El paquete portable no contiene datos de Nintendo ni claves.
 
@@ -65,16 +67,9 @@ shader translator semantics or existing MKW tests were replaced.
   runtime receipt under checkout/build/mkw-runtime. This tests consistency,
   not authenticity of a third-party archive.
 
-## Verification performed before publishing
+## Verificación del perfil actual
 
-Python compilation and 23 compatibility tests (including synthetic MTP and
-portable receipt checks), 5 MKW candidate tests and 25 guarded first-boot
-tests pass on the Linux host using verified repository blobs. The original
-profile generates 19 patches and 195 cave words, with SHA-256
-0149bae8254144cbad5db2dab4a016d7fc5d5eef496d4e62b7fc9ac61363a527.
-These are host simulations, not proof of Windows PE compilation or a
-real Switch boot. The GitHub Actions run is the binary release gate.
-Do not install unverified output; no new physical boot has been performed.
+El SHA-256 del archivo de referencia del arranque doce es `a704752e3adf256a61abc1f29679eabac3052be1b77937b508081065d23ea7f7`. El selector de reloj puede cambiar el archivo generado para la SD. Las comprobaciones del runtime cubren las instrucciones de cámara y de trabajadores, y el tamaño de salida. Una mezcla del perfil anterior y el runtime nuevo debe rechazarse antes de cargar el juego.
 
 ## Optional PowerShell preflight
 

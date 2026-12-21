@@ -3065,6 +3065,39 @@ static void gb_status(void)
     }
 }
 
+/* For an opted-in profile, limit the cumulative cost of backing small
+   ordinary GPU-only pools when normal reclaim cannot restore the reserve.
+   Charged on the service thread before mapping (a failed map may already
+   have committed some chunks). Never refund on release or reuse. */
+static uint64_t g_small_pool_left;
+
+void o2n_nvn_set_small_pool_budget(uint32_t kib)
+{
+    g_small_pool_left = (uint64_t)kib << 10;
+}
+
+static bool small_pool_charge(const NvnPoolHost *h, uint32_t slot, uint64_t addr,
+                              uint64_t size, uint64_t free_bytes)
+{
+    const O2nCommit *c = &g_o2n_commit;
+    if (!g_small_pool_left || c->shift != 16 || !size || size > (128u << 10) ||
+        size != h->size || addr != (uint64_t)(uintptr_t)h->cpu || h->alias ||
+        h->flags != (NVN_POOL_CPU_NO_ACCESS | NVN_POOL_GPU_CACHED) ||
+        addr > UINT64_MAX - size || !o2n_commit_inside(c, addr + size - 1)) {
+        return false;
+    }
+    /* Count every touched 64 KiB chunk, including partial and resident
+       chunks. The service thread serializes charges, not other allocations. */
+    uint64_t charge = ((addr & 0xffff) + size + 0xffff) & ~0xffffull;
+    if (charge > g_small_pool_left || free_bytes < (80ull << 20) + charge) {
+        return false;
+    }
+    g_small_pool_left -= charge;
+    O2N_INFO("NVN: pool %u under pressure: charged %lu KiB, %lu KiB left in small pool budget",
+             slot, (unsigned long)(charge >> 10), (unsigned long)(g_small_pool_left >> 10));
+    return true;
+}
+
 /* Maps the lazy memory and the given-back memory in [addr, addr + size) for
    a GPU memory block, if the process has room for it (and the headroom) and
    logs why not. */
@@ -3089,23 +3122,31 @@ static uint32_t gpu_commit(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_
         return rc;
     }
     u64 used = 0, total = 0;
-    svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
-    svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
-    if (used + need + GPU_MAP_HEADROOM > total) {
-        /* Zero pages of the game's heap first (o2n/reclaim.h); the map is
-           refused if the pass finds too little, so it counts as failed. */
-        if (o2n_reclaim_now(used + need + GPU_MAP_HEADROOM - total + (32ull << 20), true)) {
-            svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+    if (R_FAILED(svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0)) ||
+        R_FAILED(svcGetInfo(&total, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0)) ||
+        used > total) {
+        return k_fail;
+    }
+    if (need + GPU_MAP_HEADROOM > total - used) {
+        o2n_reclaim_now(need + GPU_MAP_HEADROOM - (total - used) + (32ull << 20), true);
+        if (R_FAILED(svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0)) ||
+            used > total) {
+            return k_fail;
+        }
+        need = o2n_commit_unmapped(&g_o2n_commit, addr, size);
+        if (!need) {
+            return 0;
         }
     }
-    if (used + need + GPU_MAP_HEADROOM > total) {
+    if (need + GPU_MAP_HEADROOM > total - used &&
+        !small_pool_charge(h, slot, addr, size, total - used)) {
         if (!h->warned) {
             h->warned = true;
             O2N_ERR("NVN: memory pool %u: no room to map 0x%lx bytes at pool offset 0x%lx for "
-                    "the GPU (needs %lu MiB, %lu of %lu MiB used, %lu MiB kept for the game); "
+                    "the GPU (needs %lu KiB, %lu of %lu MiB used, %lu MiB normal reserve); "
                     "what uses it is not drawn (logged once per pool)",
                     slot, (unsigned long)size, (unsigned long)(addr - (uint64_t)(uintptr_t)h->cpu),
-                    (unsigned long)(need >> 20), (unsigned long)(used >> 20),
+                    (unsigned long)(need >> 10), (unsigned long)(used >> 20),
                     (unsigned long)(total >> 20), (unsigned long)(GPU_MAP_HEADROOM >> 20));
         }
         return k_fail;

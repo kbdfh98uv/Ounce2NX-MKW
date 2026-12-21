@@ -19,10 +19,12 @@ class WindowsMkw(unittest.TestCase):
         data = boot.reference_ini(boot.PROFILE)
         self.assertEqual(hashlib.sha256(data).hexdigest(), boot.check_recipe(boot.PROFILE))
         lines = data.splitlines()
-        self.assertEqual(sum(l.startswith(b"patch = ") for l in lines), 21)
+        self.assertEqual(sum(l.startswith(b"patch = ") for l in lines), 23)
+        self.assertIn(b"patch = main+0x25a6ac 0xf9400008 b:cave+0x40 ", data)
+        self.assertIn(b"patch = main+0x1c6b660 0xf9400008 b:cave+0x54 ", data)
         self.assertIn(b"patch = main+0xdce850 0xd281e00a 0xd280a00a ", data)
         self.assertIn(b"patch = main+0xdce854 0xf2c10e0a 0xf2c05a0a ", data)
-        self.assertEqual(sum(len(l.split()) - 3 for l in lines if l.startswith(b"code = ")), 195)
+        self.assertEqual(sum(len(l.split()) - 3 for l in lines if l.startswith(b"code = ")), 205)
 
     def test_portable_checkout_without_git(self):
         with tempfile.TemporaryDirectory() as tmp:

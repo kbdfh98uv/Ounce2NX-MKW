@@ -2118,6 +2118,7 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
     }
     o2n_nvn_set_cached_pools(gi->cached_pools);
     o2n_nvn_set_pool_share(gi->gpu_pool_share_kib);
+    o2n_nvn_set_small_pool_budget(profile ? profile->small_pool_budget_kib : 0);
     if (gi->gpu_pool_share_kib) {
         O2N_INFO("GPU small-pool sharing: %u KiB, resident windows only", gi->gpu_pool_share_kib);
     }
