@@ -171,9 +171,9 @@ uint32_t o2n_nvn_movie_signal(void *sync);
    Supervisor thread: at each status tick and once at the stop. */
 void o2n_nvn_pkg_status(bool final);
 
-/* Memory census (nvn_dk.c): per NVN pool in lazy memory, the mapped MiB, the
-   GPU windows, the share of all-zero pages in a sample, and what the game
-   made there (textures by size, buffers); then the rest of lazy memory.
+/* Memory census (nvn_dk.c): largest lazy pools by mapped chunk coverage,
+   sampled zero pages, and deduplicated totals inside and outside all NVN
+   pool spans including shared windows. Coverage includes holes.
    Supervisor thread: at each status tick and once at the stop. */
 void o2n_nvn_mem_status(bool final);
 /* For a memory reclaim: fn(ctx, addr, size) for the CPU memory of every NVN
