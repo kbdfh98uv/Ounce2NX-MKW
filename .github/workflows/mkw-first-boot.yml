@@ -166,6 +166,7 @@ jobs:
           /tmp/o2n-vp9/bin/python -I tests/cpu/verify_vp9.py build/o2n-game.elf
           /tmp/o2n-vp9/bin/python -I tests/cpu/verify_nvn.py build/o2n-game.elf
           /tmp/o2n-vp9/bin/python -I tests/cpu/verify_giveback.py build/o2n-game.elf
+          /tmp/o2n-vp9/bin/python -I tests/cpu/verify_mkw_pressure.py build/o2n-game.elf
       - name: Bundle reproducible runtime inputs
         run: |
           mkdir -p /tmp/mkw-runtime
