@@ -36,6 +36,7 @@ class Candidate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "game.ini"):
             boot.check_recipe(self.profile)
         (self.version / "patches/00-offline-camera.ini").unlink()
+        (self.version / "patches/02-output.ini").unlink()
         with self.assertRaisesRegex(ValueError, "game.ini"):
             boot.check_recipe(self.profile)
 
@@ -46,6 +47,8 @@ class Candidate(unittest.TestCase):
             (workers, "0xb9402449", "0xd503201f"),
             (workers, "bl:cave+0x100", "bl:cave+0x104"),
             (workers, "0x97f58c04", "0x97f58c00"),
+            (self.version / "patches/02-output.ini", "0xd280a00a", "0xd281e00a"),
+            (self.version / "patches/02-output.ini", "0xf2c05a0a", "0xf2c10e0a"),
             (settings, "9728", "512"),
             (settings, "64\n", "128\n"),
             (settings, "256", "0"),

@@ -81,6 +81,9 @@
 #define GB_TAKEN  0x30
 #define GB_FAULTS 0x38
 #define GB_OWN    0x40
+#define GB_FAIL_ADDR  0x60
+#define GB_FAIL_WAITS 0x68
+#define GB_FAIL_RC    0x6c
 
     .macro load_state reg
     adrp    \reg, g_o2n_commit
@@ -475,10 +478,18 @@ __wrap___libnx_exception_entry:
     ldp     x15, x16, [sp, #0x40]
     ldp     x17, x8, [sp, #0x50]
     ldp     x0, x1, [sp, #0x00]
-    add     sp, sp, #0x70
-    cbnz    w6, 99f
     adrp    x4, g_o2n_gb
     add     x4, x4, :lo12:g_o2n_gb
+    cbz     w6, 96f
+    /* Report this restore's result without altering the bit or retrying
+       a failed access. Only x2..x8 are scratch on the exception path. */
+    ldp     x2, x3, [sp, #0x60]
+    str     x2, [x4, #GB_FAIL_ADDR]
+    str     w3, [x4, #GB_FAIL_WAITS]
+    str     w6, [x4, #GB_FAIL_RC]
+    add     sp, sp, #0x70
+    b       99f
+96: add     sp, sp, #0x70
     ldr     x5, [x4, #GB_BITS]
     lsr     x6, x8, #6
     add     x5, x5, x6, lsl #3

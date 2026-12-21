@@ -264,6 +264,17 @@ static uint64_t g_blk_ticks, g_nvn_blocks_made;
 static unsigned made, destroyed, attr_set, attr_clear, locked, pin_walk;
 static uint64_t cold;
 static bool fail_attr, fail_make, exhausted;
+typedef uint32_t u32;
+enum { MemType_Heap = 5, Perm_Rw = 3 };
+typedef struct { uint64_t addr, size; u32 type, perm, attr; } MemoryInfo;
+static MemoryInfo region = {0x100000, 0x100000, 5, 3, 0};
+static unsigned queries, query_rc;
+static Result svcQueryMemory(MemoryInfo *m, u32 *pi, uint64_t lo) {
+    assert(locked);
+    ++queries;
+    *m = region;
+    return query_rc;
+}
 static uint32_t nvn_pools_top(void) {return 6;}
 static bool o2n_nvn_own_images(void) {return true;}
 static bool o2n_nv_resource_stopped(void) {return exhausted;}
@@ -315,8 +326,28 @@ int main(void) {
     cold = 0x10000;
     assert(!share_range(1, &g_nvn.pools[0]) && !made && g_share_cold == 1);
     cold = 0;
+    assert(!queries);
+    MemoryInfo original = region;
+    const MemoryInfo bad[] = {
+        {0x100000, 0x3f000, 5, 3, 0}, {0x100000, 0x40000, 5, 3, 4},
+        {0x100000, 0x40000, 5, 3, 8}, {0x100000, 0x40000, 5, 1, 0},
+        {0x100000, 0x40000, 8, 3, 0}, {0x101000, 0x40000, 5, 3, 0},
+        {0xf0000, 0x40000, 5, 3, 0}, {0xf0000, 0x1000, 5, 3, 0}
+    };
+    for (unsigned i = 0; i < sizeof(bad)/sizeof(*bad); ++i) {
+        region = bad[i];
+        assert(!share_range(1, &g_nvn.pools[0]) && !made && !locked && !g_share_top);
+    }
+    region = original;
+    query_rc = 1;
+    assert(!share_range(1, &g_nvn.pools[0]) && !made && !locked);
+    query_rc = 0;
     NvnRange *a = share_range(1, &g_nvn.pools[0]);
+    unsigned before = queries;
+    region.attr = 4;
     NvnRange *b = share_range(2, &g_nvn.pools[1]);
+    assert(queries == before);
+    region = original;
     assert(a && b && a->mb == b->mb && made == 1 && g_share_joins == 2);
     assert(a->gpu == 0x801000 && b->gpu == 0x807000 && attr_set == 2);
     share_spans(walk, NULL);

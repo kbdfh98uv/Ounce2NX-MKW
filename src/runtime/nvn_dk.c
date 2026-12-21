@@ -1407,7 +1407,8 @@ static void note_loaded(uint64_t key, const PackPart *part)
     } else {
         fprintf(g_loaded_file, "%016lx %u\n", (unsigned long)key, n - (g_fix_open ? 1u : 0u));
     }
-    if ((g_loaded_n & 63) == 1) {
+    /* Preserve early keys if the title faults before its first present. */
+    if (g_loaded_n <= 8 || (g_loaded_n & 63) == 1) {
         fflush(g_loaded_file);
     }
 }
@@ -3193,6 +3194,21 @@ static bool share_disjoint(uint32_t slot, uint64_t cpu, uint64_t size)
     return true;
 }
 
+/* A resident window can still cross a kernel mapping boundary or
+   contain pages already borrowed or pinned by another device block.
+   Check only new windows. A live shared window is pinned by design. */
+static bool share_available(uint64_t lo, uint64_t size)
+{
+    MemoryInfo mi;
+    u32 pi;
+    if (R_FAILED(svcQueryMemory(&mi, &pi, lo)) || mi.type != MemType_Heap ||
+        mi.perm != Perm_Rw || mi.attr || mi.addr > lo) {
+        return false;
+    }
+    uint64_t off = lo - mi.addr;
+    return off <= mi.size && size <= mi.size - off;
+}
+
 static NvnRange *share_range(uint32_t slot, NvnPoolHost *h)
 {
     O2nCommit *c = &g_o2n_commit;
@@ -3236,6 +3252,16 @@ static NvnRange *share_range(uint32_t slot, NvnPoolHost *h)
         if (o2n_commit_unmapped(c, wlo, g_share_win)) {
             o2n_pause_unlock();
             g_share_cold++;
+            return NULL;
+        }
+        if (!share_available(wlo, g_share_win)) {
+            o2n_pause_unlock();
+            static uint32_t busy;
+            ++busy;
+            if (busy <= 4 || !(busy & (busy - 1))) {
+                O2N_INFO("NVN: %u unsuitable shared windows, using private block for pool %u",
+                         busy, slot);
+            }
             return NULL;
         }
         s->lo = wlo;

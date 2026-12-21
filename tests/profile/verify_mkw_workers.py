@@ -22,6 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "scripts"), str(Path(__file__).resolve().parent)]
 import mkw_first_boot as boot
+from test_mkw_output import verify_output
 from mkw_exefs_audit import ORDER, audit, identity, lz4_block
 from test_mkw_workers import (
     BATCH,
@@ -231,6 +232,7 @@ def prepare(exefs, bundle=None):
         assert text_bytes % 4 == 0
         if module == "main":
             verify_callers(image, text_bytes)
+            verify_output(image[0xDCE850:0xDCE85C], 3840, 2160)
         # Keep MAIN's unrelocated pointers as RVAs in the emulator.
         delta = report["modules"]["rtld"]["mapped_bytes"]
         size = lib.rewrite(
@@ -260,8 +262,10 @@ def prepare(exefs, bundle=None):
         sdk_offset,
         report["modules"]["sdk"]["text_bytes"],
     )
+    verify_output(main[0xDCE850:0xDCE85C], 1280, 720)
+    print("PASS MAIN output store 3840x2160 -> 1280x720")
     print(
-        "PASS C loader applied 19 patches and verified 11 worker branches and 195 cave words"
+        "PASS C loader applied 21 patches and verified 11 worker branches and 195 cave words"
     )
     return bytes(main), stubs.raw[:used], cave
 

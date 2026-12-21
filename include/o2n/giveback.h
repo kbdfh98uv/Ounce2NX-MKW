@@ -61,13 +61,20 @@ typedef struct {
        (o2n_gb_drop_check). */
     uint64_t *dropped;
     uint64_t drop_bytes; /* bytes o2n_gb_drop gave back in all */
+    /* Terminal restoration error from the exception entry. Consumed by
+       the crash handler on the same exception stack, independent of the
+       lazy heap's first failed mapping. */
+    uint64_t fail_addr;
+    uint32_t fail_waits;
+    uint32_t fail_rc;
 } O2nGiveback;
 
 /* The exception entry (src/runtime/commit_asm.s) reads these offsets. */
 _Static_assert(offsetof(O2nGiveback, base) == 0x00 && offsetof(O2nGiveback, size) == 0x08 &&
                    offsetof(O2nGiveback, bits) == 0x10 && offsetof(O2nGiveback, out) == 0x18 &&
                    offsetof(O2nGiveback, taken) == 0x30 && offsetof(O2nGiveback, faults) == 0x38 &&
-                   offsetof(O2nGiveback, own) == 0x40,
+                   offsetof(O2nGiveback, own) == 0x40 && offsetof(O2nGiveback, fail_addr) == 0x60 &&
+                   offsetof(O2nGiveback, fail_waits) == 0x68 && offsetof(O2nGiveback, fail_rc) == 0x6c,
                "O2nGiveback layout");
 _Static_assert(O2N_GB_SHIFT == 16, "the exception entry maps 64 KiB chunks");
 

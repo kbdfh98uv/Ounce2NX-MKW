@@ -37,7 +37,7 @@ class WorkerLoader(unittest.TestCase):
     def test_relocations_match_independent_encoding(self):
         cave = self.place()
         self.assertEqual(len(cave), 0x40C)
-        self.assertEqual(len(self.words), 19)
+        self.assertEqual(len(self.words), 21)
         self.assertEqual(
             struct.unpack_from("<I", self.image, 0xCDC594)[0],
             workers.branch(0xCDC594, 0x4000000 + 0x164610),
@@ -46,11 +46,14 @@ class WorkerLoader(unittest.TestCase):
             self.assertNotEqual(struct.unpack_from("<I", self.image, pc)[0], old)
 
     def test_last_word_mismatch_leaves_original_text_intact(self):
-        self.image[0xB2E928] ^= 1
-        before = bytes(self.image)
-        with self.assertRaises(ValueError):
-            self.place()
-        self.assertEqual(self.image, before)
+        for pc in (0xB2E928, 0xDCE850, 0xDCE854):
+            with self.subTest(pc=pc):
+                self.image[pc] ^= 1
+                before = bytes(self.image)
+                with self.assertRaises(ValueError):
+                    self.place()
+                self.assertEqual(self.image, before)
+                self.image[pc] ^= 1
 
     def test_unreachable_sdk_and_incomplete_plan_fail_before_writes(self):
         before = bytes(self.image)
