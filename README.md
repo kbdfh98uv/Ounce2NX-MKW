@@ -14,7 +14,7 @@
 </div>
 
 > [!IMPORTANT]
-> **First physical guest execution verified (2026-12-10); Mario Kart World is not playable yet.** The owner installed the experimental 1.8.0 title on Switch V1. Original RTLD and MAIN code executed, read the packed RomFS and entered graphics initialization before a data abort at `main+0x69c020`. No menu, useful game image, race or measured FPS yet. See the [sanitized hardware report](docs/mkw/first-boot-2026-12-10.md).
+> **First game frame verified on Switch V1.** [Physical run twelve](docs/mkw/research/boot-12.md) recorded at least 256 NVN presentations and changing color samples from the game texture. The process ran out of memory. Reaching the menu and completing a race remain unverified.
 
 ## What is Ounce2NX-MK?
 
@@ -31,14 +31,14 @@ No game data is distributed. The project requires a user's own legally obtained 
 | ARM64 CASP family | Implemented: all eight forms | [Host model tests](docs/mkw/research/casp.md); runtime instruction self-test passed on console; exhaustive CASP contention pending |
 | ARM64 PACGA | Native compatibility mix implemented | [Actual NSO scan](docs/mkw/research/pacga.md): 58 SDK sites, zero recognized unsupported words across five modules; runtime self-test passed, actual PACGA context semantics pending |
 | Large RomFS | Optional packed image backend | [Portable tests](docs/mkw/research/ounce2nx/romfs-implementation.md); actual 6-part image mounted and guest reads succeeded |
-| Memory management | Lazy heap, physical telemetry and zero-page reclaim | The eighth run reclaimed 46 MiB and ended with 140 MiB free at the last sample. The small-pool sharing fix and race memory budget still need physical validation. [Hardware evidence](docs/mkw/research/fork-resource-integration.md#eighth-physical-result-and-ninth-probe) |
-| Shader extraction | BAHS reader, SARC traversal, stage census | [Synthetic host tests](docs/mkw/research/shaders/BAHS-implementation.md); [Local census](docs/mkw/research/local-inventory-180.md): 11,565 all-stage unique keys; [NDSR reader integrated](docs/mkw/research/shaders/NDSR-implementation.md), actual NDSR extraction/translation demonstrated; full conventional pack pending |
-| Ampere → Maxwell | Existing offline translator retained | [Research](docs/mkw/research/shaders/README.md); partial offline MKW compilation demonstrated; full pack and GPU fidelity pending |
+| Memory management | Lazy heap, physical telemetry and zero-page reclaim | [Run twelve](docs/mkw/research/boot-12.md) reclaimed 244 MiB cumulatively and ended below 1 MiB free. The revised diagnostic counts shared chunks once. The memory limit remains a blocker. |
+| Shader extraction | BAHS reader, SARC traversal, stage census | The [experimental inventory](docs/mkw/research/inventario-11581.md) contains 11,581 keys. All 25 keys saved in run twelve matched local vertex and fragment entries. |
+| Ampere → Maxwell | Existing offline translator retained | [Shader research](docs/mkw/research/shaders/README.md) covers the remaining GPU fidelity checks, including the 30 experimental NDSR shaders. |
 | Mesh / task shaders | Synthetic task-to-pixel pipeline, bounded fenced arena, revisioned resource banks, lazy conventional state restoration Maxwell synchronization policy and opt-in GPU-sanitized indirect records; NVN2 replay/service integration at source level, actual mesh drawing disabled | [Meshlet Native Compatibility](docs/mkw/research/shaders/Meshlet-Native-Compatibility.md) |
 | MKW 1.8.0 profile | Versioned identity profile; actual local deep preflight passed (5 modules, 15 segments) | [Profile and verifier](games/mario-kart-world/README.md); [six synthetic CI tests](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48183542745) |
-| Boot, gameplay and performance | Guest execution, RomFS reads and NVN initialization seen on console | Run eight hit 96 threads. Run nine dereferenced an empty worker slot. The [tenth build](docs/mkw/research/native-core-budget.md) passes the local replay. Physical thread headroom, a real guest frame and gameplay remain unverified. |
+| Boot, gameplay and performance | A nonuniform game image was presented on Switch V1 | [Run twelve](docs/mkw/research/boot-12.md) sampled 91 of 96 threads at most. Some GPU allocations failed before the first frame. Menu, racing and sustained performance remain unverified. |
 
-The next physical run tests the version-locked worker budget and the propagated small-pool sharing setting. In parallel, the private conventional shader pack needs full coverage and validation. The standalone Mesh diagnostic passed 124/124 cases, with nonempty coverage for six direct tuples. The 16 paired nonempty Task+Mesh tuples and actual game replay are pending. [Remaining work](docs/mkw/remaining-work.md).
+The next task is to isolate the growth of physical memory during graphics initialization while preserving live allocations. The standalone Mesh diagnostic passed 124/124 cases, with nonempty coverage for six direct tuples. The 16 paired nonempty Task+Mesh tuples and actual game replay are pending. [Remaining work](docs/mkw/remaining-work.md).
 
 See the [development guide](docs/mkw/README.md) and [fork change history](docs/mkw/changelog.md) for the evidence behind these entries.
 

@@ -4,6 +4,7 @@ Unreleased development changes, relative to upstream Ounce2NX v0.1.3. This is no
 
 | Change | Source | Verification scope |
 | --- | --- | --- |
+| Deduplicated NVN pool coverage and local frame evidence checker | [Twelfth physical boot](research/boot-12.md) | Hardware confirmed a changing game image before memory exhaustion. The updated census passed synthetic linked ARM64 tests. |
 | Offline USB camera context and real local notification event | [Fourth physical boot](fourth-boot-2026-12-10.md) | Actual MAIN and SDK identity/segment verification, exact eight old words and replacement branch/control flow checked on host; console validation pending. |
 | Correct native-image builder ABI | [Third physical boot](third-boot-2026-12-10.md) | Matching SDK and MAIN segment hashes and disassembly; synthetic ABI reproducer passes with corrected layout. Full regression, cross-build and physical confirmation pending at submission. |
 | Offline GameChat boot, NVN scratch query, queue capacity and texture tracking | [Second physical boot and changes](second-boot-2026-12-10.md) | Verified SDK stall chain, host regressions and Switch cross-build. Physical confirmation of the changes is pending. |

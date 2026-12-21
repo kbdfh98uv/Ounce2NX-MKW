@@ -1,6 +1,6 @@
 # Mario Kart World 1.8.0 — remaining work and acceptance checklist
 
-**Status snapshot:** 2026-12-11
+**Latest hardware evidence** · [Run twelve on Switch V1](research/boot-12.md) · 2026-12-21
 
 **Target:** Mario Kart World 1.8.0 on stock Nintendo Switch V1 (Maxwell GPU, Cortex-A57, 4 GB physical RAM).
 
@@ -166,6 +166,7 @@ Do not attempt to implement every NVN feature indiscriminately. First establish 
 - [ ] Validate command-buffer recording/replay, queue submission, resource hazards, fences, barriers, and cross-queue ordering.
 - [ ] Validate image layouts, tiling/block-linear formats, depth/stencil, MSAA, resolves, copies, samplers, views, and format conversions used by MKW.
 - [ ] Validate framebuffer/render-target state, blend/depth/raster state, viewport/scissor, primitive/index formats, and indirect draw behavior.
+- [x] Confirm a [copied guest frame with nonuniform source RGB samples](research/boot-12.md).
 - [ ] Validate swapchain creation, image presentation, resize/rotation, frame pacing, and error recovery.
 - [ ] Audit NVN features such as HDR, VRS, dirty tile maps, ray tracing, and GPU-generated commands as **conditional**: implement only if the game's required path uses them.
 - [ ] Verify all graphics resource lifetimes and state restoration around the experimental Mesh path.
@@ -229,11 +230,9 @@ Performance patches come after correctness and must preserve simulation timing.
 
 ## Work order
 
-The next concrete actions, based on current evidence, are:
-
-1. Track the tenth build and matching profile together. Record real creation and start failures, thread occupancy and memory past MAIN+0xdcd504. Inspect any wait against the active worker bitmap and real completion events.
-2. Capture the first guest draw and present, or the first failure before them. Cross the failing command or service with the [current NVN2 audit](nvn2-surface-audit.md) and the exact module build.
-3. Complete the conventional pack from the full RomFS extraction. Validate the 30 HMMA candidates against numerical reference outputs and verify bank 24 bindings on hardware.
+1. Reconcile the growth of mapped lazy memory across the large physical pools in [run twelve](research/boot-12.md). Verify GPU ownership and in-flight reads before changing any backing policy.
+2. Resolve GPU map refusals and track substitutions for missing textures and buffers. Keep the original game frame probe and measure free memory and thread usage through the next scene.
+3. Validate the 30 experimental HMMA candidates against reference outputs and verify bank 24 bindings on hardware. The 11,581-entry local index alone cannot establish GPU fidelity.
 4. Continue toward menu and a complete offline race. Validate the remaining paired Mesh/Task cases and actual game replay when the path reaches them.
 
 Update this document when evidence changes. A checkbox is closed only when its acceptance evidence exists in the repository or in a referenced sanitized hardware report.
