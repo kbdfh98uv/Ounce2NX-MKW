@@ -9,6 +9,7 @@
 typedef struct {
     uint64_t title, program;
     uint32_t version, heap_mib, chunk_kib, share_kib;
+    uint32_t small_pool_budget_kib; /* compiled-in limit, zero by default */
     uint8_t modules[32], plan[32];
 } BootProfile;
 

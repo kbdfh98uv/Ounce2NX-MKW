@@ -278,6 +278,12 @@ uint32_t o2n_romfs_file_read(const O2nRomfsHandle *h, uint64_t off, uint64_t add
     o2n_wr64(p + 32, size);
     uint32_t rc = svcSendSyncRequest(h->session);
     if (rc) {
+        static uint32_t send_errors;
+        if (__atomic_fetch_add(&send_errors, 1, __ATOMIC_RELAXED) < ODD_LOGS) {
+            O2N_ERR("RomFS: IFile Read at file offset 0x%lx, length 0x%lx, destination 0x%lx: "
+                    "kernel send failed 0x%x", (unsigned long)off, (unsigned long)size,
+                    (unsigned long)addr, rc);
+        }
         return rc;
     }
     O2nIpcMsg r;
