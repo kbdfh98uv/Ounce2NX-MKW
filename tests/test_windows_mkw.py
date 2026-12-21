@@ -1,4 +1,4 @@
-"""Portable checkout and exact tenth-boot profile regression."""
+"""Portable checkout and reviewed MKW 917504 profile regression."""
 import hashlib
 import pathlib
 import shutil
@@ -19,7 +19,9 @@ class WindowsMkw(unittest.TestCase):
         data = boot.reference_ini(boot.PROFILE)
         self.assertEqual(hashlib.sha256(data).hexdigest(), boot.check_recipe(boot.PROFILE))
         lines = data.splitlines()
-        self.assertEqual(sum(l.startswith(b"patch = ") for l in lines), 19)
+        self.assertEqual(sum(l.startswith(b"patch = ") for l in lines), 21)
+        self.assertIn(b"patch = main+0xdce850 0xd281e00a 0xd280a00a ", data)
+        self.assertIn(b"patch = main+0xdce854 0xf2c10e0a 0xf2c05a0a ", data)
         self.assertEqual(sum(len(l.split()) - 3 for l in lines if l.startswith(b"code = ")), 195)
 
     def test_portable_checkout_without_git(self):
