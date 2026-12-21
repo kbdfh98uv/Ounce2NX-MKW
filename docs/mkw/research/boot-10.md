@@ -51,3 +51,26 @@ La validación física debe distinguir tamaño real del pool 2, materialización
 ### Actualización y vuelta atrás
 
 Mantener juntos el instalador, la configuración y el `game.ini` de cada versión. El perfil nuevo exige 21 parches y 195 palabras auxiliares. Usar el mismo identificador de título y conservar las partidas. La imagen de seis partes y el paquete de shaders del arranque diez conservan sus formatos. La herramienta de Windows permite verificar y reutilizar una imagen activa coincidente. Guardar las copias de seguridad fuera del directorio de juegos de Ounce2NX. Para volver al arranque diez, restaurar juntos el título anterior y su perfil de 19 parches.
+
+## Artefacto verificado para el arranque once
+
+[Descargar el portable de Windows x86-64](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/50733050628/artifacts/17410335732) · [Ejecución de Windows y Switch](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/50733050628) · [Instrucciones del portable](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/1bb8785f5101d11fad60f486962516275533462a/docs/mkw/windows-native-integration.md)
+
+| Elemento | Valor verificado |
+| --- | --- |
+| Commit de Windows | `1bb8785f5101d11fad60f486962516275533462a` |
+| Runtime esperado | `7fb47c1b950c3aad` |
+| Compilador de shaders | `cb4b40da7dfd5490` |
+| SHA-256 del ZIP interno `Ounce2NX-windows-x86_64.zip` | `f456bfd68a868c7f4ba0c5a3c25b690bfa87ad0ec3c66f7f377941ffc40ed940` |
+| SHA-256 de `o2n-game.nso` en ese portable | `0f8b8bb20f3d5c78a727104486204132268a4df35d20d4c9b5a1e25294c8885e` |
+
+Pasaron [la compilación AArch64 y las pruebas del ELF](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/50732899281), [la identidad de versión](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/50732959270) y los tres trabajos del portable. Se descargaron los archivos publicados y se verificaron sus sumas. Los 1.210.912 bytes de texto ARM64 descomprimido del portable coincidieron con los de la compilación local probada. La rama de Windows pasó localmente 32 pruebas específicas de Windows y 145 de perfil. El trabajo de GitHub en Windows ejecutó la comprobación del paquete sin interfaz gráfica.
+
+### Comprobaciones locales complementarias
+
+* **Copia del hilo 682.** Se ejecutó en Unicorn el bucle del MAIN privado a partir de +0xe5084 con datos sintéticos, distancia de copia de 80 bytes y los límites registrados. Dejando sin mapear el siguiente bloque de 64 KiB se reprodujeron PC, FAR y la escritura de ocho bytes. Tanto con el bloque presente desde el principio como al incorporarlo en el fallo, se copiaron los 1.544 bytes esperados y quedó intacta la zona siguiente. Queda abierta la causa de la ausencia de esa página en hardware.
+* **Memoria.** En una prueba adicional con ASan y UBSan se compararon 30.000 operaciones de mapeo, corte y reintento con un modelo por página. Con llamadas gráficas simuladas se liberaron los 30.984 identificadores creados y no se perdieron intervalos.
+* **Seis partes.** Se reprodujeron las rutas y tamaños del listado de 206.202 archivos con contenido sintético. Se comprobaron 412.404 extremos mediante el lector C y cinco cruces de parte. La segunda publicación conservó las seis partes sin volver a escribirlas. Alterar el último byte de la parte 5 produjo un rechazo y conservó la imagen activa.
+* **Actualización de Windows.** Se ejecutaron con Wine de 64 bits los motores y los intérpretes incluidos en ambos portables. Se utilizó el ExeFS privado, el paquete reconstruido de 11.581 shaders, una RomFS mínima y datos de transferencia ficticios para el instalador. La copia conservó la imagen existente y el paquete, actualizó el perfil y señaló la reinstalación pendiente. El lanzador C de prueba aceptó en la SD simulada los cinco módulos, 21 parches y 195 palabras. La comprobación del paquete nuevo rechazó la combinación con el runtime anterior. No se instaló el título ni se probó la GPU de la consola.
+
+Para actualizar desde el arranque diez, extraer ambos ZIP en una carpeta nueva. Abrir **Mario Kart World** y seleccionar el volcado local del juego. Elegir el paquete anterior con **Choose a pack**, manteniendo junto a él `shaders.uam.json`. Usar **Build the title** y **Comprobar-MKW.cmd**. Con el juego cerrado y la SD montada, usar **Copy packed RomFS**. Si la imagen coincide se verifica y reutiliza. La copia del nuevo NSP a la tarjeta deja pendiente su instalación. Evitar mezclar el instalador del arranque diez con el perfil de 21 parches.
