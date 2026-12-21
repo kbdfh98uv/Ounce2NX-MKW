@@ -27,6 +27,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Verify public tree
         run: make check-public
+      - name: Install the ARM64 profile test dependency
+        run: python3 -m pip install --only-binary=:all: unicorn==2.1.4
       - name: Test version-locked profile identity
         run: python3 -m unittest discover -s tests/profile -p 'test_*.py' -v
       - name: Check verifier command

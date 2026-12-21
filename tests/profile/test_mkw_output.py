@@ -4,12 +4,10 @@ import struct
 import sys
 import unittest
 
-import unicorn as uc
-from unicorn import arm64_const as arm
-
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "scripts"))
+sys.path[:0] = [str(ROOT / "scripts"), str(Path(__file__).resolve().parent)]
 import mkw_first_boot as boot
+from test_mkw_workers import arm, uc
 
 
 def verify_output(code, width, height):
@@ -31,6 +29,7 @@ def verify_output(code, width, height):
     assert machine.reg_read(arm.UC_ARM64_REG_NZCV) == 0xA0000000
 
 
+@unittest.skipUnless(uc, "ARM64 execution requires Unicorn")
 class Output(unittest.TestCase):
     def test_original_and_patched_output(self):
         rows = [row.split() for row in boot.reference_ini(boot.PROFILE).splitlines()
