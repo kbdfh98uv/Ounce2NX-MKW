@@ -18442,60 +18442,91 @@ static void census_print(const char *name, const NvnCensus *k)
     }
 }
 
-/* Supervisor thread, at each status tick: reads the pool table and the census
-   without the service thread (pool set-up and teardown are rare; a torn read
-   only skews one line). */
+/* Same exclusions as the reclaim scan, including shared windows. Count
+   a chunk once even if several small pools use it. Walk the bitmap in
+   1 KiB batches so the census needs no heap allocation under pressure. */
+#define CENSUS_CHUNKS 8192u
+typedef struct {
+    uint64_t base, end, bits[CENSUS_CHUNKS / 64];
+    uint32_t shift;
+} CensusWindow;
+
+static void census_span(void *ctx, uint64_t addr, uint64_t size)
+{
+    CensusWindow *w = ctx;
+    uint64_t end = size > UINT64_MAX - addr ? UINT64_MAX : addr + size;
+    if (!size || addr >= w->end || end <= w->base) return;
+    uint64_t lo = addr > w->base ? addr : w->base;
+    uint64_t hi = end < w->end ? end : w->end;
+    uint64_t last = (hi - 1 - w->base) >> w->shift;
+    for (uint64_t i = (lo - w->base) >> w->shift; i <= last; i++) {
+        w->bits[i / 64] |= 1ull << (i % 64);
+    }
+}
+
+/* Supervisor thread. Pool lifetime and chunk state can change between
+   reads. These are diagnostic upper bounds, never reclaim decisions. */
 void o2n_nvn_mem_status(bool final)
 {
     const O2nCommit *c = &g_o2n_commit;
     uint64_t limit = __atomic_load_n(&c->limit, __ATOMIC_ACQUIRE);
     if (!limit) {
-        /* No lazy memory (a game that maps its memory itself): the pools'
-           page counts mean nothing, the largest textures still do. */
         top_log();
         return;
     }
+    /* Keep the largest lazy footprints. A later pool can be much larger
+       than the first eight. Per-pool lines can overlap, unlike the totals. */
     enum { MAXR = 8 };
-    struct {
-        uint64_t lo, hi, pages, zero;
+    struct Region {
+        uint64_t lo, hi, mapped, pages, zero;
         uint32_t slot;
     } reg[MAXR];
     uint32_t nreg = 0;
-    for (uint32_t s = 1, ptop = nvn_pools_top(); s <= ptop && nreg < MAXR; s++) {
+    for (uint32_t s = 1, ptop = nvn_pools_top(); s <= ptop; s++) {
         const NvnPoolHost *h = &g_nvn.pools[s - 1];
-        uint64_t lo = (uint64_t)(uintptr_t)h->cpu;
-        if (!h->used || !lo || h->size < (1u << 20) || !o2n_commit_inside(c, lo)) {
-            continue;
-        }
-        reg[nreg].lo = lo;
-        reg[nreg].hi = lo + h->size;
-        reg[nreg].pages = reg[nreg].zero = 0;
-        reg[nreg].slot = s;
-        nreg++;
-    }
-    /* All-zero pages in a sample of the mapped chunks, by region. */
-    uint64_t out_pages = 0, out_zero = 0;
-    bool sample = o2n_commit_safe_reads();
-    for (uint64_t idx = 0; sample && idx < (limit >> c->shift); idx += ZERO_SAMPLE_STRIDE) {
-        uint64_t a = c->base + (idx << c->shift);
-        int32_t z = o2n_commit_zero_pages(c, a, ZERO_SAMPLE_PAGE, o2n_safe_all_zero);
-        if (z < 0) {
-            continue;
-        }
-        uint64_t pages = (1ull << c->shift) / ZERO_SAMPLE_PAGE;
+        uint64_t lo = (uintptr_t)h->cpu, size = h->size;
+        if (!h->used || !lo || size < (1u << 20) || size > UINT64_MAX - lo ||
+            !o2n_commit_inside(c, lo)) continue;
+        uint64_t mapped = o2n_commit_mapped_bytes(c, lo, size);
+        if (!mapped) continue;
         uint32_t r = 0;
-        while (r < nreg && !(a >= reg[r].lo && a < reg[r].hi)) {
-            r++;
-        }
-        if (r < nreg) {
-            reg[r].pages += pages;
-            reg[r].zero += (uint64_t)z;
-        } else {
-            out_pages += pages;
-            out_zero += (uint64_t)z;
+        while (r < nreg && reg[r].mapped >= mapped) r++;
+        if (r == MAXR) continue;
+        if (nreg < MAXR) nreg++;
+        for (uint32_t j = nreg - 1; j > r; j--) reg[j] = reg[j - 1];
+        reg[r] = (struct Region){.lo = lo, .hi = lo + size, .mapped = mapped, .slot = s};
+    }
+    uint64_t out_pages = 0, out_zero = 0, pooled = 0, outside = 0;
+    bool sample = o2n_commit_safe_reads();
+    uint64_t chunk = 1ull << c->shift, count = limit >> c->shift;
+    for (uint64_t start = 0; start < count; start += CENSUS_CHUNKS) {
+        uint64_t n = count - start < CENSUS_CHUNKS ? count - start : CENSUS_CHUNKS;
+        uint64_t base = c->base + start * chunk;
+        CensusWindow w = {.base = base, .end = base + n * chunk, .shift = c->shift};
+        o2n_nvn_pool_spans(census_span, &w);
+        for (uint64_t i = 0; i < n; i++) {
+            uint64_t a = base + i * chunk;
+            if (!o2n_commit_mapped(c, a)) continue;
+            bool in_pool = (w.bits[i / 64] >> (i % 64)) & 1;
+            if (in_pool) pooled += chunk;
+            else outside += chunk;
+            if (!sample || (start + i) % ZERO_SAMPLE_STRIDE) continue;
+            int32_t z = o2n_commit_zero_pages(c, a, ZERO_SAMPLE_PAGE, o2n_safe_all_zero);
+            if (z < 0) continue;
+            if (!in_pool) {
+                out_pages += chunk / ZERO_SAMPLE_PAGE;
+                out_zero += (uint64_t)z;
+                continue;
+            }
+            for (uint32_t r = 0; r < nreg; r++) {
+                /* Do not attribute a neighbour's pages to this pool. */
+                if (a >= reg[r].lo && a + chunk <= reg[r].hi) {
+                    reg[r].pages += chunk / ZERO_SAMPLE_PAGE;
+                    reg[r].zero += (uint64_t)z;
+                }
+            }
         }
     }
-    uint64_t pooled = 0;
     bool shared_census = false;
     for (uint32_t r = 0; r < nreg; r++) {
         const NvnPoolHost *h = &g_nvn.pools[reg[r].slot - 1];
@@ -18503,12 +18534,10 @@ void o2n_nvn_mem_status(bool final)
            after the loop, not under each of their names. */
         const NvnCensus *k = reg[r].slot < NVN_CENSUS_POOLS ? &g_nvn_census[reg[r].slot] : NULL;
         shared_census |= !k;
-        uint64_t mapped = o2n_commit_mapped_bytes(c, reg[r].lo, reg[r].hi - reg[r].lo);
-        pooled += mapped;
-        O2N_INFO("memory: pool %u (%lu MiB, flags 0x%x): %lu MiB mapped, GPU windows %lu MiB, "
-                 "zero pages %lu%%, %lu MiB given back",
-                 reg[r].slot, MIB(h->size), h->flags, MIB(mapped), MIB(h->win_bytes),
-                 (unsigned long)(reg[r].pages ? reg[r].zero * 100 / reg[r].pages : 0),
+        O2N_INFO("memory: pool %u (%lu MiB, flags 0x%x): chunks cover %lu MiB, "
+                 "GPU windows %lu MiB, zero pages %lu/%lu sampled, %lu MiB given back",
+                 reg[r].slot, MIB(reg[r].hi - reg[r].lo), h->flags, MIB(reg[r].mapped),
+                 MIB(h->win_bytes), (unsigned long)reg[r].zero, (unsigned long)reg[r].pages,
                  MIB(h->dropped));
         if (k) {
             char name[24];
@@ -18527,10 +18556,9 @@ void o2n_nvn_mem_status(bool final)
                  (unsigned long)(g_discarded_bytes >> 20));
     }
     top_log();
-    uint64_t all = o2n_commit_bytes(c);
-    O2N_INFO("memory: outside the pools %lu MiB mapped, zero pages %lu%% (sampled 1 chunk in "
-             "%u)%s",
-             MIB(all > pooled ? all - pooled : 0),
-             (unsigned long)(out_pages ? out_zero * 100 / out_pages : 0), ZERO_SAMPLE_STRIDE,
-             final ? "; final" : "");
+    O2N_INFO("memory: lazy chunk coverage (upper bound): %lu MiB overlapping NVN pools "
+             "or shared windows, %lu MiB outside, zero pages outside %lu/%lu sampled "
+             "(1 chunk in %u)%s",
+             MIB(pooled), MIB(outside), (unsigned long)out_zero, (unsigned long)out_pages,
+             ZERO_SAMPLE_STRIDE, final ? "; final" : "");
 }

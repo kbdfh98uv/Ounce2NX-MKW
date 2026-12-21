@@ -45,6 +45,72 @@ O2N_IF_FS_ROM_STORAGE, offsetof(O2nIpcMsg,recv_addr), offsetof(O2nIpcMsg,recv_si
         return struct.unpack("<6I", raw.read_bytes())
 
 
+def exercise_census(elf):
+    """Count lazy chunks once across late pools, aliases and shared windows."""
+    records = []
+
+    class Census(Runtime):
+        def intercept(self, cpu, pc, size, name):
+            if name == "o2n_log":
+                fmt = bytes(cpu.mem_read(cpu.reg_read(X0 + 1), 160)).split(b"\0")[0]
+                if fmt.startswith(
+                    (b"memory: pool %u (", b"memory: lazy chunk coverage")
+                ):
+                    records.append(tuple(cpu.reg_read(X0 + i) for i in range(2, 8)))
+            super().intercept(cpu, pc, size, name)
+
+    runtime = Census(elf)
+    m, S, off = runtime.cpu, runtime.sym, runtime.layout
+    base, chunk = 0x3100000000, 65536
+    cap = 514 * MiB
+    bitmap, state = DATA + 4096, S["g_o2n_commit"]
+    assert runtime.call("o2n_commit_init", state, base, cap, 16, bitmap, DATA + 8192)
+    m.mem_write(state + 8, struct.pack("<Q", cap))
+    # 16 MiB up front and 2 MiB straddling the 512 MiB census boundary.
+    m.mem_write(bitmap, b"\xff" * 32)
+    m.mem_write(bitmap + 1022, b"\xff" * 4)
+    nvn = S["g_nvn"]
+    m.mem_write(nvn + off["top"], struct.pack("<I", 1782))
+
+    def pool(slot, start, size):
+        p = nvn + off["pools"] + (slot - 1) * off["pool_size"]
+        m.mem_write(p + off["pool_used_at"], struct.pack("<I", 1))
+        m.mem_write(p + off["pool_cpu_at"], struct.pack("<Q", base + start))
+        m.mem_write(p + off["pool_size_at"], struct.pack("<Q", size))
+
+    for i in range(8):
+        pool(i + 1, i * MiB, MiB)
+    pool(9, 0, MiB)
+    pool(1780, 8 * MiB, 4 * MiB)
+    pool(1782, 10 * MiB, 2 * MiB)
+    pool(20, 21 * MiB, 80 * MiB)  # untouched reservation
+    pool(21, 13 * MiB + 4096, 9 * chunk)  # spans ten chunks
+    pool(22, 512 * MiB - 4096, 8192)
+    pool(23, 12 * MiB, 4096)  # one chunk already inside a shared window
+    m.mem_write(S["g_share_top"], struct.pack("<I", 1))
+    m.mem_write(S["g_share"], struct.pack("<QQ", base + 12 * MiB, 4 * chunk))
+
+    def sample(cpu, pc, size, unused):
+        assert cpu.reg_read(X0 + 1) == 4096
+        cpu.reg_write(X0, int(cpu.reg_read(X0) % chunk < 8192))
+        cpu.reg_write(PC, cpu.reg_read(LR))
+
+    addr = S["o2n_safe_all_zero"]
+    m.hook_add(uc.UC_HOOK_CODE, sample, begin=addr, end=addr)
+    for safe in (0, 1):
+        m.mem_write(S["g_safe_reads"], bytes([safe]))
+        records.clear()
+        runtime.call("o2n_nvn_mem_status", 1)
+        assert [r[0] for r in records[:-1]] == [1780, 1782, 1, 2, 3, 4, 5, 6], records
+        assert [r[3] for r in records[:2]] == [4, 2]
+        # 12 MiB in large pools plus 10 + 2 + 4 unique chunks. Only
+        # sampled chunk 244 lies outside. No safe reads means no samples.
+        assert records[-1][:5] == (13, 5, 2 * safe, 16 * safe, 61), records
+    print(
+        "PASS linked NVN census, late slots, overlaps, boundary, shared windows and samples"
+    )
+
+
 def exercise(elf):
     runtime = Runtime(elf)
     m = runtime.cpu
@@ -270,4 +336,5 @@ if __name__ == "__main__":
         raise SystemExit(
             "usage: python3 -I tests/cpu/verify_mkw_pressure.py build/o2n-game.elf (assertions required)"
         )
+    exercise_census(sys.argv[1])
     exercise(sys.argv[1])
