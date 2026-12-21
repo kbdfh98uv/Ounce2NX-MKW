@@ -4,13 +4,15 @@
 
 ## Physical boot status
 
-[Combined shader inventory for 917504 (Spanish)](research/inventario-11581.md) records 11,551 packed keys out of 11,581 with the [experimental address map](research/shaders/ventanas-y-mesh.md). All 9,595 graphics combinations are present. The [30 NDSR candidates](research/shaders/ndsr-hmma-validation.md) remain separate in the default build. The opt-in pack covers this inventory but has no hardware validation. [JIS1](research/shaders/jis1-pool.md) retains its GPU texture lookup. Mesh replay remains disabled.
+**[Décimo arranque físico y candidato para el once](research/boot-10.md).** La consola montó las seis partes de la RomFS y abrió el índice de 11.581 shaders. Registró 63 dibujos y cero errores de creación de hilos. Se agotó la memoria durante la inicialización. Sigue pendiente confirmar el primer fotograma del juego. El perfil nuevo cambia la salida a 1280×720 y ajusta cuándo se asigna la memoria gráfica.
+
+[Combined shader inventory for 917504 (Spanish)](research/inventario-11581.md) records 11,551 packed keys out of 11,581 with the [experimental address map](research/shaders/ventanas-y-mesh.md). All 9,595 graphics combinations are present. The [30 NDSR candidates](research/shaders/ndsr-hmma-validation.md) remain separate in the default build. The opt-in pack covers this inventory and loaded on run ten. Equivalence on the GPU remains unverified. [JIS1](research/shaders/jis1-pool.md) retains its GPU texture lookup. Mesh replay remains disabled.
 
 [Upstream 0.1.5 review and test evidence (Spanish)](research/upstream-015.md) covers the partial merge, MKW's all-stage program mask, the linked ARM64 binder, pack reads and watchdog logging. The six logical lanes, three application CPUs and boot profile remain unchanged.
 
-[Informe del décimo arranque en español](research/arranque-10-verificacion.md) · Pruebas, resultados del paquete y límites de la verificación.
+[Verificación previa al décimo arranque en español](research/arranque-10-verificacion.md) · Pruebas, resultados del paquete y límites de la verificación.
 
-See the [tenth boot readiness review](research/tenth-boot-readiness.md) for the verified runtime, negative tests, transfer checks and remaining limits. The most recent console log is still from run nine.
+See the [tenth boot readiness review](research/tenth-boot-readiness.md) for the verified runtime, negative tests, transfer checks and remaining limits.
 
 The launcher now refuses duplicate title folders and checks the selected module build IDs and effective patch instructions before mapping. The supervisor records observed kernel thread usage during creation bursts. The [SD checks and sampling limits](research/tenth-boot-readiness.md#checks-on-the-selected-sd-files) distinguish these diagnostics from physical boot evidence.
 

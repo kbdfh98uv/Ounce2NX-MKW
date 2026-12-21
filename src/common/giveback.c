@@ -19,6 +19,7 @@ bool o2n_gb_init(O2nGiveback *g, uint64_t base, uint64_t size, uint64_t *bits)
     g->out = g->peak = g->given = g->taken = g->faults = g->reclaimed = 0;
     g->dropped = NULL;
     g->drop_bytes = 0;
+    g->fail_addr = g->fail_waits = g->fail_rc = 0;
     return true;
 }
 
