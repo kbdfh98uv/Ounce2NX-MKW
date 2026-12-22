@@ -1006,6 +1006,8 @@ bool o2n_game_info_load(O2nGameInfo *gi, const char *path)
             } else if (!gi->mem_bad_line) {
                 gi->mem_bad_line = lineno;
             }
+        } else if (strcmp(key, "physical_pool_lazy_probe") == 0) {
+            gi->pool_lazy_probe = strcmp(val, "on") == 0;
         } else if (gone_index(key) >= 0) {
             if (!gi->gone_line) {
                 gi->gone_line = lineno;

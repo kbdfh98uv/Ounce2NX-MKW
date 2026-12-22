@@ -593,6 +593,25 @@ static bool defer_backing(const NvnPoolHost *v, const NvnPoolHost *p, const O2nV
     return o2n_nvn_uncommitted(base + r->poff, r->size) != 0;
 }
 
+/* Experiment (game.ini physical_pool_lazy_probe, off by default): a bulk
+   mapping of a CPU-cached physical pool into a larger sparse pool stays
+   pending where the CPU never wrote its pages. The GPU reads 0 there and its
+   writes are dropped, so the picture may be wrong. Pages written later are
+   mapped only at the next use of the range. */
+uint8_t g_nvn_pool_lazy_probe;
+static bool probe_backing(const NvnPoolHost *v, const NvnPoolHost *p, const O2nVmapRun *r,
+                          uint64_t voff, uint64_t size)
+{
+    if (!g_nvn_pool_lazy_probe || !v->vp->sparse || v->size <= p->size ||
+        r->size < (4ull << 20) ||
+        p->flags != (NVN_POOL_CPU_CACHED | NVN_POOL_GPU_NO_ACCESS | NVN_POOL_COMPRESSIBLE |
+                     NVN_POOL_PHYSICAL)) {
+        return false;
+    }
+    uint64_t addr = (uint64_t)(uintptr_t)p->cpu + r->poff + (voff - r->voff);
+    return o2n_nvn_uncommitted(addr, size) == size;
+}
+
 uint32_t o2n_nvn_vmap(uint32_t slot, const NvnVmapReq *q, uint32_t n)
 {
     NvnPoolHost *v = &g_nvn.pools[slot - 1];
@@ -653,7 +672,7 @@ uint32_t o2n_nvn_vmap(uint32_t slot, const NvnVmapReq *q, uint32_t n)
                             .poff = (uint64_t)q[i].poff,
                             .pslot = q[i].pslot,
                             .kind = KIND_PITCH};
-            bool defer = defer_backing(v, p, &r);
+            bool defer = defer_backing(v, p, &r) || probe_backing(v, p, &r, r.voff, r.size);
             rc = defer ? run_pending(v, vp, &r) : run_map(slot, v, vp, &r);
             if (!rc && defer && (p->flags & NVN_POOL_CPU_CACHED)) {
                 static uint32_t cached;
@@ -809,6 +828,10 @@ static uint32_t ensure_runs(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, 
         O2nVmapRun r = vp->run[i].r;
         uint64_t a = lo > r.voff ? lo : r.voff;
         uint64_t b = hi < r.voff + r.size ? hi : r.voff + r.size;
+        if (probe_backing(v, &g_nvn.pools[r.pslot - 1], &r, a, b - a)) {
+            i++;
+            continue;
+        }
         O2nVmapRun keep[2];
         uint32_t k = o2n_vmap_cut(&r, a, b, keep);
         /* Keep enough metadata for both sides and a failed middle.

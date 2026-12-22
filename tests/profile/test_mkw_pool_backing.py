@@ -176,6 +176,32 @@ int main(void) {
         assert(!v[i].vpend);
     }
     assert(!g_nvn_vp_runs && !g_vp_map_live && creates == closes);
+
+    /* Probe: a bulk mapping of pages the CPU never wrote, into a larger
+       sparse pool, stays pending through mapping and texture use. */
+    struct NvnVPool big = {.sparse = true, .span = 4*n, .textures = 1};
+    v[0] = (NvnPoolHost){.used=1, .gpu=0x600000000ull, .flags=0x2a1, .size=4*n, .vp=&big,
+                         .vraw=1};
+    NvnVmapReq req = {.pslot=1, .size=n/2, .storage_class=0x100};
+    unsigned before = maps;
+    g_nvn_pool_lazy_probe = 1;
+    missing = n/2;
+    assert(probe_backing(v, p, &(O2nVmapRun){.size=n/2, .pslot=1}, 0, n/2));
+    assert(!probe_backing(v, p, &(O2nVmapRun){.size=VP_WINDOW, .pslot=1}, 0, VP_WINDOW));
+    g_nvn_pool_lazy_probe = 0;
+    assert(!probe_backing(v, p, &(O2nVmapRun){.size=n/2, .pslot=1}, 0, n/2));
+    g_nvn_pool_lazy_probe = 1;
+    assert(!o2n_nvn_vmap(2, &req, 1));
+    assert(big.n == 1 && big.run[0].pending && maps == before);
+    missing = VP_WINDOW; /* the mock answers this for one window: untouched */
+    assert(!o2n_nvn_vpool_ensure(2, 0, VP_WINDOW));
+    assert(big.n == 1 && big.run[0].pending && maps == before);
+    missing = 0; /* the CPU wrote it: mapped at the next use */
+    assert(!o2n_nvn_vpool_ensure(2, 0, VP_WINDOW));
+    assert(maps == before + 1);
+    while (big.n) run_unmap(v, &big, 0);
+    free(big.run);
+    assert(!v->vpend && !g_nvn_vp_runs && creates == closes);
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:

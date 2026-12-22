@@ -373,6 +373,7 @@ typedef struct {
     O2nMemoryMode memory;
     uint32_t lazy_heap_mib;  /* O2N_LAZY_HEAP_MIB_MIN..MAX */
     uint32_t lazy_chunk_kib; /* a power of two, 4..2048 */
+    bool pool_lazy_probe;    /* physical_pool_lazy_probe = on: an experiment */
     /* The first line of a key the runtime no longer takes (1-based, 0 if
        none) and which key it is (o2n_config_gone names it and says why):
        the boot refuses it. */

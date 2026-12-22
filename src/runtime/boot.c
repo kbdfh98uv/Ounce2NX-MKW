@@ -39,6 +39,7 @@
 #include "o2n/version.h"
 #include "worker_profile.h"
 #include "boot_profile.h"
+extern uint8_t g_nvn_pool_lazy_probe; /* nvn_vpool.c */
 
 /* The log names the runtime's build by its linker build ID (the module ID
    of its NSO), not by a commit: no git name in the runtime, so a commit that
@@ -2310,6 +2311,10 @@ int o2n_boot(const O2nConfig *cfg, const O2nGameInfo *gi, const char *game,
                 gi->mem_bad_line);
     }
     log_memory("after RomFS");
+    g_nvn_pool_lazy_probe = gi->pool_lazy_probe;
+    if (g_nvn_pool_lazy_probe) {
+        O2N_INFO("experiment: physical_pool_lazy_probe is on; textures may be missing or black");
+    }
     if (gi->memory == O2N_MEMORY_LAZY || gi->memory == O2N_MEMORY_LAZY_REQUIRED) {
         uint32_t shift = 10;
         while ((1u << (shift - 10)) < gi->lazy_chunk_kib) {
