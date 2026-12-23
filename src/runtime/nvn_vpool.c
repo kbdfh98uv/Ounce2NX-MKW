@@ -865,38 +865,58 @@ static uint32_t ensure_runs(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, 
 
 /* physical_pool_lazy_probe: a texture is made once, so nothing looks at its
    range again. Before a submit, map the windows of the probe's pending runs
-   that the CPU has written since. A failed map is retried at the next one. */
+   that the CPU has written since: first those whose memory is all there,
+   then the part written ones, which cost memory. After a failure the part
+   written ones wait PROBE_WAIT submits (a refused mapping runs a reclaim). */
+#define PROBE_WAIT 64
+static uint32_t g_probe_wait, g_probe_windows;
 void o2n_nvn_vpool_probe_sweep(void)
 {
     if (!g_nvn_pool_lazy_probe) {
         return;
     }
-    for (uint32_t slot = 1; slot <= NVN_MAX_POOLS; slot++) {
-        NvnPoolHost *v = &g_nvn.pools[slot - 1];
-        struct NvnVPool *vp = v->vp;
-        if (!v->used || !vp || !vp->sparse || !v->vpend) {
-            continue;
-        }
-        for (uint32_t i = 0; i < vp->n; i++) {
-            O2nVmapRun r = vp->run[i].r;
-            const NvnPoolHost *p = &g_nvn.pools[r.pslot - 1];
-            if (!vp->run[i].pending || v->size <= p->size ||
-                p->flags != (NVN_POOL_CPU_CACHED | NVN_POOL_GPU_NO_ACCESS |
-                             NVN_POOL_COMPRESSIBLE | NVN_POOL_PHYSICAL)) {
+    int passes = g_probe_wait ? 1 : 2;
+    if (g_probe_wait) {
+        g_probe_wait--;
+    }
+    for (int pass = 0; pass < passes; pass++) {
+        for (uint32_t slot = 1; slot <= NVN_MAX_POOLS; slot++) {
+            NvnPoolHost *v = &g_nvn.pools[slot - 1];
+            struct NvnVPool *vp = v->vp;
+            if (!v->used || !vp || !vp->sparse || !v->vpend) {
                 continue;
             }
-            for (uint64_t a = r.voff, b; a < r.voff + r.size; a = b) {
-                b = (a & ~(VP_WINDOW - 1)) + VP_WINDOW;
-                b = b < r.voff + r.size ? b : r.voff + r.size;
-                uint64_t addr = (uint64_t)(uintptr_t)p->cpu + r.poff + (a - r.voff);
-                if (o2n_nvn_uncommitted(addr, b - a) == b - a) {
+            for (uint32_t i = 0; i < vp->n; i++) {
+                O2nVmapRun r = vp->run[i].r;
+                const NvnPoolHost *p = &g_nvn.pools[r.pslot - 1];
+                if (!vp->run[i].pending || v->size <= p->size ||
+                    p->flags != (NVN_POOL_CPU_CACHED | NVN_POOL_GPU_NO_ACCESS |
+                                 NVN_POOL_COMPRESSIBLE | NVN_POOL_PHYSICAL)) {
                     continue;
                 }
-                if (o2n_nvn_vpool_ensure(slot, a, b - a)) {
+                for (uint64_t a = r.voff, b; a < r.voff + r.size; a = b) {
+                    b = (a & ~(VP_WINDOW - 1)) + VP_WINDOW;
+                    b = b < r.voff + r.size ? b : r.voff + r.size;
+                    uint64_t addr = (uint64_t)(uintptr_t)p->cpu + r.poff + (a - r.voff);
+                    uint64_t need = o2n_nvn_uncommitted(addr, b - a);
+                    if (need == b - a || (!pass && need)) {
+                        continue;
+                    }
+                    if (o2n_nvn_vpool_ensure(slot, a, b - a)) {
+                        g_probe_wait = PROBE_WAIT;
+                        if (pass) {
+                            return;
+                        }
+                        i = vp->n; /* this pool: at the next submit */
+                        break;
+                    }
+                    g_probe_windows++;
+                    if (!(g_probe_windows & (g_probe_windows - 1))) {
+                        O2N_INFO("experiment: %u windows mapped before a submit", g_probe_windows);
+                    }
+                    i = UINT32_MAX; /* the runs moved: from the first again */
                     break;
                 }
-                i = UINT32_MAX; /* the runs moved: from the first again */
-                break;
             }
         }
     }

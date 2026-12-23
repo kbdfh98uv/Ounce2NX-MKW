@@ -43,7 +43,11 @@ static unsigned creates, closes, flushes, maps, fail_commit, fail_alloc, fail_ma
 static uint64_t address, length;
 static O2nCommit g_heap;
 #define g_o2n_commit g_heap
-static uint64_t o2n_nvn_uncommitted(uint64_t addr, uint64_t size) {return missing;}
+static uint64_t partial_below; /* 0: off. Else pages below it are part written */
+static unsigned refused;
+static uint64_t o2n_nvn_uncommitted(uint64_t addr, uint64_t size) {
+    return addr < partial_below ? 0x10000 : missing;
+}
 static bool o2n_nv_resource_stopped(void) {return false;}
 static bool o2n_nv_resource_failure(Result rc, const char *tag) {return false;}
 static void idle_queues(void) {}
@@ -80,6 +84,7 @@ static Result o2n_nvn_commit(NvnPoolHost *p, uint32_t slot, uint64_t addr, uint6
     assert(slot == 1 && p == g_nvn.pools);
     address = addr;
     length = size;
+    if (addr < partial_below) return ++refused, k_fail; /* no memory for the rest */
     return fail_commit;
 }
 static Result xmap_run(uint32_t s, NvnPoolHost *v, struct NvnVPool *vp, VpRun *e, int x) {
@@ -221,6 +226,25 @@ int main(void) {
     g_nvn_pool_lazy_probe = 1;
     o2n_nvn_vpool_probe_sweep();
     assert(maps > before && !v->vpend);
+    while (big.n) run_unmap(v, &big, 0);
+    free(big.run);
+    assert(!g_nvn_vp_runs && creates == closes);
+
+    /* A window there is no memory for must not hold back written ones, and
+       is not retried at every submit. */
+    big = (struct NvnVPool){.sparse = true, .span = 4*n, .textures = 1};
+    missing = req.size;
+    assert(!o2n_nvn_vmap(2, &req, 1));
+    before = maps;
+    missing = 0;
+    partial_below = base + VP_WINDOW;
+    o2n_nvn_vpool_probe_sweep();
+    assert(maps == before + 7 && v->vpend == 1 && refused == 1);
+    o2n_nvn_vpool_probe_sweep();
+    assert(refused == 1);
+    for (unsigned i = 0; i < 64; ++i) o2n_nvn_vpool_probe_sweep();
+    assert(refused == 2);
+    partial_below = 0;
     while (big.n) run_unmap(v, &big, 0);
     free(big.run);
     assert(!g_nvn_vp_runs && creates == closes);
