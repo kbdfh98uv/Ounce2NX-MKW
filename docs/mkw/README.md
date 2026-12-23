@@ -4,6 +4,8 @@
 
 ## Physical boot status
 
+**[Memoria en Switch V1, 2026-12-22](research/memoria-2026-12-22.md).** La última ejecución llegó a la pantalla de carga. Hay cambios en el código para dos límites de memoria, sin probar en consola.
+
 **[Arranque once y candidato para el doce](research/boot-11.md).** En la Switch V1 se registraron 2.049 dibujos antes del acceso nulo de la cámara USB. El registro no confirma un fotograma presentado por el juego. El nuevo par de NSP y game.ini requiere 23 parches y 205 palabras auxiliares. Se conservan las seis partes de RomFS y los shaders.
 
 **[Décimo arranque físico y candidato para el once](research/boot-10.md).** La consola montó las seis partes de la RomFS y abrió el índice de 11.581 shaders. Registró 63 dibujos y cero errores de creación de hilos. Se agotó la memoria durante la inicialización. Sigue pendiente confirmar el primer fotograma del juego. El perfil nuevo cambia la salida a 1280×720 y ajusta cuándo se asigna la memoria gráfica.
