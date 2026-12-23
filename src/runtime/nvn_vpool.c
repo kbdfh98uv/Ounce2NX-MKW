@@ -597,7 +597,7 @@ static bool defer_backing(const NvnPoolHost *v, const NvnPoolHost *p, const O2nV
    mapping of a CPU-cached physical pool into a larger sparse pool stays
    pending where the CPU never wrote its pages. The GPU reads 0 there and its
    writes are dropped, so the picture may be wrong. Pages written later are
-   mapped only at the next use of the range. */
+   mapped before the next submit (o2n_nvn_vpool_probe_sweep). */
 uint8_t g_nvn_pool_lazy_probe;
 static bool probe_backing(const NvnPoolHost *v, const NvnPoolHost *p, const O2nVmapRun *r,
                           uint64_t voff, uint64_t size)
@@ -861,6 +861,45 @@ static uint32_t ensure_runs(uint32_t slot, NvnPoolHost *v, struct NvnVPool *vp, 
         }
     }
     return 0;
+}
+
+/* physical_pool_lazy_probe: a texture is made once, so nothing looks at its
+   range again. Before a submit, map the windows of the probe's pending runs
+   that the CPU has written since. A failed map is retried at the next one. */
+void o2n_nvn_vpool_probe_sweep(void)
+{
+    if (!g_nvn_pool_lazy_probe) {
+        return;
+    }
+    for (uint32_t slot = 1; slot <= NVN_MAX_POOLS; slot++) {
+        NvnPoolHost *v = &g_nvn.pools[slot - 1];
+        struct NvnVPool *vp = v->vp;
+        if (!v->used || !vp || !vp->sparse || !v->vpend) {
+            continue;
+        }
+        for (uint32_t i = 0; i < vp->n; i++) {
+            O2nVmapRun r = vp->run[i].r;
+            const NvnPoolHost *p = &g_nvn.pools[r.pslot - 1];
+            if (!vp->run[i].pending || v->size <= p->size ||
+                p->flags != (NVN_POOL_CPU_CACHED | NVN_POOL_GPU_NO_ACCESS |
+                             NVN_POOL_COMPRESSIBLE | NVN_POOL_PHYSICAL)) {
+                continue;
+            }
+            for (uint64_t a = r.voff, b; a < r.voff + r.size; a = b) {
+                b = (a & ~(VP_WINDOW - 1)) + VP_WINDOW;
+                b = b < r.voff + r.size ? b : r.voff + r.size;
+                uint64_t addr = (uint64_t)(uintptr_t)p->cpu + r.poff + (a - r.voff);
+                if (o2n_nvn_uncommitted(addr, b - a) == b - a) {
+                    continue;
+                }
+                if (o2n_nvn_vpool_ensure(slot, a, b - a)) {
+                    break;
+                }
+                i = UINT32_MAX; /* the runs moved: from the first again */
+                break;
+            }
+        }
+    }
 }
 
 /* --- textures ----------------------------------------------------------------------- */

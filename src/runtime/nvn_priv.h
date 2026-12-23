@@ -1025,6 +1025,7 @@ bool o2n_nvn_ximg_tex(DkImage *img, const DkImageLayout *l, uint32_t slot, struc
 /* Maps the runs of virtual pool slot under [off, off + size) that wait for
    their first use (service thread). */
 uint32_t o2n_nvn_vpool_ensure(uint32_t slot, uint64_t off, uint64_t size);
+void o2n_nvn_vpool_probe_sweep(void);
 bool o2n_nvn_vpool_buffer_mapped(uint32_t slot, uint64_t off, uint64_t size);
 /* Bytes of [addr, addr + size) of a pool's memory not committed now: lazy
    memory never mapped, or given back (o2n/giveback.h). */

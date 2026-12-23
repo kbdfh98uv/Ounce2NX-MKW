@@ -202,6 +202,28 @@ int main(void) {
     while (big.n) run_unmap(v, &big, 0);
     free(big.run);
     assert(!v->vpend && !g_nvn_vp_runs && creates == closes);
+
+    /* Pages written after the texture exists are mapped before the next
+       submit, with no further use of the range. Whole windows only: the
+       mock answers `missing` for any length. */
+    big = (struct NvnVPool){.sparse = true, .span = 4*n, .textures = 1};
+    req.size = 8*VP_WINDOW;
+    missing = req.size;
+    assert(!o2n_nvn_vmap(2, &req, 1));
+    before = maps;
+    missing = VP_WINDOW; /* every window untouched */
+    o2n_nvn_vpool_probe_sweep();
+    assert(maps == before && big.n == 1);
+    missing = 0; /* all written */
+    g_nvn_pool_lazy_probe = 0;
+    o2n_nvn_vpool_probe_sweep();
+    assert(maps == before); /* off by default */
+    g_nvn_pool_lazy_probe = 1;
+    o2n_nvn_vpool_probe_sweep();
+    assert(maps > before && !v->vpend);
+    while (big.n) run_unmap(v, &big, 0);
+    free(big.run);
+    assert(!g_nvn_vp_runs && creates == closes);
 }
 '''
         with tempfile.TemporaryDirectory() as tmp:

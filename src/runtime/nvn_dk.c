@@ -5749,6 +5749,7 @@ static void ring_submit(NvnQueueHost *q)
     DkCmdList list = dkCmdBufFinishList(q->cb);
     gpu_error_poll(q, g_ring_rec_lo[q - g_nvn.queues]);
     g_ring_rec_lo[q - g_nvn.queues] = q->records;
+    o2n_nvn_vpool_probe_sweep();
     dkQueueSubmitCommands(q->q, list);
     dkQueueFlush(q->q);
     if (r->raw.current) {
