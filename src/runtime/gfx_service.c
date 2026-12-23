@@ -362,8 +362,9 @@ uint32_t o2n_gfx_service_handle(void)
    and the GPU driver's own process stopped soon after, which takes the
    whole system down. What uses the memory per block is unverified. Taken
    from the runtime's heap (O2N_LAUNCHER_HEAP); o2n_nv_status reads what is
-   left. */
-#define O2N_NV_TRANSFERMEM (24u << 20)
+   left. Mario Kart World used up 24 MiB (240 KiB left at 2917 blocks, then
+   nvmap returned 0x235c); 48 MiB is not yet verified on hardware. */
+#define O2N_NV_TRANSFERMEM (48u << 20)
 #define LIBNX_NV_TRANSFERMEM (8u << 20)
 u32 __nx_nv_transfermem_size = O2N_NV_TRANSFERMEM;
 
