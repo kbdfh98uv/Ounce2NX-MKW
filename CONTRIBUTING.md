@@ -1,4 +1,9 @@
-# Contributing to Ounce2NX-MK
+# Contributing to Ounce2NX-MKW
+
+> [!IMPORTANT]
+> Development ended on 2026-12-27. This repository is retained as a historical reference, not a supported or playable port. There are no planned releases, support or feature reviews. See the [final project status](docs/mkw/final-status.md).
+
+The original reporting and contribution guidance is preserved below for historical reference; it is not an invitation to submit new fixes or continue the port.
 
 Thanks for your interest. This is an experimental fork targeting Mario Kart World 1.8.0 on Switch 1, not a finished game port.
 
@@ -16,4 +21,4 @@ Never attach original NSOs, ROMs, NUP/NSP/XCI files, keys, proprietary shaders, 
 - Record source provenance and preserve applicable copyright/licence notices. No game-derived code or assets.
 - Run `make check-public` before publishing changes. Follow the [build guide](docs/building.md) for runtime builds.
 
-For general upstream Ounce2NX usage, see [the original project](https://github.com/traumzip/Ounce2NX). For this fork, report issues [here](https://github.com/kbdfh98uv/Ounce2NX-MK/issues).
+For general upstream Ounce2NX usage, see [the original project](https://github.com/traumzip/Ounce2NX). This fork is no longer actively triaging issues.

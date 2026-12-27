@@ -1,5 +1,8 @@
 # NVN indirect draws with a GPU count
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 The reference MKW runtime identifies an indexed indirect-count caller in its run 43. The draw records occupy 16 bytes for array draws and 20 for indexed draws, as consumed by Deko3D's native Maxwell indirect commands. The previous recorder translated only the first 16 bytes of either array. It could leave later draw records beyond the partial mapping. The previous replay also required a CPU alias of the count and could skip a draw list whose count was written to GPU-only memory.
 
 Recording now translates the full strided argument span. Replay copies the count into the existing queue's CPU-uncached staging block, after earlier GPU writes, and waits for completion before the CPU reads it. Replay checks the actual capped count's argument span against the live mappings, including pitch runs in a virtual pool, before recording the GPU draws. Individual index values still come from the guest's GPU buffers. Cross-queue dependencies still follow the game's fences. The queue wait remains a performance cost.

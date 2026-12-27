@@ -1,5 +1,8 @@
 # Graphics: NVN2 to Maxwell
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 ## Runtime architecture
 
 src/runtime/gfx.c, gfx_service.c, nvn.c, nvn_dk.c, nvn_vpool.c, nvn_upscale.c, common/nvn_cmd.c, nvn_fmt.c, nvn_state.c, nvn_vmap.c, include/o2n/nvn_abi.h. Hook NVN entry points by SDK exports/proc lookup. Guest threads record commands with runtime's own data structures, graphics service thread owns deko3d device and replays command buffers on submit (every submit flushed in snapshot). Create memory blocks only when required, ensure pages mapped, translate formats/state/descriptors, bind translated shader programs, issue draw/compute/copy/barrier/sync and present via owned RGBA8 swapchain. Device capability queries report supported features; unknown items log and return zero. GPU memory aliases and synchronization must remain correct. No full NVN2 implementation: ray tracing, VRS, dirty tile maps, HDR, GPU-generated commands and mesh draws are among unsupported entry points, logging once and returning zero. A DLSS evaluation path is separately approximated by a filtered copy or the runtime's spatial upscale, not real DLSS.

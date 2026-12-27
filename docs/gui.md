@@ -1,7 +1,10 @@
 # The desktop app
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](mkw/final-status.md).
+
 The desktop app takes a game from your dump to a title on the console and
-copies everything to the SD card. It runs on Linux, and on Windows in WSL2.
+copies everything to the SD card. The inherited tools described below ran on Linux and Windows through WSL2. The separate, historical [Windows-native integration](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/e9734ec7ae29da9b727db8ec9f679a2b2402acfb/docs/mkw/windows-native-integration.md) documents the later experimental portable tooling; it is not actively supported.
 
 ## AppImage
 
@@ -17,7 +20,7 @@ gvfs-mtp (USB copies), and zenity or kdialog for file dialogs (without one,
 paths are typed).
 
 On Windows it runs in WSL2 with Ubuntu. See the
-[README](../README.md#windows-wsl2) for the packages and memory settings.
+[README](../README.md#developer-quick-start) for the packages and memory settings.
 
 To run a build from source instead: `make gui`, then
 `build/gui/ounce2nx-gui` ([building.md](building.md)).

@@ -1,5 +1,8 @@
 # MKW 1.8.0 — physical memory strategy (2026-12-07)
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Research decision proposal only; no production implementation changes. Reviewed the supplied Ounce2NX, nxnative and mkw-recomp ZIPs. Verified Git blob hashes of commit_boot.c, gate.c, reclaim.c, nvn.c, nvn_dk.c, nvn_vpool.c, config/game.npdm.json and scripts/pack-game.py match fork HEAD cdbc913. No dump or Switch hardware measurements.
 
 ## Evidence and interpretation

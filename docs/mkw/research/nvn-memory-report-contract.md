@@ -1,5 +1,8 @@
 # MKW GPU address and report contract
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 Baseline b985077fa8374d695a3ccfe5b35024e0bd6aba52; SDK identity as pinned in 917504. Reviewed the private SQLite catalog, exact selected pseudocode and indexed SDK globals. No proprietary instructions or source are distributed.
 
 - SDK +0x641900 derives a buffer address from the pool's base and buffer offset; the backport must translate that entire buffer range into a valid Maxwell mapping. MAIN has 317 indexed references to BufferGetAddress outside bulk lookup. The existing whole-pool fast path omitted range validation, and the service path checked only the start. Addition could wrap in partial paths. All paths now use subtraction-based span validation; zero length still names one byte, as before. A virtual mapping failure propagates rather than returning its address or substituting the physical stand-in. The pre-existing fallback for physical allocation failure is not redesigned here.

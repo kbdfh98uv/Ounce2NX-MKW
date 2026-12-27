@@ -1,5 +1,8 @@
 # Apply findings to MKW 1.8.0
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 No numbered phases. Earliest concrete blockers first, independent investigations in parallel only when useful. Target remains a complete race before 2026-12-14 Uruguay time; not guaranteed.
 
 | Finding | Evidence | Next action |

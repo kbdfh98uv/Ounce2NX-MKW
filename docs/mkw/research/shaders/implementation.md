@@ -1,5 +1,8 @@
 # Proposed implementation order (not numbered project phases)
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 The most immediate shader blocker confirmed by reproducible synthetic tests is missing BAHS extraction, not unimplemented UP2UR or a proven 48 KiB limit.
 
 - Adapt nxnative MIT BAHS parser into Ounce2NX extractor, preserving runtime key ABI. Add bounded SARC/member recursion, explicit unsupported/error census and NDSR only as needed. Include synthetic tests for false descriptors inside controls, descriptor-like payload outside records, malformed/empty arrays, out-of-bounds code, reflection-only BAHS, nested compression, duplicate keys/variant metadata and stage mismatch. Regression tests for existing BNSH/GLSLC paths. Compare raw records and unique keys separately. Record source path/hash and license.

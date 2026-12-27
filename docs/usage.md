@@ -1,5 +1,8 @@
 # Command line
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](mkw/final-status.md).
+
 The desktop app ([gui.md](gui.md)) does all of this for you. These are the
 same steps by hand, for a build from source ([building.md](building.md)).
 Run `source scripts/env.sh` first in every new shell.

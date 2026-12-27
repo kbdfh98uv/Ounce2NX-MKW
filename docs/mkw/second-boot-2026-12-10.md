@@ -1,5 +1,8 @@
 # Second physical boot on Switch V1
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](final-status.md).
+
 The console ran build `d46c2f55803cb50c` from the [NVN2 231.39 artifact](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48621277095/artifacts/16440953256). MAIN queried NVN2 major `231` at `+0xdd0878` and minor `39` at `+0xdd088c`, passed the previous data abort and initialized a 1280×720 swapchain with three textures. The final status was 35 guest threads created, 87,936 SVC calls and 851 IPC calls. The sampled peak was 1,472 MiB of physical memory used, with 1,812 MiB free at that sample and no failed physical maps. The game stayed on a black screen. See the [first abort analysis](nvn2-boot-2026-12-10.md).
 
 ## Initialization worker waiting for GameChat

@@ -1,5 +1,8 @@
 # Native Mesh Command Execution
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Implementation: [83d0a61](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/83d0a610d516a780a309f1837164c57cc9b5ae2c). New isolated service-thread command encoder in src/runtime/nvn_mesh_exec.c and include/o2n/mesh_exec.h, built against the supplied Deko3D public header. This is not an enabled NVN replay path: the actual GPU memory providers, fences, original fragment state and draw hooks remain to be integrated.
 
 ## Module residency

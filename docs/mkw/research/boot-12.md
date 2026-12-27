@@ -1,6 +1,11 @@
 # Mario Kart World 1.8.0 en Switch V1, arranque doce
 
+> [!NOTE]
+> **Registro histórico — proyecto discontinuado (2026-12-27).** Este documento conserva la evidencia y las limitaciones de su momento; las tareas pendientes no son planes activos. Véase el [estado final del proyecto](../final-status.md).
+
 **Primer fotograma del juego confirmado por lectura de la textura en la consola.** La Switch registró al menos 256 presentaciones de NVN. Después se agotó la memoria física disponible para el proceso. El registro permite comprobar que la imagen cambió, pero no identifica la escena ni demuestra que se haya llegado al menú o a una carrera.
+
+**Informe posterior:** el [registro de memoria del 22 de diciembre](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/e9734ec7ae29da9b727db8ec9f679a2b2402acfb/docs/mkw/research/memoria-2026-12-22.md) documenta cinco registros y una última ejecución con 272 presentaciones y pantalla de carga observada por el dueño, seguida de un fallo de memoria del controlador gráfico. Las correcciones posteriores no se probaron en consola. El proyecto se discontinuó sin verificar el menú ni una carrera.
 
 ## Qué se ejecutó
 

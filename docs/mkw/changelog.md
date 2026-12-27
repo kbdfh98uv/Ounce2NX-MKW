@@ -1,6 +1,20 @@
 # Fork change history
 
-Unreleased development changes, relative to upstream Ounce2NX v0.1.3. This is not a release announcement. The upstream [CHANGELOG](../../CHANGELOG.md) is retained unchanged for its release tooling.
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](final-status.md).
+
+Unreleased development changes, relative to upstream Ounce2NX v0.1.3. This is not a release announcement. The upstream [CHANGELOG](../../CHANGELOG.md) retains its release entries for historical context and release tooling.
+
+## Final repository milestones (chronological, most recent first)
+
+| Date | Source | Verification scope |
+| --- | --- | --- |
+| 2026-12-27 | [Final project status](final-status.md) | Documentation-only closure. No new release or gameplay certification. |
+| 2026-12-22 | [Windows-native branch memory report](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/e9734ec7ae29da9b727db8ec9f679a2b2402acfb/docs/mkw/research/memoria-2026-12-22.md) · [branch head](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/e9734ec7ae29da9b727db8ec9f679a2b2402acfb) | Five physical console logs; owner-observed loading screen, 272 presentations in final run, then graphics-driver memory failure. Later experimental fixes remained untested on console. |
+| 2026-12-22 | [Diagnostic branch](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/9e5d0c06b86b00cff4c1d04c168b65d2c48ed737) | Branch-only diagnostic work; not merged into main. |
+| 2026-12-21 | [Final implementation snapshot on main](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/e3c4302e4948007ee300aa443877987e246a6c69) · [run twelve](research/boot-12.md) | First sampled game frame, at least 256 presentations, followed by process-memory exhaustion. |
+
+## Earlier development record
 
 | Change | Source | Verification scope |
 | --- | --- | --- |

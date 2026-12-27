@@ -1,5 +1,8 @@
 # MKW 1.8.0 worker budget and ninth-boot fault
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 This analysis applies to update 917504 and the full MAIN ID pinned in
 [version.ini](../../../games/mario-kart-world/versions/917504/version.ini).
 All offsets below are hexadecimal MAIN RVAs unless marked SDK. The owner’s

@@ -1,5 +1,8 @@
 # December 11 fork/PR integration and private pack review
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 Inputs: the owner-supplied MIT Ounce2NX snapshots (Zelda EVT150, Fire Emblem experimental runtime 0.1.4, Bananza) and the five PR snapshots. All source changes here are selective; the private game-derived pack, pseudocode and databases are not committed.
 
 ## Integrated

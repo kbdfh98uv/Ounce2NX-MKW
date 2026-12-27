@@ -1,5 +1,8 @@
 # Compute limits and mesh/task
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 ## Shared memory: native first
 
 nxnative docs/reference/shaders.md "Compute shared memory past 32 KB": base MKW 168 kernels declare 49152 bytes; on Apple GPU with 32768-byte limit, dispatches skipped and title geometry black. 84 have barriers, none shared atomics in that catalog. Base-game observed direct dispatches 1–3 groups, 6 per race frame. Not a verified 1.8.0 count. Metal spill initially indexed slices modulo 512, corrupting data when groups overlapped; fixed unique slice per whole-grid workgroup and appropriate device barriers; indirect counts resolved before allocating. Executed supplied test_dmsh_tg_spill.py in Linux: 6 tests, 4 passed, 2 skipped (Metal compiler/execution unavailable).

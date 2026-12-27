@@ -1,5 +1,8 @@
 # P01/P02 — RomFS alternatives and recommendation (2026-12-07)
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Research only: no production code changed. Reviewed the supplied Ounce2NX snapshot against fork HEAD 77b14be. Matching blob IDs: romfs_boot.c 6617cdc4f7ed9a600f001afa7721202a48cb9767; common/romfs.c 8b6ec239818d6ec159dc30948153714fd40f2c8b; loader.h ad51b98c4919133c47c40bf8048003a41b8c9765; ipc.h 625c6f8376735815bc0ea1f4a09f311dc8798456.
 
 ## Root cause

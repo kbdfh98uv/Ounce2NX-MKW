@@ -1,5 +1,8 @@
 # Native Mesh NVN2 Integration — diagnostic replay and service bridge
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Implementation: [eadf822](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/eadf822fa0db378a1178e3195c802e4c944aedc1). This is partial integration, not an enabled mesh renderer.
 
 ## ABI and discovery

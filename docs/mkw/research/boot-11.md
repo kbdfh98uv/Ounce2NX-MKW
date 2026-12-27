@@ -1,5 +1,8 @@
 # Mario Kart World 1.8.0 en Switch V1, arranque once
 
+> [!NOTE]
+> **Registro histórico — proyecto discontinuado (2026-12-27).** Este documento conserva la evidencia y las limitaciones de su momento; las tareas pendientes no son planes activos. Véase el [estado final del proyecto](../final-status.md).
+
 La consola ejecutó el runtime `7fb47c1b950c3aad` con los cinco módulos de la actualización 917504, 21 parches y 195 palabras auxiliares. El último registro termina en una consulta de la cámara USB. **Sigue sin confirmarse un fotograma presentado por el juego.** El contador inicial incluye el fondo negro del runtime. Se registraron pausas de 15 y 75 segundos sin otra presentación.
 
 ## Qué cambió en la consola

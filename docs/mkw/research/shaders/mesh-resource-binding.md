@@ -1,5 +1,8 @@
 # Native Mesh Resource Binding
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Implemented offline plan/resolver in [be9d157](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/be9d157466c8c5fb25afc3b7ada164d1e31656e8) and logical replay capture in [1d8d456](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/1d8d456e9a723ac7141dd30158d0daeda329a62b). Partial runtime integration: recorded bindings are retained, but no mesh draw consumes them yet. Do not claim only hardware certification remains.
 
 ## Evidence and design

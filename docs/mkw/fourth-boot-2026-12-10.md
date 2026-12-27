@@ -1,5 +1,8 @@
 # Fourth physical boot: offline USB camera context
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](final-status.md).
+
 Build `cc7d76e91f9d65fa` from [CI](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48645145492) confirmed the native-image builder correction: 384x216 format 0x38 resolved and real zeroed Maxwell storage was allocated. The guest then allocated pool 351 and aborted at SDK +0x1a4540, with caller chain SDK +0x46e8b8, MAIN +0xcdebf8, +0xcdc348. 28,313 live textures and 1,664 buffers (pools 8+), peak sampled physical usage 1,486 MiB, minimum sampled free 1,798 MiB, final 1,385 used/1,899 free; no failed physical maps. Only the runtime's initial black frame is certified. No gameplay or FPS claim.
 
 ## Root cause and next dependency

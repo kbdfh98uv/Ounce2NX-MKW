@@ -1,5 +1,8 @@
 # Native Mesh Vertex Adapter
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Implemented in [37fcbe1](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/37fcbe16947459699e5b4337cb808c693bcfcb7a). Experimental offline GLSL vertex-pulling generator and complete synthetic OpenGL rasterization test. No NVN hook, DKSH pack, or Deko3D execution change.
 
 ## Linkage contract

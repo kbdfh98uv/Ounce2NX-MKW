@@ -1,5 +1,8 @@
 # Native execution and Horizon compatibility
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 ## Host preparation and installed entry
 
 Sources: README.md, docs/usage.md, docs/profile.md, scripts/pack-game.py, scripts/o2n_profile.py, tools/host/o2n_nup.py, scripts/sdftp.py, src/game/main.c, config/game.npdm.json.

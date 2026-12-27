@@ -1,5 +1,8 @@
 # Ounce2NX v0.1.3 — upstream implementation study
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Source: user-supplied Ounce2NX-main.zip, 998 non-directory entries, SHA-256 ebc2f77ab408a5edb59d3aa7d28bc1d470c96c31ea1ff82aaa9359187620d5f2. Version from include/o2n/version.h. The archive has no established commit metadata. Confirmed that the Git blob IDs of src/runtime/romfs_boot.c, src/runtime/nvn.c and tools/shaders/o2n_shextract.py match fork dd0ec24 exactly. This is static source review, not a complete audit of all 998 files or a hardware test.
 
 - [Native CPU, boot and Horizon compatibility](cpu-runtime.md)

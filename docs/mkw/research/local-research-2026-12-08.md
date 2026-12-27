@@ -1,5 +1,8 @@
 # Key private research reference — 2026-12-08
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 User-supplied archive: `investigacion-archivos-mkw.zip`.
 SHA-256: `f309fac6cc5fc5a2c25b19777d51ea5e6c178fc9e7cf034b26afdaf398192cb9`.
 Keep the original in private storage, outside the public checkout. The archive contains raw game segments, generated C, logs, inventories and local paths; none are copied into this repository. This sanitized index is the canonical entry point for subsequent work. The underlying report describes an older fork snapshot; it is evidence, not proof of present runtime support.

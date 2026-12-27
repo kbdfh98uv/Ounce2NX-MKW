@@ -1,5 +1,8 @@
 # NVN2 stencil cull state, and related rasterization audit
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 MKW 1.8.0, SDK/MAIN identities pinned in profile 917504. Reviewed private SQLite, selected SDK and MAIN pseudocode, and the non-resolver reference matrix. No original instruction words, tables or code are distributed.
 
 The SDK setter at RVA 0x68fbc0 takes a comparison enum, reference and mask, recording an eight-bit comparison (enum minus one) plus two eight-bit operands. MAIN +0x18405d0 calls it with equal comparison and both operands 255. This is independent of the normal stencil test. MAXWELL_B SET_ZCULL_CRITERION provides those same fields. Deko3D initializes the same register using a cached macro, and its ordinary stencil state setters do not write it. The backport now records the typed state and emits the public register method on the graphics service thread. A per-queue cache avoids redundant criterion changes; no allocations, waits or CPU readback. The hardware hint is a candidate until console validation. Host tests exercise the actual recorder and replay case, all 524288 valid combinations, invalid enums and queue isolation.

@@ -1,5 +1,8 @@
 # Offline GameChat follow-up (MKW 1.8.0)
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 Identity: matching SDK and MAIN in profile 917504. Private SQLite PLT and direct-call index plus selected decompiler results were reviewed. No guest code or assembly is included; no original words are patched.
 
 ## Screen sharing

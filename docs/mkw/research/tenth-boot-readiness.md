@@ -1,5 +1,8 @@
 # Switch V1 readiness for MKW 1.8.0, run ten
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 **Decision as of 2026-12-16.** The host checks support preparing the
 experimental title. The complete private installation, maximum simultaneous
 thread count, peak RAM and first guest image remain unverified. Run nine is

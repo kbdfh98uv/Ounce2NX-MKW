@@ -1,5 +1,8 @@
 # Direcciones indirectas y etapas mesh en MKW 917504
 
+> [!NOTE]
+> **Registro histórico — proyecto discontinuado (2026-12-27).** Este documento conserva la evidencia y las limitaciones de su momento; las tareas pendientes no son planes activos. Véase el [estado final del proyecto](../../final-status.md).
+
 Se recompilaron las etapas convencionales y se contrastaron las entradas con la reflexión, el DKSH y las combinaciones del inventario privado. El resultado experimental figura en el [informe de cobertura](../inventario-11581.md). La activación de mesh en el juego sigue cerrada. Ninguna prueba de esta página mide el primer fotograma en GM20B.
 
 ## GlobalMemory

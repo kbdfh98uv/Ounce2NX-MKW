@@ -1,5 +1,8 @@
 # Selective fork integration for the eighth physical boot
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 ## Provenance
 
 Owner-supplied snapshots (not a verified Git history):

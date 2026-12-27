@@ -1,6 +1,13 @@
 # Mario Kart World 1.8.0 — remaining work and acceptance checklist
 
-**Latest hardware evidence** · [Run twelve on Switch V1](research/boot-12.md) · 2026-12-21
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](final-status.md).
+
+**Final hardware evidence** · [Run twelve on main](research/boot-12.md) (2026-12-21) · [Later memory tests on Windows branch](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/e9734ec7ae29da9b727db8ec9f679a2b2402acfb/docs/mkw/research/memoria-2026-12-22.md) (2026-12-22)
+
+The later [22 December memory report](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/e9734ec7ae29da9b727db8ec9f679a2b2402acfb/docs/mkw/research/memoria-2026-12-22.md) on `windows-native-support` records five console logs. In the final run the owner reported seeing the loading screen; the log recorded 272 presentations, approximately 287 MiB of free process memory, and a graphics-driver memory failure. That is not proof of the menu, a playable race, stable performance or correct rendering. Subsequent experimental changes on that branch were not tested on physical hardware; they were not merged into `main`.
+
+This is an archived backlog, not an open roadmap. Checkboxes retain their original verification meaning; unfinished tasks have not been marked complete merely because the project ended.
 
 **Target:** Mario Kart World 1.8.0 on stock Nintendo Switch V1 (Maxwell GPU, Cortex-A57, 4 GB physical RAM).
 
@@ -228,7 +235,7 @@ Performance patches come after correctness and must preserve simulation timing.
 - [ ] Do not announce compatibility or publish a playable release until the hardware gameplay acceptance above passes.
 - [ ] Publish a release note with exact game version, console/firmware tested, known limitations, and reproducible installation instructions.
 
-## Work order
+## Former work order (archived; not scheduled)
 
 1. Reconcile the growth of mapped lazy memory across the large physical pools in [run twelve](research/boot-12.md). Verify GPU ownership and in-flight reads before changing any backing policy.
 2. Resolve GPU map refusals and track substitutions for missing textures and buffers. Keep the original game frame probe and measure free memory and thread usage through the next scene.

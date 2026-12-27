@@ -1,5 +1,8 @@
 # Inventario combinado de shaders de MKW 1.8.0
 
+> [!NOTE]
+> **Registro histórico — proyecto discontinuado (2026-12-27).** Este documento conserva la evidencia y las limitaciones de su momento; las tareas pendientes no son planes activos. Véase el [estado final del proyecto](../final-status.md).
+
 **Estado experimental.** El paquete con la traducción de direcciones indirectas activada tiene 11.551 de 11.581 claves y conserva 30 fallos de cómputo. Las 9.595 combinaciones gráficas tienen todas sus etapas. El control de cobertura completa sigue pendiente. La última evidencia física corresponde al noveno arranque.
 
 ## Procedencia y validación

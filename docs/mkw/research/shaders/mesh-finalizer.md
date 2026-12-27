@@ -1,5 +1,8 @@
 # Geometry output finalizer
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Implemented in [6566d2b](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/6566d2b342293fe50500a849e9613f218765d105). This extends the synthetic compute pipeline to compact live indices and construct DkDrawIndexedIndirectData; no actual Deko3D draw is issued.
 
 ## Contract and bounded memory

@@ -1,5 +1,8 @@
 # Native Mesh — Real MKW Shader Pack
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 **Status: original Drive archive received and inspected; candidate grouping confirmed against all 26 known task/mesh keys. Private production pack built for all 22 observed candidate tuples and passed the C pack reader. No runtime authorization or GPU certification yet.**
 
 ## Exact current blocker

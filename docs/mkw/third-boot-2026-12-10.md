@@ -1,5 +1,8 @@
 # Third physical boot on Switch V1: native camera image ABI
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](final-status.md).
+
 The owner ran build `7acccdaae9eb3f2c` from the [CI artifact](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48631135778/artifacts/16448476165). NVN2 231.39 was confirmed again. The runtime loaded the private 3,893-shader pack, reported scratch multiplier 256, created queue 5 and tracked the texture-conversion candidates without the previous eviction limit. It reached offline GameChat initialization and created blank camera storage; native-image initialization then rejected the camera handle or device. The worker called svcBreak at SDK +0x1a4540, with MAIN return site +0xd3243c. No guest draw or menu is certified.
 
 Physical memory: sampled peak 1,489 MiB, minimum free 1,795 MiB, final 1,374 MiB used and 1,910 MiB free. Final counts include 847 IPC requests (2 failed), 35 thread-creation SVCs, 28,297 live textures and 1,664 live buffers in pools 8 and above. These are initialization metrics, not gameplay memory or FPS.

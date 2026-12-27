@@ -1,5 +1,8 @@
 # First physical MKW guest execution — 2026-12-10
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](final-status.md).
+
 **Result: PASS for initial guest execution; FAIL for continued game initialization; NOT TESTED for menu, race and FPS.**
 
 ## Provenance and reproduction

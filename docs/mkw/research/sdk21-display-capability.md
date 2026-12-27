@@ -1,5 +1,8 @@
 # Fixed-refresh SDR VI capability compatibility
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 Reviewed the private 1.8.0 MAIN import/PLT index and SDK pseudocode. The runtime's OpenDefaultDisplay returns its own opaque object, not the SDK DefaultDisplay singleton. Unhooked public queries reject that object with 0x272; their internal paths require Switch 2 mode/HDR events. MAIN +0x25a8710 checks the VRR query result and capability, and can call ClearLayerExtendedSwapInterval when VRR is unavailable. MAIN +0x69cbb0 and +0x25a88c0 consume HDR outputs even when the result is ignored.
 
 - SDK +0x5d5f10 / detail +0x5d3730: bool capability output. Report fixed refresh (false) on our valid display.

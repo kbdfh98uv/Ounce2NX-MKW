@@ -1,5 +1,8 @@
 # Meshlet Native Compatibility: compute wrappers
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Implemented in [3ae169c](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/3ae169c8905a305a9a2281689c38ee256261f96e). Experimental offline wrappers for diagnostic Ryujinx mesh bodies; not a complete NVN renderer and not a shader pack.
 
 ## Reference and scope

@@ -1,5 +1,8 @@
 # Common
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../docs/mkw/final-status.md).
+
 Portable code shared by the game title, the settings app, and the runtime.
 Everything here builds on the PC too.
 

@@ -1,5 +1,8 @@
 # PR #1 and the tenth Switch V1 candidate
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 [RalphElMurr's closed contribution](https://github.com/kbdfh98uv/Ounce2NX-MKW/pull/1)
 contains a [guide, a nested 68-file patch and eleven host utilities](https://github.com/kbdfh98uv/Ounce2NX-MKW/tree/8a82d95998031711265a4b7b4159f61e1896e866/docs/mkw/contrib-1.0.0).
 The patch targets traumzip/Ounce2NX v0.1.3 at `77a4656`. Its SHA-256 is

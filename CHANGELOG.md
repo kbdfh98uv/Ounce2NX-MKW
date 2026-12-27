@@ -3,6 +3,8 @@
 What each release fixes, adds, improves or removes. The release workflow puts
 a version's list into its release notes (`scripts/release-notes.sh`).
 
+The release entries below are preserved as inherited upstream history, not new MKW releases. This fork ended development on 2026-12-27; see the [final project status](docs/mkw/final-status.md) and [fork-specific change history](docs/mkw/changelog.md).
+
 ## 0.1.3
 
 Build your titles again for this version.

@@ -1,5 +1,8 @@
 # Native Mesh Hardware Certification
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 **Status: synthetic pipeline passed on physical Switch V1; real MKW ABI and replay not certified.** See [experimental runtime activation](mesh-runtime-activation.md).
 
 ## Standalone diagnostic

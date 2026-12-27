@@ -1,5 +1,8 @@
 # NVN `DrawTexture` on Maxwell
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 The NVN2 entry records both regions by value. The first region uses destination pixel coordinates and the second uses source texel coordinates. A texture handle's low 32 bits contain a 20-bit texture ID and a 12-bit sampler ID. [nxnative ABI](https://github.com/seedds/nxnative/blob/3d60c907da6fb0fe47297535f5d3b59f6a4d7ca3/dm/gfx/nvn/include/nvn.h#L62) · [Recording and handle reference](https://github.com/seedds/nxnative/blob/3d60c907da6fb0fe47297535f5d3b59f6a4d7ca3/dm/gfx/nvn/hle_nvn.c#L2106)
 
 Replay emits the twelve Maxwell 3D methods at `0x1080` through `0x10ac` in increasing order. Destination origin and extent and source origin use signed 20.12 fixed-point. Each source gradient uses signed 32.32 fixed-point. Reversed destination endpoints swap the corresponding source endpoints, and an empty destination emits no packet. The sampler and texture indices select the live descriptor sets for the replay queue. The last method, `SRC_Y`, starts the operation. These method offsets and formats come from the Ryujinx Maxwell state and method decoder. [Register layout](https://github.com/alula/Ryujinx/blob/4930dced25c0d9ec33096b0f2601d262daa477bf/src/Ryujinx.Graphics.Gpu/Engine/Threed/ThreedClassState.cs#L872) · [Fixed-point decoder](https://github.com/alula/Ryujinx/blob/4930dced25c0d9ec33096b0f2601d262daa477bf/src/Ryujinx.Graphics.Gpu/Engine/Threed/DrawManager.cs#L440)

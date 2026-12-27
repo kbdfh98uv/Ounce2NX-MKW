@@ -1,5 +1,8 @@
 # Qué aporta Ounce2NX 0.1.5 a Mario Kart World 1.8.0
 
+> [!NOTE]
+> **Registro histórico — proyecto discontinuado (2026-12-27).** Este documento conserva la evidencia y las limitaciones de su momento; las tareas pendientes no son planes activos. Véase el [estado final del proyecto](../final-status.md).
+
 Revisión del 17 de diciembre de 2026 para Switch V1 de 4 GiB. **Integración parcial.** El cambio más importante para MKW está en el enlace de programas NVN. El juego usa una máscara que podía hacer que el controlador tomara un programa gráfico por uno de cómputo. Esto afecta la ruta de dibujo. El fallo de CPU del noveno arranque tiene [otra causa documentada](native-core-budget.md).
 
 ## Comparación reproducible

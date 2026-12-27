@@ -1,5 +1,8 @@
 # Mario Kart World 1.8.0 en Switch V1
 
+> [!NOTE]
+> **Registro histórico — proyecto discontinuado (2026-12-27).** Este documento conserva la evidencia y las limitaciones de su momento; las tareas pendientes no son planes activos. Véase el [estado final del proyecto](../final-status.md).
+
 ## ¿Está garantizado el décimo arranque?
 
 **No.** Las pruebas comprueban rutas concretas de inicialización y sincronización. Ninguna ejecuta el juego completo sobre Horizon y la GPU de una Switch V1.

@@ -1,5 +1,8 @@
 # Native Mesh Resource Binding: deferred snapshots, push capture and physical emission
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Code: [d67985c](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/d67985cc46cd9bddfdd4998f2e77469f5b71ae6d). This completes more host-side components, not the full real-game binding path. Mesh draws remain disabled; the Deko3D emitter is a service-thread API for the future mesh executor, not invoked by the current renderer.
 
 ## Evidence and unresolved ABI

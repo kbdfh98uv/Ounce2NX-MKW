@@ -1,5 +1,8 @@
 # NDSR Native Integration
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Implemented in [db3954e](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/db3954ea6c75a5b7281c5b9ceb4d53595603aee7). Approved approach: adapt nxnative (A), independently compare with mkw-recomp (C), retain the existing Ampere/GLSL/uam/DKSH translation path (H). Only the extraction integration and host checks are complete. No real NDSR shader was compiled or executed in this work.
 
 ## Parser

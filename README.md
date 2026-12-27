@@ -4,23 +4,28 @@
 
 **Mario Kart World on Nintendo Switch 1 — native compatibility research**
 
-[![Status: experimental](https://img.shields.io/badge/status-experimental-D97706)](docs/mkw/README.md)
+[![Status: discontinued](https://img.shields.io/badge/status-discontinued-6B7280)](docs/mkw/final-status.md)
 [![Target: MKW 1.8.0](https://img.shields.io/badge/target-MKW%201.8.0-2563EB)](docs/mkw/research/identity.md)
 [![Hardware: Switch 1](https://img.shields.io/badge/hardware-Switch%201-334155)](docs/mkw/README.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-64748B)](LICENSE)
 
-[Project status](#project-status) · [Architecture](#how-it-works) · [Development](#developer-quick-start) · [Research](docs/mkw/research/README.md) · [Contribute](CONTRIBUTING.md)
+[Final status](docs/mkw/final-status.md) · [Project status](#project-status) · [Architecture](#how-it-works) · [Historical documentation](#documentation) · [Research](docs/mkw/research/README.md)
 
 </div>
 
 > [!IMPORTANT]
-> **First game frame verified on Switch V1.** [Physical run twelve](docs/mkw/research/boot-12.md) recorded at least 256 NVN presentations and changing color samples from the game texture. The process ran out of memory. Reaching the menu and completing a race remain unverified.
+> **Project discontinued — December 27, 2026.** I have decided to stop developing Ounce2NX-MKW. Other ports have progressed further and are better alternatives for people looking to play; I will not continue this fork. This repository remains available as a historical research reference. There are no planned updates, releases or support. Thank you to everyone who followed or contributed to the project.
+>
+> This is **not a playable release**. See the [final status and evidence](docs/mkw/final-status.md) for the actual results and unresolved limitations.
+
+> [!NOTE]
+> **First game frame verified on Switch V1 (historical main-branch milestone).** [Physical run twelve](docs/mkw/research/boot-12.md) recorded at least 256 NVN presentations and changing color samples from the game texture. The process ran out of memory. Reaching the menu and completing a race remain unverified.
 
 ## What is Ounce2NX-MK?
 
-Ounce2NX-MK is an independent, MIT-licensed fork of [traumzip/Ounce2NX](https://github.com/traumzip/Ounce2NX), focused on Mario Kart World **1.8.0**. It aims to run the game's original ARM64 code on Nintendo Switch 1, translating unsupported instructions and graphics workloads instead of emulating an entire Switch 2.
+Ounce2NX-MK is an independent, MIT-licensed fork of [traumzip/Ounce2NX](https://github.com/traumzip/Ounce2NX), focused on Mario Kart World **1.8.0**. It aimed to run the game's original ARM64 code on Nintendo Switch 1, translating unsupported instructions and graphics workloads instead of emulating an entire Switch 2.
 
-The first milestone is one complete playable race on a stock-clock, 4 GB Switch V1. **30 FPS is a target, not a benchmark.**
+The original milestone was one complete playable race on a stock-clock, 4 GB Switch V1. It was not reached. **30 FPS was a target, not a demonstrated benchmark.**
 
 No game data is distributed. The project requires a user's own legally obtained dump and a compatible homebrew environment.
 
@@ -38,9 +43,11 @@ No game data is distributed. The project requires a user's own legally obtained 
 | MKW 1.8.0 profile | Versioned identity profile; actual local deep preflight passed (5 modules, 15 segments) | [Profile and verifier](games/mario-kart-world/README.md); [six synthetic CI tests](https://github.com/kbdfh98uv/Ounce2NX-MKW/actions/runs/48183542745) |
 | Boot, gameplay and performance | A nonuniform game image was presented on Switch V1 | [Run twelve](docs/mkw/research/boot-12.md) sampled 91 of 96 threads at most. Some GPU allocations failed before the first frame. Menu, racing and sustained performance remain unverified. |
 
-The next task is to isolate the growth of physical memory during graphics initialization while preserving live allocations. The standalone Mesh diagnostic passed 124/124 cases, with nonempty coverage for six direct tuples. The 16 paired nonempty Task+Mesh tuples and actual game replay are pending. [Remaining work](docs/mkw/remaining-work.md).
+**Final evidence beyond main (22 December):** The later [22 December memory report](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/e9734ec7ae29da9b727db8ec9f679a2b2402acfb/docs/mkw/research/memoria-2026-12-22.md) on `windows-native-support` records five console logs. In the final run the owner reported seeing the loading screen; the log recorded 272 presentations, approximately 287 MiB of free process memory, and a graphics-driver memory failure. That is not proof of the menu, a playable race, stable performance or correct rendering. Subsequent experimental changes on that branch were not tested on physical hardware; they were not merged into `main`.
 
-See the [development guide](docs/mkw/README.md) and [fork change history](docs/mkw/changelog.md) for the evidence behind these entries.
+The former engineering backlog is preserved in [remaining work](docs/mkw/remaining-work.md). The standalone Mesh diagnostic passed 124/124 synthetic cases; actual game rendering and the remaining paired cases were not certified. No further work is scheduled.
+
+See the [final project status](docs/mkw/final-status.md), [historical development guide](docs/mkw/README.md) and [fork change history](docs/mkw/changelog.md) for the evidence behind these entries.
 
 ## How it works
 
@@ -66,7 +73,7 @@ The current memory work is not a guarantee that MKW fits in 4 GB. The current sh
 
 ## Developer quick start
 
-This section is for developers, not an installation guide for a playable MKW release.
+This historical section documents the original development environment. It is not a supported installation guide or a playable MKW release; no maintenance or compatibility updates are planned.
 
 ```bash
 git clone https://github.com/kbdfh98uv/Ounce2NX-MKW.git
@@ -94,12 +101,15 @@ These checks do not establish a successful Switch cross-build or a playable race
 
 | Start here | What you will find |
 | --- | --- |
+| [Final project status](docs/mkw/final-status.md) | Closure, last hardware evidence, branch provenance and unresolved limitations |
+| [22 December memory report](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/e9734ec7ae29da9b727db8ec9f679a2b2402acfb/docs/mkw/research/memoria-2026-12-22.md) | Later physical tests preserved on the Windows branch |
+| [Windows-native integration](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/e9734ec7ae29da9b727db8ec9f679a2b2402acfb/docs/mkw/windows-native-integration.md) | Historical portable-tooling notes from the Windows branch |
 | [First physical boot report](docs/mkw/first-boot-2026-12-10.md) | Verified milestones, crash triage, reproduction and limits |
-| [Development guide](docs/mkw/README.md) | Current blocker, repository layout, acceptance criteria |
+| [Development guide](docs/mkw/README.md) | Historical blocker, repository layout, acceptance criteria |
 | [Fork change history](docs/mkw/changelog.md) | Changes specific to this fork |
 | [Research library](docs/mkw/research/README.md) | Source comparisons and technical findings |
 | [MKW profile](games/mario-kart-world/README.md) | Version-locked 1.8.0 identity profile, local verifier and packaging handoff |
-| [Contributing](CONTRIBUTING.md) | Reproducible reports and contribution rules |
+| [Contributing](CONTRIBUTING.md) | Discontinued maintenance policy and historical report rules |
 | [Upstream usage](docs/mkw/upstream-guide.md) | Inherited Ounce2NX functionality and prerequisites |
 | [Building](docs/building.md) · [CLI](docs/usage.md) · [Profiles](docs/profile.md) | Toolchain and runtime documentation |
 | [Licences](docs/licences.md) | Third-party components and notices |

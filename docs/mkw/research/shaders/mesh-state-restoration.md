@@ -1,5 +1,8 @@
 # Native Mesh State Restoration
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Source implementation: [b38a639](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/b38a639dc44fe27cb110aca64d828a3c6826ac7b). The diagnostic mesh draw path remains disabled.
 
 ## Evidence from supplied source archives

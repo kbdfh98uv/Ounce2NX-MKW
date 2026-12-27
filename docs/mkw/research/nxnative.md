@@ -1,5 +1,8 @@
 # nxnative — reference study
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 MIT (seedds); retain relevant notices. Native ARM64 Apple silicon host with Metal; not a Switch V1 implementation. Primary game source: `dm/games/0400C3F00006E000/README.md`, `game.tsv`, `patches.py`, `validated.tsv`. Its documented base game and 1.8.0 race results are external evidence only.
 
 ## Boot, memory and services

@@ -1,6 +1,9 @@
 # Mario Kart World 1.8.0 profile
 
-This directory contains the versioned Ounce2NX profile identity for Mario Kart World 1.8.0.
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../docs/mkw/final-status.md).
+
+This directory preserves the historical versioned Ounce2NX profile identity for Mario Kart World 1.8.0. It is not a supported release. The later [22 December memory report](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/e9734ec7ae29da9b727db8ec9f679a2b2402acfb/docs/mkw/research/memoria-2026-12-22.md) on `windows-native-support` records five console logs. In the final run the owner reported seeing the loading screen; the log recorded 272 presentations, approximately 287 MiB of free process memory, and a graphics-driver memory failure. That is not proof of the menu, a playable race, stable performance or correct rendering. Subsequent experimental changes on that branch were not tested on physical hardware; they were not merged into `main`.
 
 - profile.ini stores the Ounce2NX application title ID. Keep it unchanged after installing or creating save data.
 - versions/917504/version.ini pins the five full 32-byte NSO Build IDs for main, rtld, sdk, subsdk0 and subsdk1.

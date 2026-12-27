@@ -1,5 +1,8 @@
 # Game title
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../docs/mkw/final-status.md).
+
 `main.c` is the main of every game's installed title (the ExeFS `main`, built as
 `build/o2n-game.nso`). It finds its game files and boots the game directly, as
 the game's own title would.

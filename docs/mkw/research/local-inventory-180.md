@@ -1,5 +1,8 @@
 # Mario Kart World 1.8.0 — local analysis evidence
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 Collected 2026-12-08 UTC by the owner's local analysis agent. Input: user-supplied report_work.zip, SHA-256 9d249f6af552387ba39b8415af8afa5769653c411f1401e63deb8ddce9ccb109. Extraction used fork commit 827ef06dfbd2dff9335affc8fca43a4aedd9848b, before CASP support. The user reported 662 seconds for extraction. The preliminary archive contained TSV manifests, JSON reports, logs and analysis scripts. The subsequent final MKW_180_REPORT.zip (3,305,456 bytes, SHA-256 5ba2465bcf27d3c49c2a1fbf89e894a4710737314c1d1afeaa51a06c0b78b0fd) contains eleven files, including REPORT.md. Its TSV row counts and JSON RomFS extension totals were independently recounted from the supplied archive and agree with the preliminary headline results. The identity report and original scan remain from 827ef06. This document is a sanitized synthesis, not an independent rerun on original game data. No raw manifests, personal paths, proprietary binaries or local scripts are published.
 
 ## Identity

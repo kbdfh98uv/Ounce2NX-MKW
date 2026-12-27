@@ -1,5 +1,8 @@
 # How the three upstream games are made practical
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Source: each games/*/profile.ini, every patches/*.ini filename and associated asm/custom_shaders. These are developer-reported findings in the supplied snapshot, not our tests. Some comments explicitly say unverified on console. Counts below are directive lines, not unique patches or verified changes: Pokopia 12 INI patch files, 466 patch directives, 103 scene_size, 36 code, 10 shader_swap; tennis 8 files, 64 patch, 23 scene_size; Fast Fusion 15 files, 40 patch, 20 scene_size, 25 code. A code directive may contain multiple instructions. Profiles are pinned to their own versions and module IDs; never transplant offsets.
 
 ## Pokopia (numeric version 655360)

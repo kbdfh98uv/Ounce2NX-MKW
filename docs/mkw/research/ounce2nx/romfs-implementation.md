@@ -1,5 +1,8 @@
 # Packed RomFS implementation — 2026-12-07
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Implementation commit 8b097f8026a2dfdbcdbc296ed8045659d570c806. P01 packed mode has now passed actual image mount and initial guest reads on Switch V1 (2026-12-10). P02 has initial memory telemetry, but complete asset streaming, race memory and performance are not certified. See [physical report](../../first-boot-2026-12-10.md).
 
 ## Contract

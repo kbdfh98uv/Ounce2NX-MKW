@@ -1,5 +1,8 @@
 # Game profiles
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](mkw/final-status.md).
+
 A game profile holds everything specific to one game: its name, title ID,
 the update it is made for, and its patches and settings rows. Each is a
 folder in `games/`:

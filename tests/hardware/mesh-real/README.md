@@ -1,5 +1,8 @@
 # mesh-real: real-shader certification harness
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../../docs/mkw/final-status.md).
+
 Standalone Switch V1 homebrew that certifies the **isolated** Mario Kart World
 1.8.0 task/mesh/pixel subset on physical hardware: 22 program tuples (6 direct,
 16 task+mesh), 36 deduplicated modules and 16 conventional fragment entries

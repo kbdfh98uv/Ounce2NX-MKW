@@ -1,5 +1,8 @@
 # Native Mesh GPU Arena
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Implementation: [1b3fe34](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/1b3fe3461401d7148e0351da936339a949bc2cf5). Service-thread manager and executor memory providers in include/o2n/mesh_arena.h and src/runtime/nvn_mesh_arena.c. Real Deko3D API declarations, host mock verification. No NVN mesh draw or queue hook is enabled.
 
 ## Design and budget

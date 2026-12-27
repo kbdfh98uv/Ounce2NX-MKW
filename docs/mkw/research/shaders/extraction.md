@@ -1,5 +1,8 @@
 # Extraction — confirmed gaps
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Ounce2NX tools/shaders/o2n_shextract.py: scan_blob searches GLSLC and BNSH magic only; scan_one supports zstd or Koei chunked zlib, NSO main, NROs, IDRK, SHN, LINKDATA and CRA. There is no BAHS or NDSR reader in this file. SARC members may be found by embedded BNSH/GLSLC signatures but no explicit recursive SARC member reader for nested compressed archives. Do not equate scanning bytes with decoding archive structures.
 
 MKW uses Nintendo EPD sead/agl/gsys. nxnative dm/games/0400C3F00006E000/README.md: base 11558 records (726 cs,18 mesh,7261 ps,7 task,3546 vs), 40 distinct embedded main shaders; 1.8.0 11601 records, not same distribution. Archive docs/reference/shaders.md sections BNSH, BAHS, SARC and nested zstd. mkw-recomp tools/shaders/extract.py explicitly reads .sharcb BAHS, NDSR upscaler packs, BNSH, recursive SARC and zstd; base NDSR 36 stages (3 vs,3 ps,30 cs). Exact 1.8.0 NDSR usage not verified. It notes reading only first BNSH in multi-model file missed 25 observed programs. Ounce already loops over BNSH occurrences; avoid regressing that.

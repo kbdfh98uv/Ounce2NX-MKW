@@ -1,5 +1,8 @@
 # BAHS extraction and shader census — implementation
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Implementation: [3c3fdbf](https://github.com/kbdfh98uv/Ounce2NX-MK/commit/3c3fdbf6516e0f53f4e318162bb057af17709164).
 
 ## Changes

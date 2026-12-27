@@ -1,5 +1,10 @@
 # Building
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](mkw/final-status.md).
+
+The build instructions here describe the historical main-branch toolchain. The separate [Windows-native branch notes](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/e9734ec7ae29da9b727db8ec9f679a2b2402acfb/docs/mkw/windows-native-integration.md) are preserved as branch-specific history, not a maintained installer or supported release.
+
 ## Prerequisites
 
 - Linux x86-64.

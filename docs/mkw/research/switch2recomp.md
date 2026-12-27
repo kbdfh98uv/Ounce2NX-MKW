@@ -1,5 +1,8 @@
 # Switch2RECOMP — reference study
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 Root `LICENSE.txt` is GNU AGPL v3, additional `NOTICE.txt` preserves startup screen and attribution for covered derivatives. Eden backend includes GPL-3.0-or-later code. Some bundled components use MIT/Apache and other licenses. Keep this snapshot a behavioral reference, not a code donor to the MIT fork absent explicit licensing review.
 
 ## Relevant code map

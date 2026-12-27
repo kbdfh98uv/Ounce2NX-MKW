@@ -1,5 +1,8 @@
 # Hybrid memory implementation — 2026-12-07
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Approved design: existing lazy heap + sparse GPU + reduced asset residency + safe reclaim + streaming. This change implements the initial generic foundations, not a complete MKW port.
 
 - New optional profile memory = lazy_required, lazy_heap_mib = 9728, lazy_chunk_kib = 64. Required mode refuses boot when setup fails or its memory settings are invalid. Existing lazy and real modes unchanged. Do not activate a game profile with fabricated identity.

@@ -1,5 +1,8 @@
 # Licences
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](mkw/final-status.md).
+
 Ounce2NX is MIT ([LICENSE](../LICENSE)). Its builds contain parts made by
 others, under their own licences.
 

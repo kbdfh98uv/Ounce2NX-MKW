@@ -1,5 +1,8 @@
 # Existing translator and compiler
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 ## Ounce2NX chain
 
 - tools/shaders/o2n_shextract.py -> shaders.tsv and parts; original control+code. o2n_shbuild.py make_jobs reads +0x38 instruction length, +0x40 c1 start, +0x44 code end; compute local dimensions +0x58, shared size +0x64, per-thread local +0x68 and NVN2 c0 layout. Graphics stage bank and GS metadata matter. Validate fields before unpacking; cached job metadata must correspond to extraction version.

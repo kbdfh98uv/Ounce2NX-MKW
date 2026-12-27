@@ -1,5 +1,8 @@
 # Meshlet Native Compatibility — bounded compute foundation
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 User approved A + B + C: offline lowering to compute plus indexed graphics, stable GPU compaction, bounded batching. This commit series is a foundation, not a functional mesh renderer. No NVN hooks, pack ABI, translator, build integration or conventional shader code changed.
 
 ## Evidence and source

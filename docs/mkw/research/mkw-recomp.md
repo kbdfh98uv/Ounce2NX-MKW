@@ -1,5 +1,8 @@
 # mkw-recomp — reference study
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 MIT (Adrià), with additional component licenses. PC AArch64-to-C ahead-of-time recompiler and Vulkan NVN2 runtime. Most valuable for exact game version, known game functions, independent shader decoder and renderer semantics. Do not replace Ounce2NX's native CPU path.
 
 ## Version and patch catalog

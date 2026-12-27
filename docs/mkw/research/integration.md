@@ -1,5 +1,8 @@
 # Integration decisions (rolling, not phases)
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 Reference review against fork baseline 4014307. Files inspected on fork: tools/shaders/o2n_shextract.py, src/runtime/nvn_vpool.c, nvn_dk.c, rewrite.c, loader.c, scripts/o2n_profile.py, existing runtime docs. Not a full diff or feature parity audit.
 
 | Problem | Existing destination | Reference first | Action and acceptance |

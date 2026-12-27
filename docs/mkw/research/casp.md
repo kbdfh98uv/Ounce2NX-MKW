@@ -1,5 +1,8 @@
 # CASP: confirmed pre-entry CPU blocker — research, no runtime changes
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 User-provided upstream last-summary.txt reports:
 Boot failed: main: 6 instruction(s) the rewriter cannot translate; first 48607e80 at text+0x1289b8
 

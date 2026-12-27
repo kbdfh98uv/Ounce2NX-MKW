@@ -1,10 +1,12 @@
 ---
 name: Compatibility report
-about: Report a reproducible CPU, memory, RomFS, shader or boot problem
+about: Historical compatibility-report template (project discontinued)
 title: "[Compatibility] "
 labels: ""
 assignees: ""
 ---
+
+> **Project discontinued (2026-12-27).** This historical template is retained for reference only. No active support or development is planned. [Final project status](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/main/docs/mkw/final-status.md).
 
 **Fork commit / build ID:**
 

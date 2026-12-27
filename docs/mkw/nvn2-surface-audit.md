@@ -1,5 +1,8 @@
 # NVN2 surface audit (MKW 1.8.0)
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](final-status.md).
+
 Baseline: a1e53ce2c578dcf07a7b74136d783b9d8e326463. SDK identity is pinned in the 917504 profile.
 Private analysis was compared locally against both runtime dispatch tables and the bootstrap resolver.
 The catalog, original instructions and decompiler output are not distributed.

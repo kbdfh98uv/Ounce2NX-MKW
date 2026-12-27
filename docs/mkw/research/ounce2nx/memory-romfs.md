@@ -1,5 +1,8 @@
 # Memory, sparse GPU pools and large RomFS
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 ## Virtual reservation versus physical backing
 
 Sources: include/o2n/commit.h, giveback.h, config.h; src/runtime/commit_boot.c, commit_asm.s, reclaim.c, zerofill.c, gate.c, loader.c; common/commit.c, giveback.c.

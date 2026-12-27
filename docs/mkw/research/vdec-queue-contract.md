@@ -1,5 +1,8 @@
 # MKW 1.8.0 VP9 buffer and event contract audit
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 Baseline c9f454c7632f2b20eb6fb750d5c36c013ab8f2a2. Matching private SDK and subsdk0 identities in profile 917504.
 Reviewed indexed pseudocode and direct calls, not a physical execution trace.
 

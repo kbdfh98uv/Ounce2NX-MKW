@@ -1,5 +1,8 @@
 # Native Mesh Resource State Integration
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Status: logical replay capture and GPU service preparation implemented; renderer remains disabled. Implementation commits from 06a8c32 through 9c6efae; targeted test 7dc793f.
 
 ## Design

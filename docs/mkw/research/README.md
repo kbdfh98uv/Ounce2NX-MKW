@@ -1,5 +1,8 @@
 # Reference research — 2026-12-07
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 Source basis: user-supplied snapshots, not a live checkout. ZIPs contain 7,929 files in total; inventory and targeted technical review, not an exhaustive line-by-line audit. Archive hashes establish provenance, not upstream commit IDs. No third-party implementation imported or executed during this review.
 
 | Snapshot | Files | SHA-256 | Root license |
@@ -47,4 +50,6 @@ The upstream snapshots report results on PC/Mac; none establishes gameplay, memo
 
 ## Physical MKW evidence
 
-[2026-12-10 first physical guest execution](../first-boot-2026-12-10.md) supersedes the earlier pending-boot status: local identity, packed RomFS, lazy heap and initial guest execution were demonstrated on Switch V1. Current failure is a null-pointer data abort in MAIN; no gameplay yet. Historical source studies retain their original scope.
+[2026-12-10 first physical guest execution](../first-boot-2026-12-10.md) established initial guest execution on Switch V1. [Run twelve](boot-12.md) later confirmed a changing game image and at least 256 presentations before memory exhaustion. The later [22 December memory report](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/e9734ec7ae29da9b727db8ec9f679a2b2402acfb/docs/mkw/research/memoria-2026-12-22.md) on `windows-native-support` records five console logs. In the final run the owner reported seeing the loading screen; the log recorded 272 presentations, approximately 287 MiB of free process memory, and a graphics-driver memory failure. That is not proof of the menu, a playable race, stable performance or correct rendering. Subsequent experimental changes on that branch were not tested on physical hardware; they were not merged into `main`.
+
+The [final project status](../final-status.md) supersedes the original work priorities; historical source studies retain their original scope.

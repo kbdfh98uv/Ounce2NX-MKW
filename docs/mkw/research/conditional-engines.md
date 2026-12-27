@@ -1,5 +1,8 @@
 # Engine-local conditional commands (MKW 917504)
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 The private ExeFS catalogue maps SetComputeEnableConditional to SDK+0x694210 and SetCopyEnableConditional to SDK+0x656100. The former uses a mode and 64-bit address; the latter emits equal/not-equal comparison methods for the copy engines. This change implements these entry points using independent queue state and GPU predicates, rather than treating them as unsupported commands.
 
 Public register references: NVIDIA open-gpu-kernel-modules src/common/sdk/nvidia/inc/class/clb1c0.h (compute, SET_RENDER_ENABLE_A/B/C), clb0b5.h (copy), cl902d.h (2D); deko3d source/maxwell/helpers.h (subchannel assignments), command.h (GPFIFO headers). NVIDIA class definitions identify modes 3/4 and 40-bit report addresses. We retain the established 32-byte report bounds and mapping qualification from the graphics predicate path.

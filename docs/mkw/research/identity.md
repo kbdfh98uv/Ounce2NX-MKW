@@ -1,5 +1,8 @@
 # MKW 1.8.0 reference identity
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 Sources: nxnative `dm/games/0400C3F00006E000/game.tsv` and its README section 1.8.0; mkw-recomp `recomp/versions.py` and `recomp/README.md`. These are published reference metadata, **not a verification of the user's dump**.
 
 - Display version 1.8.0, numeric update 917504; SDK 21.4.0.

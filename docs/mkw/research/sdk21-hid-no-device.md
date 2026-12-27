@@ -1,5 +1,8 @@
 # SDK 21 HID no-device coverage
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 Matching private 1.8.0 catalog: queried MAIN's dynamic symbols, PLT and direct call index for Jcms/Nmouse. Four previously unhooked public APIs were found:
 
 - GetJcmsStates (SDK +0x6df440, detail +0x6dc220): count return, 32-byte sample stride. MAIN +0x402400 and +0x293baf0 request 16 samples and read the sampling number of element zero even when the count return is not used. The no-device path now returns zero and initializes just that first sample to the disconnected state, only if the caller supplies positive capacity and storage. This is an offline compatibility representation, not an original SDK trace.

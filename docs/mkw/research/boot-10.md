@@ -1,5 +1,8 @@
 # MKW 1.8.0 en Switch V1, décimo arranque físico
 
+> [!NOTE]
+> **Registro histórico — proyecto discontinuado (2026-12-27).** Este documento conserva la evidencia y las limitaciones de su momento; las tareas pendientes no son planes activos. Véase el [estado final del proyecto](../final-status.md).
+
 ## Qué pasó
 
 El runtime `88feb08ccf1597ba` abrió la actualización 917504. El proceso se quedó sin memoria durante la inicialización. El primer fotograma del juego y el menú siguen sin confirmación. Los resultados corresponden al arranque diez. Los cambios para el once se comprobaron fuera de la consola.

@@ -1,6 +1,13 @@
 # Mario Kart World 1.8.0 development
 
-## Physical boot status
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](final-status.md).
+
+## Physical boot status — final summary
+
+The later [22 December memory report](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/e9734ec7ae29da9b727db8ec9f679a2b2402acfb/docs/mkw/research/memoria-2026-12-22.md) on `windows-native-support` records five console logs. In the final run the owner reported seeing the loading screen; the log recorded 272 presentations, approximately 287 MiB of free process memory, and a graphics-driver memory failure. That is not proof of the menu, a playable race, stable performance or correct rendering. Subsequent experimental changes on that branch were not tested on physical hardware; they were not merged into `main`.
+
+For the branch-specific portable history, see the [Windows-native integration report](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/e9734ec7ae29da9b727db8ec9f679a2b2402acfb/docs/mkw/windows-native-integration.md). The [final project status](final-status.md) distinguishes branch evidence from the main snapshot. No follow-up experiment is scheduled.
 
 **[Arranque doce en Switch V1](research/boot-12.md).** Se confirmó el primer fotograma del juego. La textura inicial tuvo 532 de 576 muestras con color distinto de negro y hubo al menos 256 presentaciones. La consola agotó la memoria después de presentar imágenes. Siguen sin confirmarse el menú y la carrera.
 

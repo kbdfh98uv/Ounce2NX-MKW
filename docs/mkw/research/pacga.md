@@ -1,5 +1,8 @@
 # PACGA compatibility lowering and actual MKW 1.8.0 NSO scan
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 Implemented in [3f99e0c](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/3f99e0ce23368fea2c38a6ea9e88593b2f13158d), following user approval. This is deterministic compatibility, NOT authentic hardware PAC, NOT a secure MAC. The original APGAKey is not available. Do not use the mix for security-sensitive new software, external verification, or cross-implementation interoperability. Existing guest comparison branches are preserved, not forced to pass.
 
 ## Basis and observed use

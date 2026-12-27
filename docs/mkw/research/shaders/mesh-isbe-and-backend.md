@@ -1,5 +1,8 @@
 # Meshlet Native Compatibility: ISBE layout and backend evidence
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Code: [240507d](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/240507dc7ef12e185cf80f3d9155b30c20d8fcef). This is the next component of A+B+C, not a functioning mesh renderer. Existing NVN mesh draw stubs and pack ABI remain unchanged.
 
 ## Supplied library snapshots

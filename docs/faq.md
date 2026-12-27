@@ -1,5 +1,12 @@
 # FAQ
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](mkw/final-status.md).
+
+### Is this MKW fork still maintained?
+
+No. Development ended on 2026-12-27. This fork is a historical research snapshot, not a playable release. The [final project status](mkw/final-status.md) records the last hardware evidence. No fixes, releases or support are scheduled.
+
 ### How does it work?
 
 The game's own code runs directly on the Switch 1 CPU. Ounce2NX fills in
@@ -7,6 +14,8 @@ what the Switch 1 is missing: a few newer CPU instructions, some system
 calls and services, and the graphics.
 
 ### Which games work?
+
+The following describes the inherited upstream profiles, not newly certified compatibility in this discontinued fork. Mario Kart World gameplay was never verified here.
 
 Those with a profile in [`games/`](../games/): Pokopia and Mario Tennis
 Fever, and Fast Fusion (in progress). Expect frame-rate drops and some
@@ -51,9 +60,11 @@ from the home screen as its own title.
 
 ### Does it run on Windows?
 
-In WSL2 with Ubuntu: see the [README](../README.md#windows-wsl2).
+The inherited desktop tooling supported Linux/WSL2. A distinct historical [Windows-native branch report](https://github.com/kbdfh98uv/Ounce2NX-MKW/blob/e9734ec7ae29da9b727db8ec9f679a2b2402acfb/docs/mkw/windows-native-integration.md) documents the experimental portable tooling. Neither is a maintained MKW release.
 
 ### How do I report a problem?
+
+This fork is no longer actively triaging problems. For historical context, the former reporting workflow was:
 
 Turn on **Log detail** in the game's **Troubleshooting** settings, play
 until the problem shows, then fetch the logs (**Console**, fetch logs in the

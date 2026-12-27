@@ -1,5 +1,8 @@
 # Native Mesh Synchronization Optimization
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Implementation: [e957955](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/e957955359a1ef9689e02497b4c4ea21fe668905). Target is Switch V1 / Tegra X1 / Maxwell, not Switch 2. Ounce-devkit is a Switch 2 reference only. The real NVN mesh draw path is still disabled.
 
 ## Driver evidence and dependency graph

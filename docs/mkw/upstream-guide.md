@@ -1,6 +1,9 @@
 # Inherited Ounce2NX usage
 
-Archived from the fork's prior README. These instructions concern upstream tools and profiles, not an MKW release. The upstream download is not this fork.
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](final-status.md).
+
+Archived from the fork's prior README. The fork's development has ended; these are inherited historical instructions, not active MKW support. These instructions concern upstream tools and profiles, not an MKW release. The upstream download is not this fork.
 
 ## Upstream capabilities and usage
 

@@ -1,4 +1,18 @@
-# Ounce2NX-MK development contract
+# Ounce2NX-MKW repository contract — historical project
+
+**Project discontinued on 2026-12-27.** The owner has ended development. Read [the final status](docs/mkw/final-status.md) before changing anything. The former development contract below is preserved only as historical context; its deadline, work loop, tasks and implementation priorities are no longer active.
+
+## Current archival policy
+
+- Do not resume feature work, experimental porting, release generation, or autonomous work on former backlog items without an explicit new owner request.
+- Preserve the source, existing branches, attribution, licensing and evidence. Do not merge experimental branches or force-push as part of documentation maintenance.
+- Distinguish recorded hardware observations, host tests, cross-builds and unverified claims. Do not present this fork as playable.
+- Keep proprietary game files, keys, raw dumps, generated packages, private logs and local paths outside the public repository. Verify public-tree hygiene before publishing.
+- Documentation corrections should be focused, accurately sourced, and must not imply ongoing maintenance.
+
+---
+
+## Historical development contract (superseded)
 
 Scope: this repository, on main. Target Mario Kart World 1.8.0 and Switch V1 with 4 GB physical RAM. Deadline target: 2026-12-13 23:59 America/Montevideo. The user wants continuous implementation driven by the current blocker, not numbered phases or artificial progress percentages.
 

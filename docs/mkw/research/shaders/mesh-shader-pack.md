@@ -1,5 +1,8 @@
 # Native Mesh Shader Pack
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Implementation: [759aa4d](https://github.com/kbdfh98uv/Ounce2NX-MKW/commit/759aa4d84e5238ba88f61ab91ad4bea50f04eaa1). Independent experimental host pack builder and portable C reader; no changes to the conventional pack ABI or NVN draw stubs.
 
 ## Format and memory contract

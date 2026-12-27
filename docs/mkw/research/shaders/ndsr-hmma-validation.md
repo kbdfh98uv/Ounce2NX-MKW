@@ -1,5 +1,8 @@
 # NDSR en MKW 1.8.0 y validación de HMMA
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../final-status.md).
+
 Los 30 programas de cómputo de `agl_ndsr.pck` siguen fuera de `shaders.pack`.
 El informe privado de UAM registra entre 71.176 y 141.569 temporales con el
 traductor original. TGSI permite 65.472. La opción `--hmma-candidates` mantiene

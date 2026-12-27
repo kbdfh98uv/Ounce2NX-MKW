@@ -1,5 +1,8 @@
 # Settings app
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../../docs/mkw/final-status.md).
+
 The homebrew NRO (`build/Ounce2NX.nro`). It lists the games under
 `sdmc:/switch/ounce2nx/games/` and edits each game's `settings.ini`. It also
 shows the last run, ends a game that is still running and empties the HOME

@@ -1,5 +1,8 @@
 # SDK21 decoder adaptation (MKW 917504)
 
+> [!NOTE]
+> **Historical documentation — project discontinued (2026-12-27).** This page preserves the evidence and limitations recorded at the time. Open items are not an active work plan. See the [final project status](../final-status.md).
+
 Both the eighth and ninth boots logged 21/27 required decoder hooks. The supplied private symbol database for the exact SDK contains the VP9 transfer-memory and remote-memory initializers, ImageTilingMode image preference, pool initialization without CodecMode, and submission-ready event returned directly. It does not export CalculateVp9DecoderWorkBuffer. The loader now checks four alternative ABI families and requires that legacy work-size query only when there is no modern initializer. Required common operations and event/thread helpers remain mandatory.
 
 Selective adaptation from the MIT Fire Emblem Ounce2NX snapshot:
