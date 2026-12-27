@@ -3109,6 +3109,15 @@ static uint32_t gpu_commit(NvnPoolHost *h, uint32_t slot, uint64_t addr, uint64_
     if (!need) {
         return 0;
     }
+    /* Which pools get lazy memory in large pieces for the GPU. */
+    static uint32_t big_reports;
+    if (need >= (4ull << 20) && __atomic_fetch_add(&big_reports, 1, __ATOMIC_RELAXED) < 128) {
+        O2N_INFO("NVN: GPU backing: pool %u (%lu MiB, flags 0x%x) + 0x%lx, %lu MiB asked, %lu MiB "
+                 "unmapped",
+                 slot, (unsigned long)(h->size >> 20), h->flags,
+                 (unsigned long)(addr - (uint64_t)(uintptr_t)h->cpu), (unsigned long)(size >> 20),
+                 (unsigned long)(need >> 20));
+    }
     if (gb) {
         /* Memory the game mapped itself: mapped again however full the
            process is (no headroom kept), after reclaim passes for up to
